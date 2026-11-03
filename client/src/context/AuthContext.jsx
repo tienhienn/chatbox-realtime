@@ -1,0 +1,90 @@
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { authService } from '../services/auth.service';
+
+const AuthContext = createContext(null);
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  // Khởi tạo: Kiểm tra phiên làm việc từ HTTP-only cookie qua GET /api/auth/me
+  useEffect(() => {
+    let isMounted = true;
+
+    const checkAuth = async () => {
+      try {
+        const data = await authService.getMe();
+        if (isMounted && data.success && data.user) {
+          setUser(data.user);
+        }
+      } catch (err) {
+        if (isMounted) {
+          setUser(null);
+        }
+      } finally {
+        if (isMounted) {
+          setLoading(false);
+        }
+      }
+    };
+
+    checkAuth();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const login = async (credentials) => {
+    const data = await authService.login(credentials);
+    if (data.success && data.user) {
+      setUser(data.user);
+    }
+    return data;
+  };
+
+  const register = async (formData) => {
+    const data = await authService.register(formData);
+    if (data.success && data.user) {
+      setUser(data.user);
+    }
+    return data;
+  };
+
+  const logout = async () => {
+    try {
+      await authService.logout();
+    } finally {
+      setUser(null);
+    }
+  };
+
+  const updateProfile = async (updates) => {
+    const data = await authService.updateProfile(updates);
+    if (data.success && data.user) {
+      setUser(data.user);
+    }
+    return data;
+  };
+
+  const value = {
+    user,
+    loading,
+    isAuthenticated: !!user,
+    login,
+    register,
+    logout,
+    updateProfile,
+  };
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth() {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth phải được sử dụng bên trong AuthProvider');
+  }
+  return context;
+}
+

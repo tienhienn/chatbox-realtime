@@ -1,0 +1,31 @@
+import express from 'express';
+import {
+  createPrivateConversation,
+  createGroupConversation,
+  getConversations,
+  getConversationById,
+  updateConversation,
+  addMembers,
+  removeMember,
+} from '../controllers/conversation.controller.js';
+import { getMessages, createMessage } from '../controllers/message.controller.js';
+import { protect } from '../middleware/auth.js';
+
+const router = express.Router();
+
+router.use(protect); // Tất cả các thao tác conversation đều cần đăng nhập
+
+// Conversation CRUD
+router.post('/private', createPrivateConversation);
+router.post('/group', createGroupConversation);
+router.get('/', getConversations);
+router.get('/:id', getConversationById);
+router.patch('/:id', updateConversation);
+router.post('/:id/members', addMembers);
+router.delete('/:id/members/:userId', removeMember);
+
+// Messages nested under Conversation
+router.get('/:id/messages', getMessages);
+router.post('/:id/messages', createMessage);
+
+export default router;

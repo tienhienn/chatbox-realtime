@@ -1,0 +1,67 @@
+import api from './api';
+
+export const chatService = {
+  // Conversations
+  async getConversations() {
+    const res = await api.get('/conversations');
+    return res.data;
+  },
+
+  async getConversationById(id) {
+    const res = await api.get(`/conversations/${id}`);
+    return res.data;
+  },
+
+  async createPrivateConversation(recipientId) {
+    const res = await api.post('/conversations/private', { recipientId });
+    return res.data;
+  },
+
+  async createGroupConversation(name, memberIds, avatarUrl) {
+    const res = await api.post('/conversations/group', { name, memberIds, avatarUrl });
+    return res.data;
+  },
+
+  async updateConversation(id, data) {
+    const res = await api.patch(`/conversations/${id}`, data);
+    return res.data;
+  },
+
+  async addMembers(id, memberIds) {
+    const res = await api.post(`/conversations/${id}/members`, { memberIds });
+    return res.data;
+  },
+
+  async removeMember(id, userId) {
+    const res = await api.delete(`/conversations/${id}/members/${userId}`);
+    return res.data;
+  },
+
+  // Messages
+  async getMessages(conversationId, params = {}) {
+    const searchParams = new URLSearchParams();
+    if (params.limit) searchParams.append('limit', params.limit);
+    if (params.cursor) searchParams.append('cursor', params.cursor);
+    if (params.direction) searchParams.append('direction', params.direction);
+
+    const queryString = searchParams.toString() ? `?${searchParams.toString()}` : '';
+    const res = await api.get(`/conversations/${conversationId}/messages${queryString}`);
+    return res.data;
+  },
+
+  async sendMessage(conversationId, data) {
+    const res = await api.post(`/conversations/${conversationId}/messages`, data);
+    return res.data;
+  },
+
+  async editMessage(messageId, content) {
+    const res = await api.patch(`/messages/${messageId}`, { content });
+    return res.data;
+  },
+
+  async deleteMessage(messageId) {
+    const res = await api.delete(`/messages/${messageId}`);
+    return res.data;
+  },
+};
+
