@@ -350,3 +350,16 @@ Số lượng thành viên: 2 sinh viên
     - Bộ kiểm thử lịch sử cuộc gọi mở rộng (11 kịch bản): `npm --prefix server run test:call-history` **PASS (58/58)**.
     - Toàn bộ 7 bộ kiểm thử tự động Backend: **239/239 PASS (100%)**.
     - Bảo toàn nguyên vẹn 100% dữ liệu lịch sử trong `chatweb_db` (không tự ý xóa hoặc sửa bất kỳ bản ghi nào).
+
+- [x] **Giai đoạn 13: Refactor Header Actions sang Thanh Icon Điều Hướng Bên Trái (Left Navigation Rail)**:
+  - **Cấu trúc bố cục 4 cột hiện đại trên Desktop (`ChatApp.jsx`)**:
+    1. **Cột 1 — Thanh icon điều hướng dọc mép trái (`nav`, `md:w-16`)**: Chứa Avatar người dùng kèm chấm trạng thái kết nối, nút **Tin nhắn** (kèm badge tổng số tin chưa đọc), **Kết nối bạn bè** (`UserPlus`), **Nhóm trò chuyện** (`Users`), **Đổi giao diện Sáng/Tối** (`ThemeSwitcher` mở menu sang bên phải `placement="right-end"`), **Hồ sơ cá nhân** (`UserIcon`), **Trạng thái hệ thống** (`Activity`), và **Đăng xuất** (`LogOut`).
+    2. **Cột 2 — Danh sách cuộc trò chuyện (`aside`, `md:w-80 lg:w-[340px] xl:w-96`)**:
+       - Phần header người dùng được tinh gọn tối đa với `min-w-0 flex-1` và `truncate` ưu tiên không gian hiển thị rõ tên người dùng, `@username` và trạng thái hoạt động.
+       - Chỉ giữ lại duy nhất nút **"Tạo nhóm"** (`handleOpenNewGroupModal`) bên cạnh tên người dùng; toàn bộ các icon phụ (Theme, Kết nối, Hồ sơ, Hoạt động, Đăng xuất) đã được chuyển sang thanh icon dọc bên trái.
+       - Ô tìm kiếm cuộc trò chuyện được mở rộng toàn chiều ngang (`w-full`).
+       - Trên màn hình di động (`md:hidden`), bổ sung thanh điều hướng đáy (Bottom Navigation Bar) gọn gàng để người dùng mobile vẫn truy cập đầy đủ các chức năng.
+    3. **Cột 3 — Khung trò chuyện chính (`main`, `flex-1 min-w-0`)**: Phần tiêu đề cuộc trò chuyện ưu tiên không gian hiển thị tên cuộc trò chuyện/tên nhóm (`min-w-0 flex-1`, `truncate`), thu gọn nhãn chữ của các nút công cụ ở màn hình nhỏ/trung bình (`hidden xl:inline`) để tên không bao giờ bị chèn ép.
+    4. **Cột 4 — Bảng thông tin chi tiết cuộc trò chuyện (`GroupDetailsSidebar`)**.
+  - **Kiểm thử & Đóng gói**:
+    - Frontend build (`npm --prefix client run build`): **PASS** (`672ms`, `0 errors`).

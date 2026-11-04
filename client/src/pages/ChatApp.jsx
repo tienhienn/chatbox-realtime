@@ -2420,19 +2420,20 @@ export default function ChatApp() {
       </div>
 
       {/* ============================================================== */}
-      {/* SIDEBAR: Danh sách cuộc trò chuyện & điều hướng                */}
+      {/* CỘT 1: THANH ICON ĐIỀU HƯỚNG BÊN TRÁI (LEFT NAVIGATION RAIL)   */}
       {/* ============================================================== */}
-      <aside
-        className={`w-full md:w-80 lg:w-96 cw-surface border-r cw-border flex flex-col shrink-0 transition-all duration-200 ${showMobileChat ? 'hidden md:flex' : 'flex'
-          }`}
+      <nav
+        aria-label="Thanh điều hướng chức năng"
+        className="hidden md:flex md:w-16 cw-surface border-r cw-border flex-col items-center justify-between py-4 shrink-0 z-20 select-none"
       >
-        {/* Thanh thông tin cá nhân trên cùng */}
-        <div className="p-4 border-b cw-border flex items-center justify-between gap-2">
+        {/* Nhóm trên: Avatar cá nhân & Các chức năng trò chuyện chính */}
+        <div className="flex flex-col items-center gap-2.5 w-full px-2">
           <button
             type="button"
             onClick={() => navigate('/profile')}
-            className="flex items-center gap-3 text-left group p-1.5 -m-1.5 rounded-2xl hover:bg-blue-500/10 transition min-w-0"
-            title="Mở hồ sơ cá nhân"
+            aria-label="Mở hồ sơ cá nhân"
+            title={`${user?.displayName || user?.username || 'Hồ sơ cá nhân'} (@${user?.username || ''})`}
+            className="relative p-1 rounded-2xl hover:bg-blue-500/10 transition group focus:outline-none focus:ring-2 focus:ring-blue-500/40"
           >
             <Avatar
               src={user?.avatarUrl}
@@ -2441,19 +2442,150 @@ export default function ChatApp() {
               showStatus
               statusColor={socketStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-500'}
             />
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold cw-text-main group-hover:cw-text-primary truncate transition">
-                {user?.displayName}
+          </button>
+
+          <div className="w-8 h-px cw-border border-t my-0.5" />
+
+          {/* Danh sách tin nhắn (Tất cả) */}
+          <button
+            type="button"
+            onClick={() => {
+              setSidebarFilter('all');
+              setShowMobileChat(false);
+            }}
+            aria-label="Danh sách cuộc trò chuyện"
+            title="Tin nhắn"
+            className={`relative w-11 h-11 rounded-2xl flex items-center justify-center transition ${
+              sidebarFilter === 'all' && !showSearchModal && !showNewGroupModal
+                ? 'cw-soft-blue cw-text-primary shadow-2xs font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <MessageSquare className="w-5 h-5" />
+            {totalUnreadCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-blue-500 text-white text-[10px] font-bold flex items-center justify-center shadow-2xs">
+                {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+              </span>
+            )}
+          </button>
+
+          {/* Kết nối / Tìm bạn bè */}
+          <button
+            type="button"
+            onClick={() => setShowSearchModal(true)}
+            aria-label="Tìm kiếm và kết nối bạn bè"
+            title="Kết nối bạn bè"
+            className={`w-11 h-11 rounded-2xl flex items-center justify-center transition ${
+              showSearchModal
+                ? 'cw-soft-blue cw-text-primary shadow-2xs font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <UserPlus className="w-5 h-5" />
+          </button>
+
+          {/* Lọc nhanh Nhóm trò chuyện */}
+          <button
+            type="button"
+            onClick={() => {
+              setSidebarFilter((prev) => (prev === 'group' ? 'all' : 'group'));
+              setShowMobileChat(false);
+            }}
+            aria-label="Nhóm trò chuyện"
+            title="Nhóm trò chuyện"
+            className={`w-11 h-11 rounded-2xl flex items-center justify-center transition ${
+              sidebarFilter === 'group'
+                ? 'cw-soft-blue cw-text-primary shadow-2xs font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <Users className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Nhóm dưới: Giao diện Sáng/Tối, Hồ sơ, Trạng thái hệ thống, Đăng xuất */}
+        <div className="flex flex-col items-center gap-2 w-full px-2">
+          <ThemeSwitcher
+            placement="right-end"
+            buttonClassName="w-11 h-11 rounded-2xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
+            iconClassName="w-5 h-5"
+          />
+
+          <button
+            type="button"
+            onClick={() => navigate('/profile')}
+            aria-label="Hồ sơ cá nhân"
+            title="Hồ sơ cá nhân"
+            className="w-11 h-11 rounded-2xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
+          >
+            <UserIcon className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/status')}
+            aria-label="Trạng thái hoạt động hệ thống"
+            title="Trạng thái hệ thống"
+            className="w-11 h-11 rounded-2xl cw-text-secondary hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-blue-500/10 transition flex items-center justify-center relative"
+          >
+            <Activity className="w-5 h-5" />
+            <span
+              className={`w-2 h-2 rounded-full absolute top-2.5 right-2.5 ${
+                socketStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-500'
+              }`}
+            />
+          </button>
+
+          <div className="w-8 h-px cw-border border-t my-0.5" />
+
+          <button
+            type="button"
+            onClick={logout}
+            aria-label="Đăng xuất"
+            title="Đăng xuất"
+            className="w-11 h-11 rounded-2xl cw-text-secondary hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition flex items-center justify-center"
+          >
+            <LogOut className="w-5 h-5" />
+          </button>
+        </div>
+      </nav>
+
+      {/* ============================================================== */}
+      {/* CỘT 2: DANH SÁCH CUỘC TRÒ CHUYỆN (CONVERSATION LIST SIDEBAR)    */}
+      {/* ============================================================== */}
+      <aside
+        className={`w-full md:w-80 lg:w-[340px] xl:w-96 cw-surface border-r cw-border flex flex-col shrink-0 transition-all duration-200 ${
+          showMobileChat ? 'hidden md:flex' : 'flex'
+        }`}
+      >
+        {/* Header người dùng: Ưu tiên tối đa không gian cho tên hiển thị + duy nhất nút Tạo nhóm mới */}
+        <div className="px-4 py-3.5 border-b cw-border flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/profile')}
+            className="flex items-center gap-3 text-left group p-1.5 -m-1.5 rounded-2xl hover:bg-blue-500/10 transition min-w-0 flex-1"
+            title={`${user?.displayName || user?.username || ''} (@${user?.username || ''}) — Nhấn để mở hồ sơ cá nhân`}
+          >
+            <Avatar
+              src={user?.avatarUrl}
+              name={user?.displayName || user?.username}
+              size="md"
+              showStatus
+              statusColor={socketStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-500'}
+            />
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-bold cw-text-main group-hover:cw-text-primary truncate transition">
+                {user?.displayName || user?.username}
               </h2>
-              <div className="flex items-center gap-1.5 text-[11px] cw-text-secondary">
+              <div className="flex items-center gap-1.5 text-[11px] cw-text-secondary min-w-0">
                 <span className="truncate">@{user?.username}</span>
-                <span>•</span>
+                <span className="shrink-0">•</span>
                 <span
-                  className={
+                  className={`truncate font-medium ${
                     socketStatus === 'connected'
-                      ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                      ? 'text-emerald-600 dark:text-emerald-400'
                       : 'text-amber-600 dark:text-amber-400'
-                  }
+                  }`}
                 >
                   {socketStatus === 'connected' ? 'Đang hoạt động' : 'Đang kết nối lại...'}
                 </span>
@@ -2461,81 +2593,41 @@ export default function ChatApp() {
             </div>
           </button>
 
-          <div className="flex items-center gap-0.5 shrink-0">
-            <ThemeSwitcher />
-            <button
-              type="button"
-              onClick={handleOpenNewGroupModal}
-              aria-label="Tạo nhóm trò chuyện mới"
-              title="Tạo nhóm mới"
-              className="p-2 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition"
-            >
-              <Users className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/profile')}
-              aria-label="Hồ sơ cá nhân"
-              title="Hồ sơ cá nhân"
-              className="p-2 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition"
-            >
-              <UserIcon className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/status')}
-              aria-label="Trạng thái hệ thống"
-              title="Trạng thái hệ thống"
-              className="p-2 rounded-xl cw-text-secondary hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-blue-500/10 transition"
-            >
-              <Activity className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={logout}
-              aria-label="Đăng xuất"
-              title="Đăng xuất"
-              className="p-2 rounded-xl cw-text-secondary hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
+          {/* Chỉ giữ lại duy nhất nút Tạo nhóm mới bên cạnh tên người dùng */}
+          <button
+            type="button"
+            onClick={handleOpenNewGroupModal}
+            aria-label="Tạo nhóm trò chuyện mới"
+            title="Tạo nhóm mới"
+            className="px-3 py-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition shrink-0 shadow-2xs"
+          >
+            <Users className="w-4 h-4 shrink-0" />
+            <span>Tạo nhóm</span>
+          </button>
         </div>
 
-        {/* Thanh tìm kiếm & nút tìm bạn bè */}
+        {/* Thanh tìm kiếm cuộc trò chuyện */}
         <div className="p-3 pb-2 space-y-2.5 border-b cw-border">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Tìm cuộc trò chuyện..."
-                value={sidebarSearch}
-                onChange={(e) => setSidebarSearch(e.target.value)}
-                aria-label="Tìm cuộc trò chuyện"
-                className="w-full cw-input rounded-xl py-2 pl-9 pr-8 text-xs"
-              />
-              {sidebarSearch && (
-                <button
-                  type="button"
-                  onClick={() => setSidebarSearch('')}
-                  aria-label="Xóa từ khóa lọc"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 cw-text-secondary hover:cw-text-main"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowSearchModal(true)}
-              aria-label="Tìm kiếm và kết nối bạn bè"
-              title="Tìm bạn bè mới"
-              className="px-3 py-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition shrink-0"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span className="hidden sm:inline">Kết nối</span>
-            </button>
+          <div className="relative">
+            <Search className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              placeholder="Tìm cuộc trò chuyện..."
+              value={sidebarSearch}
+              onChange={(e) => setSidebarSearch(e.target.value)}
+              aria-label="Tìm cuộc trò chuyện"
+              className="w-full cw-input rounded-xl py-2 pl-9 pr-8 text-xs"
+            />
+            {sidebarSearch && (
+              <button
+                type="button"
+                onClick={() => setSidebarSearch('')}
+                aria-label="Xóa từ khóa lọc"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 cw-text-secondary hover:cw-text-main"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           {/* Bộ lọc nhanh danh sách hội thoại */}
@@ -2556,10 +2648,11 @@ export default function ChatApp() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setSidebarFilter(tab.id)}
-                  className={`px-3 py-1 rounded-lg text-xs font-medium transition ${active
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition ${
+                    active
                       ? 'cw-soft-blue cw-text-primary font-semibold'
                       : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/5'
-                    }`}
+                  }`}
                 >
                   {tab.label}
                 </button>
@@ -2596,9 +2689,19 @@ export default function ChatApp() {
                 <p className="text-xs cw-text-secondary">
                   {sidebarSearch || sidebarFilter !== 'all'
                     ? 'Hãy thử từ khóa khác hoặc chuyển về mục Tất cả.'
-                    : 'Nhấn nút Kết nối để tìm bạn bè và bắt đầu trò chuyện.'}
+                    : 'Nhấn biểu tượng Kết nối ở thanh bên trái hoặc nút bên dưới để tìm bạn bè.'}
                 </p>
               </div>
+              {!sidebarSearch && sidebarFilter === 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setShowSearchModal(true)}
+                  className="px-3.5 py-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Kết nối bạn bè</span>
+                </button>
+              )}
             </div>
           ) : (
             filteredConversations.map((conv) => {
@@ -2711,10 +2814,85 @@ export default function ChatApp() {
             })
           )}
         </div>
+
+        {/* Thanh điều hướng chức năng thu gọn dưới đáy dành riêng cho màn hình Mobile */}
+        <div
+          aria-label="Thanh điều hướng di động"
+          className="md:hidden border-t cw-border px-3 py-2 flex items-center justify-around cw-surface shrink-0"
+        >
+          <button
+            type="button"
+            onClick={() => setSidebarFilter('all')}
+            aria-label="Danh sách tin nhắn"
+            title="Tin nhắn"
+            className={`relative p-2.5 rounded-xl transition flex items-center justify-center ${
+              sidebarFilter === 'all' && !showSearchModal
+                ? 'cw-soft-blue cw-text-primary font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <MessageSquare className="w-5 h-5" />
+            {totalUnreadCount > 0 && (
+              <span className="absolute top-1 right-1 min-w-4 h-4 px-1 rounded-full bg-blue-500 text-white text-[10px] font-bold flex items-center justify-center">
+                {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSearchModal(true)}
+            aria-label="Kết nối bạn bè"
+            title="Kết nối bạn bè"
+            className={`p-2.5 rounded-xl transition flex items-center justify-center ${
+              showSearchModal
+                ? 'cw-soft-blue cw-text-primary font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <UserPlus className="w-5 h-5" />
+          </button>
+
+          <ThemeSwitcher
+            placement="top-center"
+            buttonClassName="p-2.5 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
+            iconClassName="w-5 h-5"
+          />
+
+          <button
+            type="button"
+            onClick={() => navigate('/profile')}
+            aria-label="Hồ sơ cá nhân"
+            title="Hồ sơ cá nhân"
+            className="p-2.5 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
+          >
+            <UserIcon className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/status')}
+            aria-label="Trạng thái hệ thống"
+            title="Trạng thái hệ thống"
+            className="p-2.5 rounded-xl cw-text-secondary hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-blue-500/10 transition flex items-center justify-center"
+          >
+            <Activity className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={logout}
+            aria-label="Đăng xuất"
+            title="Đăng xuất"
+            className="p-2.5 rounded-xl cw-text-secondary hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition flex items-center justify-center"
+          >
+            <LogOut className="w-5 h-5" />
+          </button>
+        </div>
       </aside>
 
       {/* ============================================================== */}
-      {/* KHUNG TRÒ CHUYỆN CHÍNH: Tiêu đề, Danh sách tin nhắn, Khung nhập */}
+      {/* CỘT 3: KHUNG TRÒ CHUYỆN CHÍNH (MAIN CHAT PANEL)                 */}
       {/* ============================================================== */}
       <main
         className={`flex-1 flex-col cw-bg-app min-w-0 relative ${showMobileChat ? 'flex' : 'hidden md:flex'
@@ -2738,7 +2916,7 @@ export default function ChatApp() {
                 <div
                   className="flex items-center gap-3 min-w-0 cursor-pointer flex-1"
                   onClick={() => setShowDetailsSidebar((prev) => !prev)}
-                  title="Bấm để xem thông tin cuộc trò chuyện"
+                  title={`${activeMeta.name} — Bấm để xem thông tin cuộc trò chuyện`}
                 >
                   <Avatar
                     src={activeMeta.avatar}
@@ -2749,7 +2927,7 @@ export default function ChatApp() {
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 min-w-0">
-                      <h2 className="text-sm font-bold cw-text-main truncate">
+                      <h2 className="text-sm sm:text-base font-bold cw-text-main truncate">
                         {activeMeta.name}
                       </h2>
                       {activeConversation.type === 'group' && (
@@ -2778,8 +2956,8 @@ export default function ChatApp() {
                 </div>
               </div>
 
-              {/* Các nút công cụ trên thanh tiêu đề */}
-              <div className="flex items-center gap-2 shrink-0">
+              {/* Các nút công cụ gọn nhẹ trên thanh tiêu đề */}
+              <div className="flex items-center gap-1.5 shrink-0">
                 {activeConversation.type === 'private' && (
                   <>
                     <button
@@ -2794,10 +2972,10 @@ export default function ChatApp() {
                             ? 'Đang có cuộc gọi'
                             : 'Gọi thoại (WebRTC)'
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 p-2.5 lg:px-3 lg:py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
                     >
                       <Phone className="w-4 h-4 cw-text-primary shrink-0" />
-                      <span className="hidden sm:inline">Gọi thoại</span>
+                      <span className="hidden xl:inline">Gọi thoại</span>
                     </button>
 
                     <button
@@ -2812,10 +2990,10 @@ export default function ChatApp() {
                             ? 'Đang có cuộc gọi'
                             : 'Gọi video (WebRTC)'
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 p-2.5 lg:px-3 lg:py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
                     >
                       <Video className="w-4 h-4 cw-text-primary shrink-0" />
-                      <span className="hidden sm:inline">Gọi video</span>
+                      <span className="hidden xl:inline">Gọi video</span>
                     </button>
                   </>
                 )}
@@ -2824,11 +3002,10 @@ export default function ChatApp() {
                   type="button"
                   onClick={() => setShowSearchMessagesModal(true)}
                   aria-label="Tìm kiếm tin nhắn"
-                  title="Tìm kiếm tin nhắn"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0"
+                  title="Tìm kiếm tin nhắn trong cuộc trò chuyện"
+                  className="inline-flex items-center justify-center p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0"
                 >
                   <Search className="w-4 h-4 cw-text-primary shrink-0" />
-                  <span className="hidden sm:inline">Tìm kiếm tin nhắn</span>
                 </button>
 
                 <button
@@ -2841,26 +3018,25 @@ export default function ChatApp() {
                   }
                   title={
                     activeConversation.type === 'group'
-                      ? 'Xem thông tin nhóm'
+                      ? `Xem thông tin nhóm (${activeConversation.members?.length || 0} thành viên)`
                       : 'Xem thông tin cuộc trò chuyện'
                   }
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition shrink-0 ${showDetailsSidebar
+                  className={`inline-flex items-center gap-1.5 p-2.5 lg:px-3 lg:py-2 rounded-xl border text-xs font-medium transition shrink-0 ${showDetailsSidebar
                       ? 'cw-soft-blue cw-text-primary border-blue-500/30 font-semibold'
                       : 'cw-surface-secondary hover:bg-blue-500/10 cw-text-main cw-border'
                     }`}
                 >
                   <Info className="w-4 h-4 cw-text-primary shrink-0" />
-                  <span className="hidden sm:inline">
-                    {activeConversation.type === 'group'
-                      ? `Thông tin nhóm (${activeConversation.members?.length || 0})`
-                      : 'Thông tin'}
-                  </span>
+                  <span className="hidden xl:inline">Thông tin</span>
                 </button>
 
                 {socketStatus !== 'connected' && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 shrink-0">
+                  <span
+                    title="Đang kết nối lại máy chủ..."
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 shrink-0"
+                  >
                     <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Đang kết nối lại...</span>
+                    <span className="hidden lg:inline">Kết nối lại...</span>
                   </span>
                 )}
               </div>
