@@ -378,3 +378,42 @@ Số lượng thành viên: 2 sinh viên
     - Frontend build (`npm --prefix client run build`): **PASS** (`750ms`, `0 errors`).
     - Toàn bộ 8 bộ kiểm thử tự động Backend (`api`, `socket`, `advanced-chat`, `level3-messaging`, `group-management`, `webrtc-call`, `webrtc-call-history`, `docker-two-accounts`): **PASS 100%** trên `chatweb_test_db`.
     - Kiểm thử chế độ Dry-Run của `restore-data.js` và các chốt chặn bảo mật (`Security Guard`): **PASS 100%**.
+
+- [x] **Giai đoạn 15: Khắc phục triệt để Lỗi Mất Preview Tin nhắn Cuối Cùng Sau Khi Thêm/Xóa Thành Viên Nhóm (Real-time State Synchronization Fix — Đã Hoàn Thành)**:
+  - **Phân tích 3 Nguyên nhân gốc rễ (Root Causes)**:
+    1. **Thiếu populate `lastMessageId` ở Backend trong `addMembers` và `removeMember` (`server/src/controllers/conversation.controller.js`)**:
+       - Trong khi các hàm `getConversations`, `getConversationById` và `updateConversation` đều populate `lastMessageId` kèm `senderId` (`content`, `type`, `attachments`, `createdAt`, `readBy`, `callInfo`), thì `addMembers` (dòng 572) và `removeMember` (dòng 656) chỉ populate `members` và `admins`, hoàn toàn bỏ qua `lastMessageId`.
+       - Hệ quả: Payload phản hồi REST API và dữ liệu phát qua sự kiện Socket.IO (`group:member-added`, `group:member-removed`) mang `lastMessageId` dưới dạng raw ID string hoặc unpopulated ObjectId thay vì đối tượng tin nhắn đầy đủ.
+    2. **Ghi đè trắng toàn bộ trạng thái trong React (`client/src/pages/ChatApp.jsx`)**:
+       - Các hàm `handleGroupMemberAdded` và `handleGroupMemberRemoved` nhận payload từ socket và thực thi `prev.map((c) => (c._id === conversationId ? conversation : c))`.
+       - Hàm `handleConversationUpdatedFromSidebar` nhận `res.conversation` và thực thi `{ ...c, ...updatedConv }`.
+       - Cả hai thao tác này ghi đè đối tượng `lastMessageId` đã populate bằng raw string ID từ backend.
+    3. **Thanh bên render preview dựa vào `lastMsg.content` mà không kiểm tra tính chất populated**:
+       - Tại dòng 2710 của `ChatApp.jsx`: `const lastMsg = conv.lastMessageId;`. Khi `lastMsg` là chuỗi ID, chuỗi ID là truthy trong JavaScript nhưng `lastMsg.content` là `undefined` (render ra chuỗi rỗng trong JSX), khiến dòng preview tin nhắn bên dưới tên nhóm biến mất hoàn toàn và chỉ hiện lại sau khi nhấn F5 tải lại danh sách hội thoại từ `getConversations`.
+  - **Giải pháp xử lý triệt để & kiến trúc đồng bộ an toàn**:
+    1. **Backend (`server/src/controllers/conversation.controller.js`)**:
+       - Bổ sung chuỗi populate hoàn chỉnh cho cả `addMembers` và `removeMember`:
+         ```javascript
+         .populate({
+           path: 'lastMessageId',
+           select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+           populate: { path: 'senderId', select: 'username displayName avatarUrl' }
+         })
+         ```
+       - Đảm bảo cả REST response và Socket.IO events (`group:member-added`, `group:member-removed`) luôn cung cấp đối tượng tin nhắn đầy đủ.
+    2. **Frontend State Reconciliation Helper (`client/src/utils/conversationUtils.js`)**:
+       - Hiện thực hàm `reconcileConversation(existingConv, incomingConv)`:
+         - Kiểm tra tính chất populated của `lastMessageId` trên cả state cũ và đối tượng mới.
+         - Nếu `incoming` là unpopulated raw ID hoặc partial object, tự động bảo toàn đối tượng `lastMessageId` đã populated từ state cũ.
+         - Nếu `incoming` mang tin nhắn mới đã populated, cập nhật lên tin nhắn mới.
+         - Bảo toàn toàn vẹn `unreadCount`, `isMuted`, `blockStatus`, và `lastMessageAt`.
+         - Hỗ trợ linh hoạt khi payload incoming sử dụng `conversationId` thay vì `_id`.
+    3. **Tích hợp đồng bộ trong `ChatApp.jsx`**:
+       - Áp dụng `reconcileConversation` trong `handleConversationUpdated`, `handleGroupMemberAdded`, `handleGroupMemberRemoved`, và `handleConversationUpdatedFromSidebar`.
+       - Kiểm tra an toàn `isLastMsgPopulated` tại thanh bên danh sách hội thoại để không bao giờ bị render rỗng hoặc lỗi giao diện.
+  - **Kiểm thử tự động & Đóng gói**:
+    - Frontend build (`npm --prefix client run build`): **PASS** (`616ms`, `0 errors`).
+    - Bộ kiểm thử Group Management mở rộng (`server/test/group-management.test.js`): Thêm kịch bản kiểm tra bảo toàn `lastMessageId` populated sau khi thêm/xóa thành viên: **PASS 100% (26/26)**.
+    - Bộ kiểm thử đơn vị logic đồng bộ (`server/test/reconcile-conversation.test.js`): Kiểm thử toàn diện 7 kịch bản góc cạnh (raw ID, null, populated mới, unreadCount, isMuted, socket payload): **PASS 100% (15/15)**.
+    - Toàn bộ 9 bộ kiểm thử tự động Backend: **PASS 100% (254/254 assertions)** trên cơ sở dữ liệu kiểm thử cách ly.
+    - Cơ sở dữ liệu chính `chatweb_db` được bảo toàn nguyên vẹn 100%.

@@ -13,7 +13,8 @@
     "test:level3": "node test/level3-messaging.test.js",
     "test:group-mgmt": "node test/group-management.test.js",
     "test:call": "node test/webrtc-call.test.js",
-    "test:call-history": "node test/webrtc-call-history.test.js"
+    "test:call-history": "node test/webrtc-call-history.test.js",
+    "test:reconcile": "node test/reconcile-conversation.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

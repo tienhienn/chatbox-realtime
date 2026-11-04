@@ -571,7 +571,15 @@ export const addMembers = async (req, res, next) => {
 
     const updated = await Conversation.findById(id)
       .populate('members', 'username displayName avatarUrl lastSeen bio')
-      .populate('admins', 'username displayName avatarUrl');
+      .populate('admins', 'username displayName avatarUrl')
+      .populate({
+        path: 'lastMessageId',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+        populate: {
+          path: 'senderId',
+          select: 'username displayName avatarUrl',
+        },
+      });
 
     // Socket.IO event thông báo cho tất cả thành viên trong phòng và thành viên mới được thêm
     const io = req.app.get('io');
@@ -655,7 +663,15 @@ export const removeMember = async (req, res, next) => {
 
     const updated = await Conversation.findById(id)
       .populate('members', 'username displayName avatarUrl lastSeen bio')
-      .populate('admins', 'username displayName avatarUrl');
+      .populate('admins', 'username displayName avatarUrl')
+      .populate({
+        path: 'lastMessageId',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+        populate: {
+          path: 'senderId',
+          select: 'username displayName avatarUrl',
+        },
+      });
 
     // Socket.IO event thông báo
     const io = req.app.get('io');

@@ -10,6 +10,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
 import CallMessageCard from '../components/CallMessageCard';
+import { reconcileConversation } from '../utils/conversationUtils';
 import {
   resolveMediaUrl,
   isImageAttachment,
@@ -576,34 +577,42 @@ export default function ChatApp() {
     };
 
     const handleConversationUpdated = (updatedConv) => {
+      const convId = updatedConv.conversationId || updatedConv._id;
       setConversations((prev) =>
         prev.map((c) =>
-          c._id === updatedConv.conversationId || c._id === updatedConv._id
-            ? { ...c, ...updatedConv }
+          c._id === convId
+            ? reconcileConversation(c, updatedConv)
             : c
         )
       );
-      if (activeConversationRef.current?._id === updatedConv._id) {
-        setActiveConversation((prev) => ({ ...prev, ...updatedConv }));
+      if (
+        activeConversationRef.current?._id === updatedConv._id ||
+        activeConversationRef.current?._id === updatedConv.conversationId
+      ) {
+        setActiveConversation((prev) => reconcileConversation(prev, updatedConv));
       }
     };
 
     const handleGroupMemberAdded = ({ conversationId, conversation }) => {
       setConversations((prev) =>
-        prev.map((c) => (c._id === conversationId ? conversation : c))
+        prev.map((c) =>
+          c._id === conversationId ? reconcileConversation(c, conversation) : c
+        )
       );
       if (activeConversationRef.current?._id === conversationId) {
-        setActiveConversation(conversation);
+        setActiveConversation((prev) => reconcileConversation(prev, conversation));
         showToast('Thành viên mới đã được thêm vào nhóm.', 'info');
       }
     };
 
     const handleGroupMemberRemoved = ({ conversationId, conversation }) => {
       setConversations((prev) =>
-        prev.map((c) => (c._id === conversationId ? conversation : c))
+        prev.map((c) =>
+          c._id === conversationId ? reconcileConversation(c, conversation) : c
+        )
       );
       if (activeConversationRef.current?._id === conversationId) {
-        setActiveConversation(conversation);
+        setActiveConversation((prev) => reconcileConversation(prev, conversation));
       }
     };
 
@@ -847,11 +856,12 @@ export default function ChatApp() {
   };
 
   const handleConversationUpdatedFromSidebar = (updatedConv) => {
-    setActiveConversation((prev) => ({ ...prev, ...updatedConv }));
+    const convId = updatedConv._id || updatedConv.conversationId;
+    setActiveConversation((prev) => reconcileConversation(prev, updatedConv));
     setConversations((prev) =>
       prev.map((c) =>
-        c._id === updatedConv._id || c._id === updatedConv.conversationId
-          ? { ...c, ...updatedConv }
+        c._id === convId
+          ? reconcileConversation(c, updatedConv)
           : c
       )
     );
@@ -2707,7 +2717,14 @@ export default function ChatApp() {
             filteredConversations.map((conv) => {
               const meta = getConversationMeta(conv);
               const isActive = activeConversation?._id === conv._id;
-              const lastMsg = conv.lastMessageId;
+              const rawLastMsg = conv.lastMessageId;
+              const isLastMsgPopulated =
+                rawLastMsg &&
+                typeof rawLastMsg === 'object' &&
+                (rawLastMsg.content !== undefined ||
+                  rawLastMsg.type !== undefined ||
+                  rawLastMsg.deletedForEveryoneAt !== undefined);
+              const lastMsg = isLastMsgPopulated ? rawLastMsg : null;
               const unread = conv.unreadCount || 0;
 
               return (
@@ -4137,7 +4154,7 @@ export default function ChatApp() {
                                 [u._id]
                               );
                               if (res.success) {
-                                setActiveConversation(res.conversation);
+                                handleConversationUpdatedFromSidebar(res.conversation);
                                 setGroupSearchQuery('');
                                 setGroupSearchResults([]);
                                 showToast('Đã thêm thành viên vào nhóm.', 'success');
@@ -4229,7 +4246,7 @@ export default function ChatApp() {
                                     mId
                                   );
                                   if (res.success) {
-                                    setActiveConversation(res.conversation);
+                                    handleConversationUpdatedFromSidebar(res.conversation);
                                     showToast('Đã xóa thành viên khỏi nhóm.', 'info');
                                   }
                                 } catch (err) {
