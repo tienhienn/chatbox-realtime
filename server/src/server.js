@@ -16,6 +16,7 @@ import userRoutes from './routes/user.routes.js';
 import conversationRoutes from './routes/conversation.routes.js';
 import messageRoutes from './routes/message.routes.js';
 import uploadRoutes from './routes/upload.routes.js';
+import { protectUploadedFiles } from './middleware/upload.js';
 import { setupSocketIO } from './socket/socketHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -61,8 +62,8 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
 
-// Phục vụ tệp tĩnh tải lên (hình ảnh và tài liệu đính kèm)
-app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
+// Phục vụ tệp tĩnh tải lên có kiểm tra phân quyền đối với tệp đính kèm riêng tư
+app.use('/uploads', protectUploadedFiles, express.static(path.resolve(__dirname, '../uploads')));
 
 // Rate limiter chung cho toàn bộ API (bỏ qua khi đang chạy test để không ảnh hưởng bài kiểm thử tải)
 if (process.env.NODE_ENV !== 'test') {

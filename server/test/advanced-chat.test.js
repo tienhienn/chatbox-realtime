@@ -366,6 +366,14 @@ async function runTests() {
     const staticRes = await fetch(`${BASE_URL}${uploadJson.data.url}`);
     assert(staticRes.status === 200, 'Express phục vụ thành công file tĩnh ảnh vừa upload');
 
+    // Dọn dẹp file ảnh test vừa tạo trên ổ đĩa
+    if (uploadJson.data?.url) {
+      const uploadedDiskPath = path.resolve(__dirname, '..', uploadJson.data.url.replace(/^\//, ''));
+      if (fs.existsSync(uploadedDiskPath)) {
+        fs.unlinkSync(uploadedDiskPath);
+      }
+    }
+
     // Ngắt kết nối socket
     socketA.disconnect();
     socketB.disconnect();

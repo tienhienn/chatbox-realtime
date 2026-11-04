@@ -465,6 +465,49 @@ async function runLevel3Tests() {
     assert(fileMsgRes.data.data.type === 'file', 'Loại tin nhắn được lưu chuẩn xác là "file"');
     assert(fileMsgRes.data.data.attachments.length === 1, 'Metadata đính kèm được lưu đầy đủ');
 
+    // 4. Kiểm tra xác thực chữ ký nhị phân (Magic Bytes) cho ảnh giả mạo (.png chứa text/MZ)
+    const fakeImgHeader = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="disguised.png"\r\nContent-Type: image/png\r\n\r\n`
+    );
+    const fakeImgBody = Buffer.from('NOT_A_REAL_PNG_BINARY_CONTENT');
+    const fakeImgMultipart = Buffer.concat([fakeImgHeader, fakeImgBody, docFooter]);
+
+    const uploadFakeImgRes = await fetch(`${BASE_URL}/api/upload/image`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenA}`,
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      },
+      body: fakeImgMultipart,
+    });
+    assert(
+      uploadFakeImgRes.status === 400,
+      'Chặn tệp giả mạo phần mở rộng .png nhưng không có chữ ký nhị phân ảnh hợp lệ (400 Bad Request)'
+    );
+
+    // 5. Kiểm tra bảo vệ quyền truy cập tệp đính kèm trong hội thoại riêng tư
+    const unauthFileRes = await fetch(`${BASE_URL}${uploadDocJson.data.url}`);
+    assert(
+      unauthFileRes.status === 401,
+      'Chặn truy cập tệp đính kèm hội thoại khi chưa đăng nhập (401 Unauthorized)'
+    );
+
+    const outsiderFileRes = await fetch(`${BASE_URL}${uploadDocJson.data.url}`, {
+      headers: { Authorization: `Bearer ${tokenC}` },
+    });
+    assert(
+      outsiderFileRes.status === 403,
+      'Chặn người ngoài hội thoại (User C) tải tệp đính kèm riêng tư (403 Forbidden)'
+    );
+
+    const memberFileRes = await fetch(`${BASE_URL}${uploadDocJson.data.url}?download=1`, {
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    assert(
+      memberFileRes.status === 200,
+      'Thành viên hội thoại (User B) tải xuống tệp đính kèm hợp lệ thành công (200 OK)'
+    );
+
     console.log('\n--- CHECKPOINT C2: FEATURE 5 — SEARCH MESSAGES ---');
 
     // Tạo các tin nhắn có từ khóa đặc thù để kiểm tra tìm kiếm
@@ -564,8 +607,14 @@ async function runLevel3Tests() {
       'unreadCount xóa về 0 ngay sau khi người dùng đánh dấu đã xem'
     );
 
-    // Dọn dẹp fixtures cục bộ
+    // Dọn dẹp fixtures cục bộ và tệp test đã upload
     fs.rmSync(testDir, { recursive: true, force: true });
+    if (uploadDocJson.data?.url) {
+      const uploadedFileDiskPath = path.resolve(__dirname, '..', uploadDocJson.data.url.replace(/^\//, ''));
+      if (fs.existsSync(uploadedFileDiskPath)) {
+        fs.unlinkSync(uploadedFileDiskPath);
+      }
+    }
     socketA.disconnect();
     socketB.disconnect();
 
