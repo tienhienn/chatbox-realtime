@@ -1,0 +1,28 @@
+[
+  {
+    "_id": "6aeae434da39b8689328f4e8",
+    "username": "tienhien",
+    "email": "huynhletienhien@gmail.com",
+    "passwordHash": "$2b$10$CTKFw/EVv51cM.uhGgmsJ.UZl.cjr5NOtrKGX0rmzWyii1XamieOW",
+    "displayName": "TienHien1",
+    "bio": "",
+    "avatarUrl": "https://api.dicebear.com/7.x/bottts/svg?seed=tienhien",
+    "lastSeen": "2026-11-04T07:52:20.753Z",
+    "createdAt": "2026-11-04T07:52:20.757Z",
+    "updatedAt": "2026-11-04T07:52:20.757Z",
+    "__v": 0
+  },
+  {
+    "_id": "6aeae46fda39b8689328f4f1",
+    "username": "hien",
+    "email": "huynhletienhien2410@gmail.com",
+    "passwordHash": "$2b$10$eA2m3fiY9IiBU1SNYS47GeY6e7ZJ8Oh9PLa5KzzUA5sOxkuZBR0P6",
+    "displayName": "TienHien2",
+    "bio": "",
+    "avatarUrl": "https://api.dicebear.com/7.x/bottts/svg?seed=hien",
+    "lastSeen": "2026-11-04T07:53:19.774Z",
+    "createdAt": "2026-11-04T07:53:19.776Z",
+    "updatedAt": "2026-11-04T07:53:19.776Z",
+    "__v": 0
+  }
+]
