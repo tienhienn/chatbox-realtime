@@ -92,6 +92,9 @@ Mở trình duyệt truy cập: **`http://localhost:5173`** để kiểm tra gia
 | Lệnh | Ý nghĩa |
 | :--- | :--- |
 | `npm run dev` | Chạy đồng thời cả Backend và Frontend trong một Terminal |
+| `npm test` | Chạy bộ kiểm thử tự động REST API & Authentication (33 tests) |
+| `npm run test:socket` | Chạy bộ kiểm thử tự động Real-time Socket.IO & MongoDB (24 tests) |
+| `npm run test:all` | Chạy toàn bộ 57 bài kiểm thử hồi quy (REST API + Socket.IO) |
 | `npm run server:dev` | Chỉ chạy Backend ở chế độ tự động reload (`nodemon`) |
 | `npm run client:dev` | Chỉ chạy Frontend với máy chủ phát triển Vite |
 | `npm run build:client` | Kiểm tra đóng gói mã nguồn Frontend ra thư mục `dist` |
@@ -99,14 +102,21 @@ Mở trình duyệt truy cập: **`http://localhost:5173`** để kiểm tra gia
 
 ---
 
-## 6. Kiểm tra kết nối MongoDB Local
+## 6. Trải nghiệm Chat Real-time trên hai trình duyệt độc lập
 
-Database của dự án: **`chatweb_db`**  
-Chuỗi kết nối: **`mongodb://127.0.0.1:27017/chatweb_db`**
+1. Khởi chạy dự án bằng lệnh: `npm run dev`.
+2. Mở trình duyệt thường vào [http://localhost:5173](http://localhost:5173) và đăng ký tài khoản `alice`.
+3. Mở một cửa sổ trình duyệt ẩn danh (Incognito) hoặc một trình duyệt khác (như Edge/Chrome) vào [http://localhost:5173](http://localhost:5173) và đăng ký tài khoản `bob`.
+4. Tìm kiếm nhau bằng username hoặc email và bấm "Nhắn tin".
+5. Thử nhắn tin, chỉnh sửa tin nhắn, thu hồi tin nhắn hoặc gõ chữ: Cả hai trình duyệt sẽ đồng bộ hóa tức thì theo thời gian thực mà không cần tải lại trang!
+6. Mở **MongoDB Compass**, kết nối `mongodb://127.0.0.1:27017/chatweb_db` để quan sát dữ liệu đã lưu kiên cố.
 
-Bạn có thể mở **MongoDB Compass**, dán chuỗi kết nối trên và bấm **Connect** để theo dõi các collection và dữ liệu phục vụ cho buổi thuyết trình với giảng viên.
+---
 
-Xem thêm tài liệu chi tiết:
+## 7. Tài liệu kỹ thuật chi tiết
+
+- [Đặc tả sự kiện Real-time Socket.IO (SOCKET_EVENTS.md)](docs/SOCKET_EVENTS.md)
+- [Thiết kế Cơ sở dữ liệu NoSQL & Schema (DATABASE.md)](docs/DATABASE.md)
 - [Hướng dẫn cài đặt chi tiết (SETUP.md)](docs/SETUP.md)
 - [Báo cáo tiến độ và lộ trình tính năng (PROGRESS.md)](docs/PROGRESS.md)
 

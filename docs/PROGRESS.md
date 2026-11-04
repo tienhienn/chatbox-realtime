@@ -85,17 +85,59 @@ Số lượng thành viên: 2 sinh viên
 
 ---
 
-## Giai đoạn 3: Tính năng Tin nhắn & Phòng chat Real-time Socket.IO (Kế hoạch tiếp theo)
+## Giai đoạn 3: Tính Năng Chat Real-Time Socket.IO (Đã Hoàn Thành)
 
-- [ ] Thiết lập Socket.IO Events: `join_room`, `send_message`, `receive_message`, `typing_indicator`.
-- [ ] Đồng bộ hóa trạng thái Online/Offline theo thời gian thực của người dùng.
-- [ ] Real-time updates: Hiển thị ngay tin nhắn mới tới các thành viên trong phòng chat mà không cần reload trang.
-- [ ] Real-time typing status: Hiển thị hiệu ứng "... đang nhập tin nhắn".
-- [ ] Real-time edit & recall: Đồng bộ sự kiện chỉnh sửa hoặc thu hồi tin nhắn tức thời tới tất cả người tham gia.
+- [x] **Socket.IO Server Khởi tạo & Bảo mật**:
+  - Tích hợp Socket.IO dùng chung HTTP server với Express 4.
+  - Middleware xác thực Socket Connection trích xuất JWT Token an toàn từ HTTP-only Cookie hoặc Authorization header.
+  - Tự động từ chối (reject) kết nối không có token hoặc token không hợp lệ (401 Reject).
+  - Tự động join room cá nhân theo `user:${userId}` khi kết nối thành công.
+- [x] **Quản lý Room & Phân quyền bảo mật**:
+  - `conversation:join`: Chỉ cho phép người dùng gia nhập room cuộc trò chuyện nếu là thành viên trong `members` (Kiểm tra authorization chặt chẽ).
+  - `conversation:leave`: Rời khỏi room khi chuyển đổi cuộc trò chuyện.
+  - Tuyệt đối không tin tưởng `senderId` từ client, luôn gắn `socket.user._id` đã xác thực từ JWT.
+- [x] **Hệ thống Sự Kiện Real-Time Hai Chiều**:
+  - `message:send`: Gửi tin nhắn real-time kèm Acknowledgement callback. Lưu thành công vào MongoDB trước khi phát sóng sự kiện.
+  - `message:new`: Broadcast tin nhắn tới tất cả client trong room cuộc trò chuyện.
+  - `conversation:updated`: Cập nhật `lastMessage` và đẩy cuộc trò chuyện lên đầu danh sách trong Sidebar cho tất cả thành viên.
+  - `message:edit` & `message:updated`: Đồng bộ hóa nội dung chỉnh sửa tức thì, chỉ cho phép chính chủ sửa tin.
+  - `message:delete` & `message:deleted`: Thu hồi tin nhắn đối với mọi người (Soft delete), đồng bộ tức thời.
+  - `typing:start`, `typing:stop` & `typing:update`: Hiển thị hiệu ứng "... đang soạn tin nhắn" với cơ chế debounce 2.5s.
+- [x] **Độ tin cậy & Khả năng chịu lỗi (Reliability)**:
+  - Cơ chế **Idempotency** chống lưu trùng tin nhắn khi client retry bằng `clientTempId`.
+  - Quản lý trạng thái tin nhắn `sending` -> `sent` / `failed` kèm nút Thử lại (Retry).
+  - Tự động đồng bộ lại tin nhắn từ MongoDB sau khi Socket Disconnect và Reconnect.
+  - Khử trùng lặp đa tầng trên React state và Database index.
+  - Hỗ trợ đa tab (Multiple browser tabs) thông qua room `user:${userId}`.
+- [x] **Giao diện Chat UI Hoàn Thiện**:
+  - Tích hợp Socket.IO client vào giao diện [ChatApp.jsx](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/client/src/pages/ChatApp.jsx).
+  - Huy hiệu trạng thái kết nối Realtime Online / Reconnecting trực quan.
+  - Hỗ trợ phím Enter để gửi tin nhắn, Shift+Enter để xuống dòng.
+  - Tự động cuộn xuống tin nhắn mới nhất (Auto scroll).
+  - Skeleton loading khi tải cuộc trò chuyện và tin nhắn.
+  - Responsive đầy đủ trên cả giao diện Di động (Mobile) và Máy tính (Desktop).
+- [x] **Kiểm thử Tích hợp Socket.IO & MongoDB Tự động (24/24 PASS)**:
+  - File kiểm thử: `server/test/socket.test.js`.
+  - Kiểm tra kết nối từ chối không token & thành công có token.
+  - Kiểm tra phân quyền cấm người ngoài gia nhập room.
+  - Kiểm tra User A gửi, User B nhận ngay lập tức qua Socket.
+  - Kiểm tra lưu kiên cố vào MongoDB.
+  - Kiểm tra chống trùng lặp khi retry với cùng `clientTempId`.
+  - Kiểm tra đồng bộ hóa chỉnh sửa & thu hồi tin nhắn.
+  - Kiểm tra Typing indicator start/stop.
+  - Kiểm tra Disconnect/Reconnect và đồng bộ tin nhắn offline từ MongoDB.
+  - **Kết quả: 24/24 PASS (100% Thành công)**.
+  - **Tổng kết kiểm thử toàn hệ thống (API + Socket): 57/57 PASS**.
+- [x] **Tài liệu Kỹ thuật**:
+  - `docs/SOCKET_EVENTS.md`: Đặc tả chi tiết các Socket Events, sơ đồ tuần tự (Mermaid Sequence Diagrams), cơ chế bắt tay và bảo mật.
 
 ---
 
-## Giai đoạn 4: Tối ưu hóa & Hoàn thiện Đồ án
+## Giai đoạn 4: Tối ưu hóa & Hoàn thiện Đồ án (Kế hoạch tiếp theo)
+
+- [ ] Upload tệp đính kèm / hình ảnh qua Cloud Storage (Cloudinary / S3) hoặc local static uploads.
+- [ ] Trình diễn dữ liệu đồ thị trên MongoDB Compass để phục vụ báo cáo hội đồng.
+- [ ] Soạn slide thuyết trình và hoàn thiện báo cáo môn học.
 
 - [ ] Upload tệp đính kèm / hình ảnh qua Cloud Storage (Cloudinary / S3) hoặc local static uploads.
 - [ ] Trình diễn dữ liệu đồ thị trên MongoDB Compass để phục vụ báo cáo hội đồng.

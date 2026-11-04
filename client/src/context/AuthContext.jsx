@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { authService } from '../services/auth.service';
+import { connectSocket, disconnectSocket } from '../services/socket';
 
 const AuthContext = createContext(null);
 
@@ -34,6 +35,15 @@ export function AuthProvider({ children }) {
       isMounted = false;
     };
   }, []);
+
+  // Tự động kết nối/ngắt kết nối Socket.IO theo trạng thái đăng nhập
+  useEffect(() => {
+    if (user) {
+      connectSocket();
+    } else {
+      disconnectSocket();
+    }
+  }, [user]);
 
   const login = async (credentials) => {
     const data = await authService.login(credentials);

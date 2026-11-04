@@ -175,6 +175,22 @@ export const createMessage = async (req, res, next) => {
         },
       });
 
+    // Phát sự kiện Socket.IO nếu có instance io
+    const io = req.app?.get('io');
+    if (io) {
+      io.to(`conversation:${conversationId}`).emit('message:new', {
+        conversationId,
+        message: newMessage,
+      });
+      for (const memberId of conversation.members) {
+        io.to(`user:${memberId.toString()}`).emit('conversation:updated', {
+          conversationId,
+          lastMessageId: newMessage,
+          lastMessageAt: newMessage.createdAt,
+        });
+      }
+    }
+
     res.status(201).json({
       success: true,
       message: 'Gửi tin nhắn thành công',
@@ -233,6 +249,14 @@ export const editMessage = async (req, res, next) => {
 
     const updated = await Message.findById(id).populate('senderId', 'username displayName avatarUrl');
 
+    const io = req.app?.get('io');
+    if (io) {
+      io.to(`conversation:${message.conversationId}`).emit('message:updated', {
+        conversationId: message.conversationId,
+        message: updated,
+      });
+    }
+
     res.status(200).json({
       success: true,
       message: 'Chỉnh sửa tin nhắn thành công',
@@ -275,6 +299,15 @@ export const deleteMessage = async (req, res, next) => {
     message.content = 'Tin nhắn này đã bị xóa';
     message.attachments = [];
     await message.save();
+
+    const io = req.app?.get('io');
+    if (io) {
+      io.to(`conversation:${message.conversationId}`).emit('message:deleted', {
+        conversationId: message.conversationId,
+        messageId: message._id,
+        deletedForEveryoneAt: message.deletedForEveryoneAt,
+      });
+    }
 
     res.status(200).json({
       success: true,
