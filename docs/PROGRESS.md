@@ -20,7 +20,7 @@ Số lượng thành viên: 2 sinh viên
 - [x] **Cấu trúc Monorepo tối ưu**:
   - `client/`: React 19 + Vite 8 + Tailwind CSS 4 + React Router 7 + Axios + Socket.IO-client + Lucide Icons.
   - `server/`: Node.js + Express + Mongoose + Socket.IO + Helmet + CORS + Cookie-parser + Express-rate-limit + Nodemon.
-  - `docs/`: Chứa `SETUP.md` và `PROGRESS.md`.
+  - `docs/`: Chứa `SETUP.md`, `PROGRESS.md`, `DATABASE.md`, `SOCKET_EVENTS.md`, `TESTING.md`.
   - `.gitignore`: Bảo vệ toàn diện, không commit secret `.env` và thư mục `node_modules`.
 
 ---
@@ -30,7 +30,7 @@ Số lượng thành viên: 2 sinh viên
 - [x] **Thiết kế Database NoSQL Mongoose Schemas**:
   - **`User` Schema**: `username` (unique), `email` (unique), `passwordHash` (`select: false`), `displayName`, `avatarUrl`, `bio`, `lastSeen`, `createdAt`, `updatedAt`.
   - **`Conversation` Schema**: `type` (`private`/`group`), `name`, `avatarUrl`, `members`, `admins`, `lastMessageId`, `lastMessageAt`, `createdBy`, `privateKey` (unique sparse index chống tạo trùng cặp user 1-1).
-  - **`Message` Schema**: `conversationId`, `senderId`, `content`, `type`, `attachments` (metadata URL, size, mimeType - không lưu binary vào DB), `replyTo`, `reactions`, `readBy`, `editedAt`, `deletedForEveryoneAt`, `clientTempId` (Idempotency key chống lưu trùng khi retry).
+  - **`Message` Schema**: `conversationId`, `senderId`, `content`, `type`, `attachments` (metadata URL, size, mimeType - không lưu binary vào DB), `replyTo`, `reactions`, `readBy`, `editedAt`, `deletedForEveryoneAt`, `deletedForUsers`, `clientTempId` (Idempotency key chống lưu trùng khi retry).
   - **Indexes tối ưu**:
     - `{ conversationId: 1, createdAt: -1 }`: Cho Cursor Pagination siêu tốc.
     - `{ conversationId: 1, senderId: 1, clientTempId: 1 }`: Cho cơ chế chống gửi trùng lặp.
@@ -97,47 +97,78 @@ Số lượng thành viên: 2 sinh viên
   - Admin có quyền thêm thành viên mới (`POST /api/conversations/:id/members`) và kick thành viên (`DELETE /api/conversations/:id/members/:userId`).
   - Thành viên thường bị từ chối quyền thêm/xóa người khác (403 Forbidden).
   - Thành viên tự do rời nhóm bất cứ lúc nào.
-  - Phát sự kiện Socket real-time: `group:member-added`, `group:member-removed`, `group:removed-you`, `conversation:new`, `conversation:updated`.
 - [x] **2. Online / Offline Status & Multi-Tab Tracking**:
   - Quản lý trạng thái trực tuyến đa tab qua in-memory `Map<userId, Set<socketId>>`.
-  - Khi mở tab đầu tiên: broadcast `user:status` (`isOnline: true`).
-  - Khi mở thêm nhiều tab: duy trì kết nối mượt mà, không phát lặp sự kiện thừa.
-  - Khi đóng tab cuối cùng: chỉ khi toàn bộ socket của user đã ngắt kết nối thì mới chuyển sang Offline.
-  - Ghi nhận `lastSeen = new Date()` vào MongoDB đúng 1 lần duy nhất khi offline hoàn toàn (tuyệt đối không ghi đĩa định kỳ gây quá tải).
-  - Gửi danh sách toàn bộ người dùng đang online qua sự kiện `users:online`.
+  - Ghi nhận `lastSeen = new Date()` vào MongoDB đúng 1 lần duy nhất khi offline hoàn toàn.
   - Hiển thị chấm xanh trực tuyến và thời gian hoạt động gần nhất trên Sidebar và Header.
 - [x] **3. Typing Indicator (Thời gian thực)**:
   - Sự kiện `typing:start` và `typing:stop`, phát tới các client khác qua `typing:update`.
-  - Hỗ trợ cho cả hội thoại cá nhân 1-1 và trò chuyện nhóm.
-  - Tự động debounce và tắt sau 2.5 giây không gõ phím.
-  - Trạng thái hoàn toàn lưu in-memory, **không ghi dữ liệu vào MongoDB**.
+  - Hoàn toàn xử lý in-memory, **không ghi dữ liệu vào MongoDB**.
 - [x] **4. Read Receipts & Unread Badges**:
   - Endpoint `POST /api/conversations/:id/read` và sự kiện Socket `message:read`.
   - Cập nhật mảng `readBy: [{ userId, readAt }]` của các tin nhắn trong cuộc trò chuyện.
-  - Sử dụng MongoDB Aggregation tối ưu hóa truy vấn đếm số tin nhắn chưa đọc `unreadCount` cho mỗi cuộc trò chuyện.
-  - Hiển thị huy hiệu số tin chưa đọc (Unread badge) trên Sidebar.
-  - Đánh dấu đã đọc tức thì khi người dùng mở cuộc trò chuyện.
-  - Hiển thị trạng thái tin nhắn trực quan: 1 dấu kiểm `✓` (Đã gửi) và 2 dấu kiểm xanh `✓✓` (Đã xem).
+  - Hiển thị huy hiệu số tin chưa đọc (Unread badge) trên Sidebar bằng MongoDB Aggregation.
 - [x] **5. User Profile Real-time Sync**:
   - `PATCH /api/users/me` cập nhật displayName, avatarUrl, bio.
-  - Phát sóng sự kiện `user:profile-updated` tới tất cả các client đang kết nối để cập nhật tên và avatar hiển thị ngay lập tức mà không cần reload trang.
+  - Phát sóng sự kiện `user:profile-updated` tức thì.
 - [x] **6. Image & Emoji Pickers (Local Uploads)**:
   - Cài đặt `multer` lưu trữ đĩa cứng cục bộ tại thư mục `server/uploads/images/`.
-  - Bộ lọc MIME Type an toàn: `image/jpeg`, `image/png`, `image/webp`, `image/gif`.
   - Giới hạn dung lượng tải lên tối đa 5MB.
-  - Express phục vụ tệp tĩnh qua endpoint `/uploads/images/:filename`.
-  - Không lưu binary vào MongoDB, chỉ lưu URL và metadata.
-  - Preview thumbnail ảnh trước khi gửi kèm nút hủy.
-  - Hộp thoại chọn Emoji nhẹ nhàng, trực quan với các danh mục cảm xúc phổ biến.
-  - Tính năng Lightbox xem ảnh kích thước đầy đủ và nút tải ảnh về máy.
-- [x] **7. UI/UX & Reliability**:
-  - Giao diện Dark theme cao cấp, tinh chỉnh bằng Tailwind CSS 4.
-  - Toast notifications nổi bật hiển thị các hành động thêm/xóa thành viên, gửi ảnh, lỗi mạng.
-  - Hỗ trợ đầy đủ Desktop và Responsive Mobile navigation (Back button, drawer).
-- [x] **8. Kiểm thử Tự động Cấp độ 2 (Level 2 Test Suite)**:
-  - File test: `server/test/advanced-chat.test.js`.
-  - Kết quả: **25/25 PASS (100% Thành công)**.
-  - **Tổng kết kiểm thử toàn hệ thống: 82/82 PASS**.
+- [x] **7. Kiểm thử Tự động Cấp độ 2 (Level 2 Test Suite)**:
+  - `server/test/advanced-chat.test.js`: **26/26 PASS**.
+
+---
+
+## Giai đoạn 6: Advanced Messaging Features - Level 3 (Prompt 3B - Đã Hoàn Thành)
+
+- [x] **1. Feature 1: Trả Lời Tin Nhắn (Reply Message)**:
+  - Thanh xem trước trích dẫn (Quote preview) nổi bật phía trên khung nhập tin nhắn.
+  - Bấm vào trích dẫn sẽ cuộn mượt mà (smooth scroll) và highlight tin nhắn gốc.
+  - Xử lý trực quan khi tin nhắn gốc đã bị thu hồi: hiển thị "Tin nhắn đã được thu hồi".
+  - Validation chặt chẽ ở Backend: tin nhắn reply phải thuộc cùng conversation, từ chối reply tin nhắn đã bị thu hồi.
+  - Real-time broadcast sự kiện `message:new` kèm populated `replyTo` (nội dung, người gửi, attachments).
+- [x] **2. Feature 2: Thả Biểu Cảm Tin Nhắn (Message Reactions)**:
+  - Hỗ trợ 6 biểu cảm chuẩn: ❤️, 👍, 😂, 😮, 😢, 😡.
+  - Mỗi người dùng chỉ có tối đa 1 biểu cảm duy nhất trên 1 tin nhắn tại một thời điểm.
+  - Thả biểu cảm khác: tự động cập nhật biểu cảm mới. Bấm lại cùng biểu cảm: hủy/xóa biểu cảm (toggle off).
+  - Không cho phép thả biểu cảm vào tin nhắn đã bị thu hồi.
+  - Cập nhật nguyên tử (Atomic Update) trên MongoDB bằng `$pull` rồi `$push`.
+  - Đồng bộ real-time tức thời qua sự kiện `message:reaction`.
+- [x] **3. Feature 3: Thu Hồi Tin Nhắn & Xóa Ở Phía Tôi (Recall vs. Delete for me)**:
+  - **Thu hồi cho mọi người (Recall)**:
+    - Chỉ người gửi tin nhắn mới có quyền thu hồi.
+    - Soft delete trên MongoDB: cập nhật `deletedForEveryoneAt = new Date()`, làm mờ nội dung thành "Tin nhắn đã được thu hồi", xóa danh sách attachments.
+    - Broadcast tức thời sự kiện `message:recalled` và `message:deleted` tới toàn bộ thành viên trong phòng.
+  - **Xóa chỉ ở phía tôi (Delete for me)**:
+    - Bất kỳ thành viên nào cũng có quyền ẩn tin nhắn phía cá nhân mình.
+    - Thêm `userId` vào mảng `deletedForUsers: [ObjectId]` trên MongoDB document.
+    - **Document không bị xóa khỏi MongoDB**, các thành viên khác vẫn xem được bình thường.
+    - Các truy vấn lấy tin nhắn (`getMessages`) và tìm kiếm (`searchMessages`) tự động lọc `{ deletedForUsers: { $ne: req.user._id } }`.
+    - Phát sự kiện `message:deleted-for-me` tới room cá nhân `user:${userId}` để đồng bộ ẩn trên mọi tab của người đó.
+- [x] **4. Feature 4: Gửi Tệp Đính Kèm (File Attachments)**:
+  - Upload tệp lên đĩa cứng cục bộ tại `server/uploads/files/` qua `multer`.
+  - Giới hạn dung lượng tối đa 25MB.
+  - Bộ lọc bảo mật nghiêm ngặt chặn toàn bộ tệp thực thi / script nguy hiểm (`.exe`, `.bat`, `.cmd`, `.sh`, `.php`, `.js`, v.v.).
+  - Phục vụ tệp tĩnh qua Express: `/uploads/files/:filename`.
+  - Thẻ hiển thị tệp đính kèm với tên file, định dạng dung lượng thân thiện (KB, MB) và nút tải về trực tiếp.
+- [x] **5. Feature 5: Tìm Kiếm Tin Nhắn Trong Hội Thoại (Search Messages)**:
+  - Endpoint REST API: `GET /api/conversations/:id/messages/search?q=...&page=...&limit=...`.
+  - Phân quyền: chỉ thành viên cuộc trò chuyện mới có quyền tìm kiếm.
+  - Tự động loại trừ các tin nhắn đã thu hồi và các tin nhắn đã bị xóa ở phía người dùng đó.
+  - Thoát ký tự đặc biệt an toàn (Safe Regex Escaping) chống tấn công NoSQL Injection / ReDoS.
+  - Giao diện ngăn tìm kiếm (Search Drawer) trực quan với danh sách kết quả phân trang, nhấp chuột để cuộn ngay tới tin nhắn khớp từ khóa.
+- [x] **6. Feature 6: Đồng Bộ Huy Hiệu Tin Chưa Đọc (Unread Notifications)**:
+  - Hiển thị huy hiệu số tin chưa đọc trên Sidebar cho từng cuộc trò chuyện.
+  - Tự động xóa huy hiệu và đánh dấu đã đọc khi người dùng mở cuộc trò chuyện (`POST /api/conversations/:id/read`).
+  - Đồng bộ đa tab: khi đọc tin nhắn ở tab 1, tab 2 tự động xóa unread badge mà không cần tải lại trang.
+- [x] **7. Cách Ly Test Database & Dọn Dẹp Tự Động (Data Isolation & Safe Cleanup)**:
+  - Kiểm thử tự động chạy trên `chatweb_test_db`, cách ly 100% khỏi `chatweb_db`.
+  - Kiểm tra điều kiện ngặt nghèo trước khi xóa: `NODE_ENV === 'test'` và `db === 'chatweb_test_db'`.
+  - Tự động dọn dẹp toàn bộ dữ liệu test sau khi chạy xong.
+- [x] **8. Kiểm Thử Toàn Diện Hệ Thống (Full Regression Test Suite)**:
+  - `server/test/level3-messaging.test.js`: **44/44 PASS**.
+  - **TỔNG KẾT KIỂM THỬ: 127/127 PASS (100% THÀNH CÔNG)**:
     - REST API Tests: 33 PASS
     - Socket.IO 1-1 Tests: 24 PASS
-    - Advanced Level 2 Tests: 25 PASS
+    - Advanced Level 2 Tests: 26 PASS
+    - Advanced Level 3 Tests: 44 PASS

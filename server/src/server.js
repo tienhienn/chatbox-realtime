@@ -25,7 +25,11 @@ const __dirname = path.dirname(__filename);
 dotenv.config();
 
 const PORT = process.env.PORT || 5000;
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27018/chatweb_db';
+// Tách biệt hoàn toàn database test và database ứng dụng
+const MONGODB_URI =
+  process.env.NODE_ENV === 'test'
+    ? process.env.MONGODB_TEST_URI || 'mongodb://127.0.0.1:27018/chatweb_test_db'
+    : process.env.MONGODB_URI || 'mongodb://127.0.0.1:27018/chatweb_db';
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
 
 const app = express();
@@ -57,21 +61,23 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
 
-// Phục vụ tệp tĩnh tải lên (hình ảnh đính kèm)
+// Phục vụ tệp tĩnh tải lên (hình ảnh và tài liệu đính kèm)
 app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
 
-// Rate limiter chung cho toàn bộ API
-const generalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 300,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Quá nhiều yêu cầu từ IP này, vui lòng thử lại sau 15 phút.',
-  },
-});
-app.use('/api/', generalLimiter);
+// Rate limiter chung cho toàn bộ API (bỏ qua khi đang chạy test để không ảnh hưởng bài kiểm thử tải)
+if (process.env.NODE_ENV !== 'test') {
+  const generalLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 300,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      success: false,
+      message: 'Quá nhiều yêu cầu từ IP này, vui lòng thử lại sau 15 phút.',
+    },
+  });
+  app.use('/api/', generalLimiter);
+}
 
 // 4. Kết nối MongoDB qua Mongoose
 let mongoStatus = 'disconnected';
@@ -82,21 +88,29 @@ mongoose
   })
   .then(() => {
     mongoStatus = 'connected';
-    console.log(`[Database] Kết nối thành công tới MongoDB: ${MONGODB_URI}`);
+    if (process.env.NODE_ENV !== 'test') {
+      console.log(`[Database] Kết nối thành công tới MongoDB: ${MONGODB_URI}`);
+    }
   })
   .catch((err) => {
     mongoStatus = 'error';
-    console.error(`[Database Error] Không thể kết nối MongoDB:`, err.message);
+    if (process.env.NODE_ENV !== 'test') {
+      console.error(`[Database Error] Không thể kết nối MongoDB:`, err.message);
+    }
   });
 
 mongoose.connection.on('disconnected', () => {
   mongoStatus = 'disconnected';
-  console.warn('[Database] Mất kết nối tới MongoDB');
+  if (process.env.NODE_ENV !== 'test') {
+    console.warn('[Database] Mất kết nối tới MongoDB');
+  }
 });
 
 mongoose.connection.on('reconnected', () => {
   mongoStatus = 'connected';
-  console.log('[Database] Đã kết nối lại tới MongoDB');
+  if (process.env.NODE_ENV !== 'test') {
+    console.log('[Database] Đã kết nối lại tới MongoDB');
+  }
 });
 
 // 5. Route Health Check: GET /api/health
@@ -140,7 +154,9 @@ app.use((req, res, next) => {
 
 // 9. Middleware xử lý lỗi tập trung (Error Handler)
 app.use((err, req, res, next) => {
-  console.error('[Unhandled Error]', err.stack || err.message);
+  if (process.env.NODE_ENV !== 'test') {
+    console.error('[Unhandled Error]', err.stack || err.message);
+  }
 
   // Xử lý lỗi CastError (sai định dạng ObjectId của Mongoose)
   if (err.name === 'CastError') {

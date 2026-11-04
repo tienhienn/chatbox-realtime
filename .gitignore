@@ -22,6 +22,8 @@ build/
 # Uploaded Files
 server/uploads/images/*
 !server/uploads/images/.gitkeep
+server/uploads/files/*
+!server/uploads/files/.gitkeep
 
 # Logs
 logs/
@@ -47,4 +49,6 @@ Thumbs.db
 coverage/
 .nyc_output/
 
+# Local Backups
 backup/
+

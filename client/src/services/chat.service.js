@@ -54,6 +54,18 @@ export const chatService = {
     return res.data;
   },
 
+  // Upload tệp tài liệu (Multipart form-data)
+  async uploadFile(file) {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await api.post('/upload/file', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+    return res.data;
+  },
+
   // Messages
   async getMessages(conversationId, params = {}) {
     const searchParams = new URLSearchParams();
@@ -76,8 +88,38 @@ export const chatService = {
     return res.data;
   },
 
+  // Thu hồi tin nhắn đối với mọi người (Recall for everyone)
+  async recallMessage(messageId) {
+    const res = await api.post(`/messages/${messageId}/recall`);
+    return res.data;
+  },
+
   async deleteMessage(messageId) {
     const res = await api.delete(`/messages/${messageId}`);
+    return res.data;
+  },
+
+  // Xóa tin nhắn chỉ ở phía tôi (Delete for me)
+  async deleteMessageForMe(messageId) {
+    const res = await api.delete(`/messages/${messageId}/me`);
+    return res.data;
+  },
+
+  // Bày tỏ cảm xúc (Reactions)
+  async addOrUpdateReaction(messageId, emoji) {
+    const res = await api.post(`/messages/${messageId}/reactions`, { emoji });
+    return res.data;
+  },
+
+  async removeReaction(messageId) {
+    const res = await api.delete(`/messages/${messageId}/reactions`);
+    return res.data;
+  },
+
+  // Tìm kiếm tin nhắn trong cuộc trò chuyện (Message Search)
+  async searchMessages(conversationId, query, page = 1, limit = 20) {
+    const params = new URLSearchParams({ q: query, page, limit });
+    const res = await api.get(`/conversations/${conversationId}/messages/search?${params.toString()}`);
     return res.data;
   },
 };
