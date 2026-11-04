@@ -13,6 +13,7 @@ import authRoutes from './routes/auth.routes.js';
 import userRoutes from './routes/user.routes.js';
 import conversationRoutes from './routes/conversation.routes.js';
 import messageRoutes from './routes/message.routes.js';
+import { setupSocketIO } from './socket/socketHandler.js';
 
 // 1. Tải biến môi trường
 dotenv.config();
@@ -32,6 +33,7 @@ const io = new Server(server, {
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
   },
 });
+app.set('io', io);
 
 // 3. Middlewares bảo mật và parsing
 app.use(helmet());
@@ -111,20 +113,8 @@ app.use('/api/users', userRoutes);
 app.use('/api/conversations', conversationRoutes);
 app.use('/api/messages', messageRoutes);
 
-// 7. Socket.IO Event Handlers (Handshake cơ bản của Giai đoạn 1)
-io.on('connection', (socket) => {
-  console.log(`[Socket.IO] Client đã kết nối: ${socket.id}`);
-
-  socket.emit('server:welcome', {
-    message: 'Chào mừng bạn đến với ChatWeb Real-time Socket Server',
-    socketId: socket.id,
-    timestamp: new Date().toISOString(),
-  });
-
-  socket.on('disconnect', (reason) => {
-    console.log(`[Socket.IO] Client ngắt kết nối: ${socket.id} (${reason})`);
-  });
-});
+// 7. Khởi tạo Socket.IO Handlers & Middleware xác thực
+setupSocketIO(io);
 
 // 8. Middleware xử lý 404 cho các route không tồn tại
 app.use((req, res, next) => {
