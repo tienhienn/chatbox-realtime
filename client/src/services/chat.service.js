@@ -42,25 +42,37 @@ export const chatService = {
     return res.data;
   },
 
-  // Upload hình ảnh (Multipart form-data)
-  async uploadImage(file) {
+  // Upload hình ảnh (Multipart form-data) hỗ trợ theo dõi tiến trình tải lên
+  async uploadImage(file, onProgress) {
     const formData = new FormData();
     formData.append('image', file);
     const res = await api.post('/upload/image', formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
+      onUploadProgress: (progressEvent) => {
+        if (onProgress && progressEvent.total) {
+          const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+          onProgress(percent);
+        }
+      },
     });
     return res.data;
   },
 
-  // Upload tệp tài liệu (Multipart form-data)
-  async uploadFile(file) {
+  // Upload tệp tài liệu (Multipart form-data) hỗ trợ theo dõi tiến trình tải lên
+  async uploadFile(file, onProgress) {
     const formData = new FormData();
     formData.append('file', file);
     const res = await api.post('/upload/file', formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
+      },
+      onUploadProgress: (progressEvent) => {
+        if (onProgress && progressEvent.total) {
+          const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+          onProgress(percent);
+        }
       },
     });
     return res.data;

@@ -172,3 +172,34 @@ Số lượng thành viên: 2 sinh viên
     - Socket.IO 1-1 Tests: 24 PASS
     - Advanced Level 2 Tests: 26 PASS
     - Advanced Level 3 Tests: 44 PASS
+
+
+---
+
+## Giai đoạn 7: Thiết kế lại UI/UX Cao Cấp & Khắc Phục Phương Tiện (Branch `feature/ui-refresh-vietnamese`)
+
+- [x] **Checkpoint A — Foundation (Nền tảng Thiết kế & Chủ đề)**:
+  - Thiết lập hệ thống CSS Variables / Design Tokens chuẩn hóa cho chế độ Sáng (`#F5F9FF`, `#3B82F6`, `#2563EB`, `#DBEAFE`, `#FFFFFF`, `#172554`, `#64748B`, `#E2E8F0`) và chế độ Tối (`#0B1220`, `#111C30`, `#1E293B`, `#60A5FA`, `#F1F5F9`, `#94A3B8`).
+  - Xây dựng `ThemeContext` và `ThemeSwitcher` hỗ trợ 3 chế độ: Sáng (`light`), Tối (`dark`) và Theo hệ thống (`system`), lưu trữ bền vững trong `localStorage` và chống nhấp nháy giao diện khi tải trang.
+  - Xây dựng các component dùng chung: `Avatar`, `ConfirmDialog`, và bộ tiện ích `formatters.js` (`resolveMediaUrl`, `isImageAttachment`, định dạng ngày giờ tiếng Việt tự nhiên).
+  - Bổ sung proxy `/uploads` trong `vite.config.js`.
+
+- [x] **Checkpoint B — Main Chat Redesign (`ChatApp.jsx`)**:
+  - Thiết kế lại toàn bộ bố cục 2 cột hiện đại (Sidebar 340px + Khung hội thoại chính) theo bảng màu **Premium Light Blue & White** và **Dark Mode**.
+  - Bổ sung bộ lọc nhanh cuộc trò chuyện (`Tất cả`, `Chưa đọc`, `Nhóm`), thanh tìm kiếm hội thoại và trạng thái kết nối thời gian thực.
+  - Nhóm các tin nhắn liên tiếp của cùng một người gửi trong khoảng 5 phút, hiển thị nhãn phân tách ngày (`Hôm nay`, `Hôm qua`, ngày tháng tiếng Việt).
+  - Thiết kế lại thanh hành động tin nhắn (Reaction 6 biểu cảm, Trả lời, Chỉnh sửa, Thu hồi với mọi người, Xóa ở phía tôi) và hộp thoại xác nhận `ConfirmDialog` hỗ trợ phím `Escape`.
+- [x] **Checkpoint C — Media Fixes (Khắc phục tải ảnh đại diện & Hiển thị ảnh/tệp tin)**:
+  - **Trang Hồ sơ cá nhân (`Profile.jsx`)**: Thay thế hoàn toàn ô nhập URL thủ công bằng nút chọn tệp ảnh trực tiếp từ máy tính (`Chọn ảnh từ máy tính`), hỗ trợ xem trước ảnh (preview) ngay lập tức trước khi lưu, kiểm tra định dạng (`JPG`, `PNG`, `WEBP`, `GIF`) và dung lượng tối đa `5MB`, kèm thanh tiến trình tải lên và đồng bộ avatar thời gian thực.
+  - **Hiển thị ảnh trong tin nhắn**: Tự động nhận diện tệp ảnh thông qua `isImageAttachment` và chuẩn hóa đường dẫn qua `resolveMediaUrl` + proxy `/uploads`, hiển thị ảnh thu nhỏ sắc nét ngay trong bong bóng chat kèm khung xem ảnh phóng to toàn màn hình (**Lightbox**) và nút tải xuống.
+  - **Bảo mật Backend cho tệp tải lên (`server/src/middleware/upload.js`, `upload.controller.js`)**: Kiểm tra chữ ký nhị phân thực tế (**Magic Bytes**) cho `JPEG`, `PNG`, `GIF`, `WEBP`, chặn tệp thực thi giả mạo (`MZ`, `ELF`, `#!`) và bổ sung middleware `protectUploadedFiles` kiểm tra quyền thành viên cuộc trò chuyện đối với tệp đính kèm riêng tư.
+- [x] **Checkpoint D — Secondary Screens & Polish (`Login.jsx`, `Register.jsx`, `Home.jsx`, `StatusCard.jsx`)**:
+  - Đồng bộ thiết kế giao diện Đăng nhập, Đăng ký, Trang chủ & Trạng thái hệ thống với hệ thống Design Tokens và `ThemeSwitcher`.
+  - Chuẩn hóa 100% văn bản giao diện sang tiếng Việt tự nhiên (Sentence case), hỗ trợ điều hướng bàn phím và `@media (prefers-reduced-motion: reduce)`.
+- [x] **Checkpoint E — Validation & Automated Testing**:
+  - Production build (`npm --prefix client run build`): **PASS** (`582ms`, `0 errors`).
+  - Bộ kiểm thử tự động toàn diện (**131/131 PASS** trên `chatweb_test_db`, bảo toàn nguyên vẹn dữ liệu người dùng thật trên `chatweb_db`):
+    - `server/test/api.test.js`: **33/33 PASS**
+    - `server/test/socket.test.js`: **24/24 PASS**
+    - `server/test/advanced-chat.test.js`: **26/26 PASS**
+    - `server/test/level3-messaging.test.js`: **48/48 PASS** (bao gồm kiểm thử chặn ảnh giả mạo Magic Bytes và phân quyền truy cập tệp đính kèm riêng tư).

@@ -1,21 +1,87 @@
-import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import React, { useState, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { User, Mail, Smile, FileText, ArrowLeft, Check, AlertCircle, Loader2 } from 'lucide-react';
+import { chatService } from '../services/chat.service';
+import Avatar from '../components/Avatar';
+import ThemeSwitcher from '../components/ThemeSwitcher';
+import { formatFileSize } from '../utils/formatters';
+import {
+  User,
+  Mail,
+  Smile,
+  FileText,
+  ArrowLeft,
+  Check,
+  AlertCircle,
+  Loader2,
+  Camera,
+  Upload,
+  X,
+} from 'lucide-react';
 
 export default function Profile() {
   const { user, updateProfile } = useAuth();
   const navigate = useNavigate();
+  const avatarInputRef = useRef(null);
 
   const [formData, setFormData] = useState({
     displayName: user?.displayName || '',
     bio: user?.bio || '',
-    avatarUrl: user?.avatarUrl || '',
   });
+
+  // Trạng thái chọn tệp ảnh đại diện từ máy tính
+  const [selectedAvatarFile, setSelectedAvatarFile] = useState(null);
+  const [avatarPreviewUrl, setAvatarPreviewUrl] = useState(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  const handleAvatarFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setSuccessMsg('');
+    setErrorMsg('');
+
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
+    const ext = file.name.includes('.')
+      ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+      : '';
+    const allowedExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+
+    if (!allowedMimes.includes(file.type) && !allowedExts.includes(ext)) {
+      setErrorMsg('Định dạng ảnh không hợp lệ. Vui lòng chọn tệp JPG, JPEG, PNG, WEBP hoặc GIF.');
+      if (avatarInputRef.current) avatarInputRef.current.value = '';
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMsg('Dung lượng ảnh đại diện vượt quá giới hạn tối đa 5MB.');
+      if (avatarInputRef.current) avatarInputRef.current.value = '';
+      return;
+    }
+
+    if (avatarPreviewUrl) {
+      URL.revokeObjectURL(avatarPreviewUrl);
+    }
+    setSelectedAvatarFile(file);
+    setAvatarPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const clearSelectedAvatar = () => {
+    if (avatarPreviewUrl) {
+      URL.revokeObjectURL(avatarPreviewUrl);
+    }
+    setSelectedAvatarFile(null);
+    setAvatarPreviewUrl(null);
+    setUploadProgress(0);
+    if (avatarInputRef.current) {
+      avatarInputRef.current.value = '';
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -29,156 +95,280 @@ export default function Profile() {
 
     setSubmitting(true);
     try {
-      await updateProfile(formData);
-      setSuccessMsg('Cập nhật hồ sơ cá nhân thành công!');
+      let nextAvatarUrl = user?.avatarUrl || '';
+
+      // Nếu người dùng đã chọn tệp ảnh đại diện mới từ máy tính, tải lên trước khi lưu hồ sơ
+      if (selectedAvatarFile) {
+        setUploadingAvatar(true);
+        setUploadProgress(0);
+        const uploadRes = await chatService.uploadImage(selectedAvatarFile, (pct) =>
+          setUploadProgress(pct)
+        );
+        if (uploadRes.success && uploadRes.data?.url) {
+          nextAvatarUrl = uploadRes.data.url;
+        }
+        setUploadingAvatar(false);
+      }
+
+      await updateProfile({
+        displayName: formData.displayName.trim(),
+        bio: formData.bio.trim(),
+        avatarUrl: nextAvatarUrl,
+      });
+
+      clearSelectedAvatar();
+      setSuccessMsg('Đã lưu thông tin hồ sơ cá nhân thành công.');
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Có lỗi xảy ra khi cập nhật hồ sơ.');
+      setUploadingAvatar(false);
+      setErrorMsg(
+        err.response?.data?.message || 'Có lỗi xảy ra khi cập nhật hồ sơ cá nhân.'
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-center items-center p-4">
-      <div className="w-full max-w-xl bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-xl">
-        <div className="flex items-center justify-between mb-8 pb-4 border-b border-slate-800">
+    <div className="min-h-screen cw-bg-app cw-text-main flex flex-col justify-center items-center p-4 sm:p-6">
+      <div className="w-full max-w-xl cw-surface border cw-border rounded-3xl p-6 sm:p-8 cw-card-shadow space-y-6">
+        {/* Thanh điều hướng trên cùng */}
+        <div className="flex items-center justify-between pb-4 border-b cw-border gap-2">
           <button
+            type="button"
             onClick={() => navigate('/')}
-            className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white px-3 py-1.5 rounded-lg hover:bg-slate-800 transition"
+            className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium cw-text-secondary hover:cw-text-main px-3 py-2 rounded-xl hover:bg-blue-500/10 transition"
           >
-            <ArrowLeft className="w-4 h-4" /> Quay lại Chat
+            <ArrowLeft className="w-4 h-4" />
+            <span>Quay lại cuộc trò chuyện</span>
           </button>
-          <h1 className="text-lg font-bold text-white">Hồ Sơ Cá Nhân</h1>
-          <div className="w-20"></div>
+
+          <h1 className="text-base sm:text-lg font-bold cw-text-main">
+            Hồ sơ cá nhân
+          </h1>
+
+          <ThemeSwitcher />
         </div>
 
+        {/* Thông báo phản hồi */}
         {successMsg && (
-          <div className="mb-6 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-3 text-emerald-400 text-sm">
+          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center gap-3 text-emerald-700 dark:text-emerald-300 text-sm font-medium">
             <Check className="w-5 h-5 shrink-0" />
             <span>{successMsg}</span>
           </div>
         )}
 
         {errorMsg && (
-          <div className="mb-6 p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center gap-3 text-rose-400 text-sm">
+          <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 flex items-center gap-3 text-rose-600 dark:text-rose-300 text-sm font-medium">
             <AlertCircle className="w-5 h-5 shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
 
-        {/* Avatar Preview */}
-        <div className="flex flex-col items-center mb-8">
-          <div className="relative group">
-            <img
-              src={formData.avatarUrl || user?.avatarUrl}
-              alt={user?.displayName}
-              className="w-24 h-24 rounded-full border-4 border-indigo-600/30 object-cover bg-slate-800 shadow-xl"
-              onError={(e) => {
-                e.target.src = `https://api.dicebear.com/7.x/bottts/svg?seed=${user?.username || 'user'}`;
-              }}
+        {/* Khu vực Ảnh đại diện & chọn tệp từ máy tính */}
+        <div className="flex flex-col sm:flex-row items-center gap-5 p-5 rounded-2xl cw-surface-secondary border cw-border">
+          <div className="relative group shrink-0">
+            <Avatar
+              src={avatarPreviewUrl || user?.avatarUrl}
+              name={formData.displayName || user?.displayName || user?.username}
+              size="xl"
             />
+            <button
+              type="button"
+              onClick={() => avatarInputRef.current?.click()}
+              aria-label="Chọn ảnh đại diện từ máy tính"
+              title="Đổi ảnh đại diện"
+              className="absolute bottom-0 right-0 p-2 rounded-full cw-btn-primary shadow-md border-2 border-white dark:border-slate-900"
+            >
+              <Camera className="w-4 h-4" />
+            </button>
           </div>
-          <span className="text-sm font-semibold text-white mt-3">{user?.displayName}</span>
-          <span className="text-xs text-indigo-400">@{user?.username}</span>
+
+          <div className="flex-1 text-center sm:text-left space-y-2 min-w-0">
+            <div>
+              <h2 className="text-base font-bold cw-text-main truncate">
+                {user?.displayName}
+              </h2>
+              <p className="text-xs cw-text-primary font-medium">@{user?.username}</p>
+            </div>
+
+            <p className="text-xs cw-text-secondary">
+              Ảnh đại diện: Hỗ trợ định dạng JPG, PNG, WEBP hoặc GIF (tối đa 5MB).
+            </p>
+
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              onChange={handleAvatarFileChange}
+              className="hidden"
+            />
+
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                disabled={submitting}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white transition"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{selectedAvatarFile ? 'Chọn ảnh khác' : 'Chọn ảnh từ máy tính'}</span>
+              </button>
+
+              {selectedAvatarFile && (
+                <button
+                  type="button"
+                  onClick={clearSelectedAvatar}
+                  disabled={submitting}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium cw-surface cw-text-secondary hover:cw-text-main border cw-border transition"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Hủy ảnh mới</span>
+                </button>
+              )}
+            </div>
+
+            {selectedAvatarFile && (
+              <p className="text-[11px] cw-text-primary font-medium truncate">
+                Đã chọn: {selectedAvatarFile.name} ({formatFileSize(selectedAvatarFile.size)}) — Nhấn "Lưu thay đổi" để áp dụng.
+              </p>
+            )}
+
+            {uploadingAvatar && (
+              <div className="space-y-1 pt-1">
+                <div className="flex items-center justify-between text-[11px] font-medium cw-text-primary">
+                  <span>Đang tải ảnh đại diện lên...</span>
+                  <span>{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-blue-200 dark:bg-slate-700 overflow-hidden">
+                  <div
+                    className="h-full bg-blue-500 transition-all duration-150"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
+        {/* Biểu mẫu thông tin cá nhân */}
         <form onSubmit={handleSubmit} className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                Tên đăng nhập (Cố định)
+              <label className="block text-xs font-semibold cw-text-secondary mb-1.5">
+                Tên đăng nhập
               </label>
               <div className="relative">
-                <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <User className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={user?.username || ''}
                   disabled
-                  className="w-full bg-slate-800/40 border border-slate-800 rounded-xl py-2.5 pl-10 pr-4 text-slate-500 text-sm cursor-not-allowed"
+                  aria-label="Tên đăng nhập"
+                  className="w-full cw-surface-secondary border cw-border rounded-xl py-2.5 pl-10 pr-4 cw-text-secondary text-sm cursor-not-allowed opacity-75"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                Email (Cố định)
+              <label className="block text-xs font-semibold cw-text-secondary mb-1.5">
+                Địa chỉ email
               </label>
               <div className="relative">
-                <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Mail className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={user?.email || ''}
                   disabled
-                  className="w-full bg-slate-800/40 border border-slate-800 rounded-xl py-2.5 pl-10 pr-4 text-slate-500 text-sm cursor-not-allowed"
+                  aria-label="Địa chỉ email"
+                  className="w-full cw-surface-secondary border cw-border rounded-xl py-2.5 pl-10 pr-4 cw-text-secondary text-sm cursor-not-allowed opacity-75"
                 />
               </div>
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+            <label
+              htmlFor="profile-display-name"
+              className="block text-xs font-semibold cw-text-main mb-1.5"
+            >
               Tên hiển thị
             </label>
             <div className="relative">
-              <Smile className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Smile className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
+                id="profile-display-name"
                 type="text"
+                maxLength={50}
                 value={formData.displayName}
-                onChange={(e) => setFormData({ ...formData, displayName: e.target.value })}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl py-2.5 pl-10 pr-4 text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                onChange={(e) =>
+                  setFormData({ ...formData, displayName: e.target.value })
+                }
+                placeholder="Nhập tên hiển thị của bạn"
+                className="w-full cw-input rounded-xl py-2.5 pl-10 pr-4 text-sm"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              URL Ảnh đại diện
-            </label>
-            <input
-              type="text"
-              value={formData.avatarUrl}
-              onChange={(e) => setFormData({ ...formData, avatarUrl: e.target.value })}
-              placeholder="https://..."
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl py-2.5 px-4 text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-              Tiểu sử (Bio)
+            <label
+              htmlFor="profile-bio"
+              className="block text-xs font-semibold cw-text-main mb-1.5"
+            >
+              Giới thiệu bản thân
             </label>
             <div className="relative">
-              <FileText className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+              <FileText className="w-4 h-4 cw-text-secondary absolute left-3.5 top-3" />
               <textarea
+                id="profile-bio"
                 rows={3}
+                maxLength={200}
                 value={formData.bio}
                 onChange={(e) => setFormData({ ...formData, bio: e.target.value })}
-                placeholder="Giới thiệu đôi nét về bản thân bạn..."
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl py-2.5 pl-10 pr-4 text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition resize-none"
+                placeholder="Chia sẻ đôi nét giới thiệu về bản thân bạn..."
+                className="w-full cw-input rounded-xl py-2.5 pl-10 pr-4 text-sm resize-none leading-relaxed"
               />
+            </div>
+            <div className="flex justify-end mt-1">
+              <span className="text-[11px] cw-text-secondary">
+                {formData.bio.length}/200 ký tự
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+          {/* Tùy chọn giao diện */}
+          <div className="pt-2 border-t cw-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-semibold cw-text-main block">
+                Chế độ giao diện
+              </span>
+              <span className="text-[11px] cw-text-secondary">
+                Tùy chỉnh màu sắc hiển thị theo sở thích của bạn
+              </span>
+            </div>
+            <ThemeSwitcher variant="segmented" />
+          </div>
+
+          {/* Nút hành động */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t cw-border">
             <button
               type="button"
               onClick={() => navigate('/')}
-              className="px-5 py-2.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-sm font-medium text-slate-300 transition"
+              className="px-5 py-2.5 rounded-xl border cw-border cw-surface-secondary hover:bg-blue-500/10 text-sm font-medium cw-text-main transition"
             >
-              Hủy
+              Quay lại cuộc trò chuyện
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium shadow-lg shadow-indigo-600/30 flex items-center gap-2 transition disabled:opacity-50"
+              className="px-6 py-2.5 rounded-xl cw-btn-primary text-sm font-semibold shadow-md shadow-blue-500/20 flex items-center gap-2 disabled:opacity-50"
             >
               {submitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Đang lưu...
+                  <span>Đang lưu...</span>
                 </>
               ) : (
-                'Lưu Thay Đổi'
+                <span>Lưu thay đổi</span>
               )}
             </button>
           </div>
@@ -187,4 +377,3 @@ export default function Profile() {
     </div>
   );
 }
-
