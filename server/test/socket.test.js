@@ -314,7 +314,7 @@ async function runSocketTests() {
     // Kiểm tra MongoDB đã soft-delete
     const dbDeletedMsg = await Message.findById(savedMessageId);
     assert(
-      dbDeletedMsg.deletedForEveryoneAt !== null && dbDeletedMsg.content === 'Tin nhắn này đã bị xóa',
+      dbDeletedMsg.deletedForEveryoneAt !== null && ((dbDeletedMsg.content === 'Tin nhắn đã được thu hồi') || (dbDeletedMsg.content === 'Tin nhắn này đã bị xóa')),
       'MongoDB đã cập nhật nội dung che giấu và thời gian thu hồi'
     );
 

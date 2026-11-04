@@ -4,6 +4,8 @@ import { Conversation } from '../models/Conversation.js';
 import { Message } from '../models/Message.js';
 import { isValidObjectId } from '../middleware/validate.js';
 
+const ALLOWED_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡'];
+
 /**
  * Quản lý trạng thái trực tuyến đa tab (multi-tab online tracking)
  * Map<userId, Set<socketId>>
@@ -196,9 +198,10 @@ export function setupSocketIO(io) {
             .populate('senderId', 'username displayName avatarUrl')
             .populate({
               path: 'replyTo',
-              select: 'content senderId type createdAt deletedForEveryoneAt',
+              select: 'content senderId type attachments createdAt deletedForEveryoneAt',
               populate: { path: 'senderId', select: 'username displayName avatarUrl' },
-            });
+            })
+            .populate('reactions.userId', 'username displayName avatarUrl');
 
           if (existingMessage) {
             if (typeof callback === 'function') {
@@ -221,40 +224,71 @@ export function setupSocketIO(io) {
           return socket.emit('message:error', err);
         }
 
-        // 4. Lưu tin nhắn vào MongoDB (nguồn chân lý chính thức)
-        // Không tin tưởng senderId từ client, luôn gán bằng socket.user._id
+        // 4. Kiểm tra ReplyTo (Nếu có)
+        let validatedReplyTo = null;
+        if (replyTo) {
+          if (!isValidObjectId(replyTo)) {
+            const err = { success: false, error: 'replyTo ID không hợp lệ' };
+            if (typeof callback === 'function') callback(err);
+            return socket.emit('message:error', err);
+          }
+
+          const originalMsg = await Message.findById(replyTo);
+          if (!originalMsg) {
+            const err = { success: false, error: 'Không tìm thấy tin nhắn được trả lời' };
+            if (typeof callback === 'function') callback(err);
+            return socket.emit('message:error', err);
+          }
+
+          if (originalMsg.conversationId.toString() !== conversationId.toString()) {
+            const err = { success: false, error: 'Không thể trả lời tin nhắn của cuộc trò chuyện khác' };
+            if (typeof callback === 'function') callback(err);
+            return socket.emit('message:error', err);
+          }
+
+          if (originalMsg.deletedForEveryoneAt) {
+            const err = { success: false, error: 'Không thể trả lời tin nhắn đã bị thu hồi' };
+            if (typeof callback === 'function') callback(err);
+            return socket.emit('message:error', err);
+          }
+
+          validatedReplyTo = originalMsg._id;
+        }
+
+        // 5. Lưu tin nhắn vào MongoDB (nguồn chân lý chính thức)
         const newMessage = await Message.create({
           conversationId,
           senderId: socket.user._id,
           content: content ? content.trim() : '',
           type,
           attachments,
-          replyTo: isValidObjectId(replyTo) ? replyTo : null,
+          replyTo: validatedReplyTo,
           clientTempId: clientTempId ? clientTempId.trim() : null,
           readBy: [{ userId: socket.user._id, readAt: new Date() }],
         });
 
-        // 5. Cập nhật lastMessageId & lastMessageAt của Conversation
+        // 6. Cập nhật lastMessageId & lastMessageAt của Conversation
         conversation.lastMessageId = newMessage._id;
         conversation.lastMessageAt = newMessage.createdAt;
         await conversation.save();
 
-        // 6. Populate chi tiết để gửi về client
+        // 7. Populate chi tiết để gửi về client
         const populatedMessage = await Message.findById(newMessage._id)
           .populate('senderId', 'username displayName avatarUrl')
           .populate({
             path: 'replyTo',
-            select: 'content senderId type createdAt deletedForEveryoneAt',
+            select: 'content senderId type attachments createdAt deletedForEveryoneAt',
             populate: { path: 'senderId', select: 'username displayName avatarUrl' },
-          });
+          })
+          .populate('reactions.userId', 'username displayName avatarUrl');
 
-        // 7. Phát sự kiện real-time message:new tới tất cả client trong room cuộc trò chuyện
+        // 8. Phát sự kiện real-time message:new tới tất cả client trong room cuộc trò chuyện
         io.to(`conversation:${conversationId}`).emit('message:new', {
           conversationId,
           message: populatedMessage,
         });
 
-        // 8. Cập nhật danh sách hội thoại cho tất cả thành viên (kể cả khi chưa mở room đó)
+        // 9. Cập nhật danh sách hội thoại cho tất cả thành viên
         for (const memberId of conversation.members) {
           io.to(`user:${memberId.toString()}`).emit('conversation:updated', {
             conversationId,
@@ -263,13 +297,85 @@ export function setupSocketIO(io) {
           });
         }
 
-        // 9. Xác nhận kết quả gửi thành công cho client qua acknowledgement callback
+        // 10. Xác nhận kết quả gửi thành công cho client qua acknowledgement callback
         if (typeof callback === 'function') {
           callback({ success: true, data: populatedMessage });
         }
       } catch (error) {
         console.error('[Socket message:send Error]', error);
         const err = { success: false, error: error.message || 'Lỗi gửi tin nhắn' };
+        if (typeof callback === 'function') callback(err);
+        socket.emit('message:error', err);
+      }
+    });
+
+    // -------------------------------------------------------------
+    // EVENT: message:reaction (Thả/Đổi/Hủy cảm xúc thời gian thực)
+    // -------------------------------------------------------------
+    socket.on('message:reaction', async (payload, callback) => {
+      try {
+        const { messageId, emoji } = payload || {};
+
+        if (!isValidObjectId(messageId)) {
+          const err = { success: false, error: 'messageId không hợp lệ' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        const message = await Message.findById(messageId);
+        if (!message) {
+          const err = { success: false, error: 'Không tìm thấy tin nhắn' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        // Kiểm tra quyền thành viên
+        const conversation = await Conversation.findOne({
+          _id: message.conversationId,
+          members: socket.user._id,
+        });
+        if (!conversation) {
+          const err = { success: false, error: 'Bạn không có quyền tương tác với tin nhắn này' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        if (message.deletedForEveryoneAt) {
+          const err = { success: false, error: 'Không thể thả cảm xúc vào tin nhắn đã thu hồi' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        // Xóa reaction cũ của người dùng này nếu có (Atomic Pull)
+        await Message.updateOne(
+          { _id: messageId },
+          { $pull: { reactions: { userId: socket.user._id } } }
+        );
+
+        // Nếu có emoji hợp lệ thì thêm reaction mới (Atomic Push)
+        if (emoji && typeof emoji === 'string' && ALLOWED_REACTIONS.includes(emoji.trim())) {
+          await Message.updateOne(
+            { _id: messageId },
+            { $push: { reactions: { userId: socket.user._id, emoji: emoji.trim(), createdAt: new Date() } } }
+          );
+        }
+
+        const updated = await Message.findById(messageId)
+          .populate('reactions.userId', 'username displayName avatarUrl');
+
+        // Phát sự kiện đồng bộ cho toàn bộ phòng
+        io.to(`conversation:${message.conversationId}`).emit('message:reaction', {
+          conversationId: message.conversationId,
+          messageId,
+          reactions: updated.reactions,
+        });
+
+        if (typeof callback === 'function') {
+          callback({ success: true, reactions: updated.reactions });
+        }
+      } catch (error) {
+        console.error('[Socket message:reaction Error]', error);
+        const err = { success: false, error: error.message };
         if (typeof callback === 'function') callback(err);
         socket.emit('message:error', err);
       }
@@ -303,7 +409,7 @@ export function setupSocketIO(io) {
         }
 
         if (message.deletedForEveryoneAt) {
-          const err = { success: false, error: 'Không thể chỉnh sửa tin nhắn đã bị xóa' };
+          const err = { success: false, error: 'Không thể chỉnh sửa tin nhắn đã bị thu hồi' };
           if (typeof callback === 'function') callback(err);
           return socket.emit('message:error', err);
         }
@@ -316,9 +422,10 @@ export function setupSocketIO(io) {
           .populate('senderId', 'username displayName avatarUrl')
           .populate({
             path: 'replyTo',
-            select: 'content senderId type createdAt deletedForEveryoneAt',
+            select: 'content senderId type attachments createdAt deletedForEveryoneAt',
             populate: { path: 'senderId', select: 'username displayName avatarUrl' },
-          });
+          })
+          .populate('reactions.userId', 'username displayName avatarUrl');
 
         // Phát sự kiện message:updated tới room cuộc trò chuyện
         io.to(`conversation:${message.conversationId}`).emit('message:updated', {
@@ -338,9 +445,9 @@ export function setupSocketIO(io) {
     });
 
     // -------------------------------------------------------------
-    // EVENT: message:delete (Thu hồi tin nhắn)
+    // EVENT: message:recall & message:delete (Thu hồi cho mọi người)
     // -------------------------------------------------------------
-    socket.on('message:delete', async (payload, callback) => {
+    const handleRecall = async (payload, callback) => {
       try {
         const { messageId } = payload || {};
 
@@ -364,12 +471,23 @@ export function setupSocketIO(io) {
           return socket.emit('message:error', err);
         }
 
+        if (message.deletedForEveryoneAt) {
+          const err = { success: false, error: 'Tin nhắn này đã được thu hồi trước đó' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
         message.deletedForEveryoneAt = new Date();
-        message.content = 'Tin nhắn này đã bị xóa';
+        message.content = 'Tin nhắn đã được thu hồi';
         message.attachments = [];
         await message.save();
 
-        // Phát sự kiện message:deleted tới room cuộc trò chuyện
+        // Phát sự kiện message:recalled và message:deleted tới room cuộc trò chuyện
+        io.to(`conversation:${message.conversationId}`).emit('message:recalled', {
+          conversationId: message.conversationId,
+          messageId: message._id,
+          deletedForEveryoneAt: message.deletedForEveryoneAt,
+        });
         io.to(`conversation:${message.conversationId}`).emit('message:deleted', {
           conversationId: message.conversationId,
           messageId: message._id,
@@ -380,7 +498,63 @@ export function setupSocketIO(io) {
           callback({ success: true, messageId: message._id });
         }
       } catch (error) {
-        console.error('[Socket message:delete Error]', error);
+        console.error('[Socket message:recall Error]', error);
+        const err = { success: false, error: error.message };
+        if (typeof callback === 'function') callback(err);
+        socket.emit('message:error', err);
+      }
+    };
+
+    socket.on('message:recall', handleRecall);
+    socket.on('message:delete', handleRecall);
+
+    // -------------------------------------------------------------
+    // EVENT: message:delete-me (Xóa tin nhắn chỉ ở phía tôi)
+    // -------------------------------------------------------------
+    socket.on('message:delete-me', async (payload, callback) => {
+      try {
+        const { messageId } = payload || {};
+
+        if (!isValidObjectId(messageId)) {
+          const err = { success: false, error: 'messageId không hợp lệ' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        const message = await Message.findById(messageId);
+        if (!message) {
+          const err = { success: false, error: 'Không tìm thấy tin nhắn' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        // Kiểm tra quyền thành viên
+        const conversation = await Conversation.findOne({
+          _id: message.conversationId,
+          members: socket.user._id,
+        });
+        if (!conversation) {
+          const err = { success: false, error: 'Bạn không có quyền thực hiện thao tác này' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        await Message.updateOne(
+          { _id: messageId },
+          { $addToSet: { deletedForUsers: socket.user._id } }
+        );
+
+        // Phát tới riêng các tab của người dùng này
+        io.to(`user:${socket.user._id}`).emit('message:deleted-for-me', {
+          conversationId: message.conversationId,
+          messageId,
+        });
+
+        if (typeof callback === 'function') {
+          callback({ success: true, messageId });
+        }
+      } catch (error) {
+        console.error('[Socket message:delete-me Error]', error);
         const err = { success: false, error: error.message };
         if (typeof callback === 'function') callback(err);
         socket.emit('message:error', err);
@@ -441,7 +615,6 @@ export function setupSocketIO(io) {
         const conversationId = payload?.conversationId;
         if (!isValidObjectId(conversationId)) return;
 
-        // Bắn thông báo typing tới các thành viên khác trong room
         socket.to(`conversation:${conversationId}`).emit('typing:update', {
           conversationId,
           userId: socket.user._id,
@@ -485,14 +658,12 @@ export function setupSocketIO(io) {
           onlineUsers.delete(userId);
           const now = new Date();
 
-          // Ghi lastSeen vào MongoDB một lần duy nhất khi offline hoàn toàn
           try {
             await User.findByIdAndUpdate(userId, { lastSeen: now });
           } catch (dbErr) {
             console.error('[Socket disconnect DB Error]', dbErr.message);
           }
 
-          // Thông báo cho tất cả client rằng user đã offline kèm lastSeen
           io.emit('user:status', {
             userId,
             isOnline: false,

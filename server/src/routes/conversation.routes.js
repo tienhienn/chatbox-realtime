@@ -9,7 +9,7 @@ import {
   removeMember,
   markConversationAsRead,
 } from '../controllers/conversation.controller.js';
-import { getMessages, createMessage } from '../controllers/message.controller.js';
+import { getMessages, createMessage, searchMessages } from '../controllers/message.controller.js';
 import { protect } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -27,6 +27,7 @@ router.post('/:id/members', addMembers);
 router.delete('/:id/members/:userId', removeMember);
 
 // Messages nested under Conversation
+router.get('/:id/messages/search', searchMessages);
 router.get('/:id/messages', getMessages);
 router.post('/:id/messages', createMessage);
 

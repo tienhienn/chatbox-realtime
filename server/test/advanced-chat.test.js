@@ -19,6 +19,7 @@ const __dirname = path.dirname(__filename);
 
 const TEST_PORT = 5007;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
+const EXPECTED_TEST_DB = 'chatweb_test_db';
 
 let httpServer;
 let testIo;
@@ -99,8 +100,13 @@ async function runTests() {
     });
 
     if (mongoose.connection.readyState !== 1) {
-      await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27018/chatweb_db');
+      await new Promise((resolve) => mongoose.connection.once('open', resolve));
     }
+
+    assert(
+      mongoose.connection.name === EXPECTED_TEST_DB,
+      `Database kết nối kiểm thử là "${mongoose.connection.name}" (Cách ly hoàn toàn khỏi chatweb_db)`
+    );
 
     // 2. Chuẩn bị test users
     const timestamp = Date.now();
@@ -364,6 +370,13 @@ async function runTests() {
     socketA.disconnect();
     socketB.disconnect();
 
+    // Dọn dẹp dữ liệu test do suite tạo ra (Section 16 Cleanup)
+    if (mongoose.connection.name === EXPECTED_TEST_DB) {
+      await Message.deleteMany({ conversationId: group._id });
+      await Conversation.deleteMany({ _id: group._id });
+      await User.deleteMany({ _id: { $in: [userA._id, userB._id, userC._id] } });
+    }
+
     console.log('\n======================================================');
     console.log(`🎉 KẾT QUẢ TEST LEVEL 2: ${results.passed} PASS | ${results.failed} FAIL`);
     console.log('======================================================\n');
@@ -374,7 +387,9 @@ async function runTests() {
   } catch (error) {
     console.error('\n❌ Test gặp lỗi nghiêm trọng:', error);
     if (httpServer) httpServer.close();
-    await mongoose.connection.close();
+    if (mongoose.connection.readyState === 1 && mongoose.connection.name === EXPECTED_TEST_DB) {
+      await mongoose.connection.close();
+    }
     process.exit(1);
   }
 }

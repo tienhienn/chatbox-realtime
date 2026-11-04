@@ -108,9 +108,16 @@ const messageSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Thu hồi cho mọi người (Recall for everyone)
     deletedForEveryoneAt: {
       type: Date,
       default: null,
+    },
+    // Xóa chỉ ở phía tôi (Delete for me: lưu danh sách userId đã ẩn tin nhắn này)
+    deletedForUsers: {
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: 'User',
+      default: [],
     },
     // Khóa định danh tạm thời từ phía client phục vụ chống lưu trùng khi client retry
     clientTempId: {
@@ -123,9 +130,9 @@ const messageSchema = new mongoose.Schema(
     timestamps: true,
     toJSON: {
       transform: function (doc, ret) {
-        // Nếu đã xóa đối với mọi người, ẩn nội dung thực
+        // Nếu đã thu hồi đối với mọi người, che giấu nội dung thực
         if (ret.deletedForEveryoneAt) {
-          ret.content = 'Tin nhắn này đã bị xóa';
+          ret.content = 'Tin nhắn đã được thu hồi';
           ret.attachments = [];
         }
         delete ret.__v;
@@ -146,5 +153,11 @@ messageSchema.index(
 
 // Index hỗ trợ kiểm tra trạng thái đã đọc và đếm tin nhắn chưa đọc
 messageSchema.index({ conversationId: 1, 'readBy.userId': 1 });
+
+// Index hỗ trợ lọc tin nhắn đã xóa ở phía cá nhân (Delete for me)
+messageSchema.index({ conversationId: 1, deletedForUsers: 1 });
+
+// Index hỗ trợ tìm kiếm nội dung tin nhắn
+messageSchema.index({ conversationId: 1, content: 'text' });
 
 export const Message = mongoose.model('Message', messageSchema);
