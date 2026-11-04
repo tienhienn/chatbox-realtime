@@ -1,0 +1,200 @@
+[
+  {
+    "_id": "6aeae4a8da39b8689328f511",
+    "conversationId": "6aeae4a5da39b8689328f507",
+    "senderId": "6aeae434da39b8689328f4e8",
+    "content": "Chào",
+    "type": "text",
+    "attachments": [],
+    "replyTo": null,
+    "readBy": [
+      {
+        "userId": "6aeae434da39b8689328f4e8",
+        "readAt": "2026-11-04T07:54:16.354Z"
+      }
+    ],
+    "editedAt": null,
+    "deletedForEveryoneAt": null,
+    "clientTempId": "client_1793778856350_tcyoyos",
+    "reactions": [],
+    "createdAt": "2026-11-04T07:54:16.357Z",
+    "updatedAt": "2026-11-04T07:54:16.357Z",
+    "__v": 0
+  },
+  {
+    "_id": "6aeae4c5da39b8689328f52a",
+    "conversationId": "6aeae4a5da39b8689328f507",
+    "senderId": "6aeae46fda39b8689328f4f1",
+    "content": "HI",
+    "type": "text",
+    "attachments": [],
+    "replyTo": null,
+    "readBy": [
+      {
+        "userId": "6aeae46fda39b8689328f4f1",
+        "readAt": "2026-11-04T07:54:45.908Z"
+      }
+    ],
+    "editedAt": null,
+    "deletedForEveryoneAt": null,
+    "clientTempId": "client_1793778885904_nql1j1d",
+    "reactions": [],
+    "createdAt": "2026-11-04T07:54:45.910Z",
+    "updatedAt": "2026-11-04T07:54:45.910Z",
+    "__v": 0
+  },
+  {
+    "_id": "6aeae4d0da39b8689328f531",
+    "conversationId": "6aeae4a5da39b8689328f507",
+    "senderId": "6aeae46fda39b8689328f4f1",
+    "content": "Mình chào bạn nhá",
+    "type": "text",
+    "attachments": [],
+    "replyTo": null,
+    "readBy": [
+      {
+        "userId": "6aeae46fda39b8689328f4f1",
+        "readAt": "2026-11-04T07:54:56.959Z"
+      }
+    ],
+    "editedAt": null,
+    "deletedForEveryoneAt": null,
+    "clientTempId": "client_1793778896956_uvko77z",
+    "reactions": [],
+    "createdAt": "2026-11-04T07:54:56.962Z",
+    "updatedAt": "2026-11-04T07:54:56.962Z",
+    "__v": 0
+  },
+  {
+    "_id": "6aeae4d5da39b8689328f538",
+    "conversationId": "6aeae4a5da39b8689328f507",
+    "senderId": "6aeae434da39b8689328f4e8",
+    "content": "Oke",
+    "type": "text",
+    "attachments": [],
+    "replyTo": null,
+    "readBy": [
+      {
+        "userId": "6aeae434da39b8689328f4e8",
+        "readAt": "2026-11-04T07:55:01.426Z"
+      }
+    ],
+    "editedAt": null,
+    "deletedForEveryoneAt": null,
+    "clientTempId": "client_1793778901422_cks7hqi",
+    "reactions": [],
+    "createdAt": "2026-11-04T07:55:01.428Z",
+    "updatedAt": "2026-11-04T07:55:01.428Z",
+    "__v": 0
+  },
+  {
+    "_id": "6aeae4dada39b8689328f53f",
+    "conversationId": "6aeae4a5da39b8689328f507",
+    "senderId": "6aeae434da39b8689328f4e8",
+    "content": "Phắc",
+    "type": "text",
+    "attachments": [],
+    "replyTo": null,
+    "readBy": [
+      {
+        "userId": "6aeae434da39b8689328f4e8",
+        "readAt": "2026-11-04T07:55:06.650Z"
+      }
+    ],
+    "editedAt": null,
+    "deletedForEveryoneAt": null,
+    "clientTempId": "client_1793778906646_ibpdycl",
+    "reactions": [],
+    "createdAt": "2026-11-04T07:55:06.651Z",
+    "updatedAt": "2026-11-04T07:55:06.651Z",
+    "__v": 0
+  },
+  {
+    "_id": "6aeae4f7da39b8689328f546",
+    "conversationId": "6aeae4a5da39b8689328f507",
+    "senderId": "6aeae434da39b8689328f4e8",
+    "content": "Sao bạn lại nói vậy với mình",
+    "type": "text",
+    "attachments": [],
+    "replyTo": null,
+    "readBy": [
+      {
+        "userId": "6aeae434da39b8689328f4e8",
+        "readAt": "2026-11-04T07:55:35.596Z"
+      }
+    ],
+    "editedAt": null,
+    "deletedForEveryoneAt": null,
+    "clientTempId": "client_1793778935591_y0gxfp1",
+    "reactions": [],
+    "createdAt": "2026-11-04T07:55:35.597Z",
+    "updatedAt": "2026-11-04T07:55:35.597Z",
+    "__v": 0
+  },
+  {
+    "_id": "6aeae500da39b8689328f54d",
+    "conversationId": "6aeae4a5da39b8689328f507",
+    "senderId": "6aeae46fda39b8689328f4f1",
+    "content": "Mình thích z đó hihi",
+    "type": "text",
+    "attachments": [],
+    "replyTo": null,
+    "readBy": [
+      {
+        "userId": "6aeae46fda39b8689328f4f1",
+        "readAt": "2026-11-04T07:55:44.767Z"
+      }
+    ],
+    "editedAt": null,
+    "deletedForEveryoneAt": null,
+    "clientTempId": "client_1793778944763_8nfr4ue",
+    "reactions": [],
+    "createdAt": "2026-11-04T07:55:44.768Z",
+    "updatedAt": "2026-11-04T07:55:44.768Z",
+    "__v": 0
+  },
+  {
+    "_id": "6aeae507da39b8689328f554",
+    "conversationId": "6aeae4a5da39b8689328f507",
+    "senderId": "6aeae434da39b8689328f4e8",
+    "content": "Ôi",
+    "type": "text",
+    "attachments": [],
+    "replyTo": "6aeae500da39b8689328f54d",
+    "readBy": [
+      {
+        "userId": "6aeae434da39b8689328f4e8",
+        "readAt": "2026-11-04T07:55:51.685Z"
+      }
+    ],
+    "editedAt": null,
+    "deletedForEveryoneAt": null,
+    "clientTempId": "client_1793778951679_37jhrlm",
+    "reactions": [],
+    "createdAt": "2026-11-04T07:55:51.686Z",
+    "updatedAt": "2026-11-04T07:55:51.686Z",
+    "__v": 0
+  },
+  {
+    "_id": "6aeae518da39b8689328f571",
+    "conversationId": "6aeae4a5da39b8689328f507",
+    "senderId": "6aeae46fda39b8689328f4f1",
+    "content": "Kệ mình",
+    "type": "text",
+    "attachments": [],
+    "replyTo": null,
+    "readBy": [
+      {
+        "userId": "6aeae46fda39b8689328f4f1",
+        "readAt": "2026-11-04T07:56:08.085Z"
+      }
+    ],
+    "editedAt": null,
+    "deletedForEveryoneAt": null,
+    "clientTempId": "client_1793778968079_3kf4bts",
+    "reactions": [],
+    "createdAt": "2026-11-04T07:56:08.086Z",
+    "updatedAt": "2026-11-04T07:56:08.086Z",
+    "__v": 0
+  }
+]

@@ -15,10 +15,13 @@
     "test:server": "npm --prefix server test",
     "test:socket": "npm --prefix server run test:socket",
     "test:all": "npm --prefix server test && npm --prefix server run test:socket",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "db:backup": "node server/scripts/backup-local.js",
+    "db:restore": "node server/scripts/restore-data.js",
     "install:all": "npm install && npm --prefix server install && npm --prefix client install"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
   }
 }
-

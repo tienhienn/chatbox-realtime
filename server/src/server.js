@@ -19,7 +19,7 @@ import { setupSocketIO } from './socket/socketHandler.js';
 dotenv.config();
 
 const PORT = process.env.PORT || 5000;
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/chatweb_db';
+const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27018/chatweb_db';
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
 
 const app = express();

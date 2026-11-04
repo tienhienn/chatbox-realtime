@@ -1,6 +1,6 @@
 # Hướng Dẫn Cài Đặt Hệ Thống (SETUP.md)
 
-Tài liệu này hướng dẫn chi tiết cách thiết lập môi trường phát triển cho dự án **ChatWeb** từ một máy tính Windows mới hoàn toàn.
+Tài liệu này hướng dẫn chi tiết cách thiết lập môi trường phát triển cho dự án **ChatWeb** từ một máy tính mới hoàn toàn, bao gồm cả hai phương án triển khai cơ sở dữ liệu: **Docker Compose (Khuyến nghị chuẩn DevOps)** và **MongoDB Local Windows Service**.
 
 ---
 
@@ -10,56 +10,73 @@ Tài liệu này hướng dẫn chi tiết cách thiết lập môi trường ph
 - **Node.js**: Phiên bản 20.x hoặc 22.x LTS (Dự án đang dùng `v22.12.0`)
 - **npm**: Phiên bản 10.x trở lên
 - **Git**: Phiên bản 2.x
-- **MongoDB Community Server**: Phiên bản 7.x trở lên (Dự án đang dùng `9.0.x`)
+- **Docker Desktop**: Docker Engine 28.x/29.x + Docker Compose v5.x (Cho phương án Docker)
 - **MongoDB Compass**: Giao diện trực quan xem dữ liệu NoSQL
 
 ---
 
-## 2. Cài đặt MongoDB Local & Tools
+## 2. Thiết Lập Cơ Sở Dữ Liệu MongoDB
 
-### Cách 1: Cài đặt tự động qua Winget (Khuyến nghị)
-Mở **PowerShell với quyền Administrator** (Run as Administrator) và chạy:
-```powershell
-# Cài MongoDB Community Server (tự động chạy ngầm dưới dạng Windows Service tại port 27017)
-winget install MongoDB.Server --accept-package-agreements --accept-source-agreements
+### Phương án A: Triển khai MongoDB bằng Docker Compose (Khuyến nghị)
 
-# Cài MongoDB Shell (mongosh)
-winget install MongoDB.Shell --accept-package-agreements --accept-source-agreements
+Dự án đã cấu hình sẵn file `compose.yaml` ở thư mục gốc:
+- Sử dụng Docker image chính thức: `mongo:8.0`.
+- Sử dụng **Named Volume** `chatweb_mongo_data` để lưu trữ dữ liệu bền vững (persistence) không lo mất dữ liệu khi restart container.
+- **Ánh xạ cổng `27018:27017`**: Tránh hoàn toàn xung đột với cổng `27017` của MongoDB local nếu máy chủ đã cài đặt Windows Service.
 
-# Cài MongoDB Compass (GUI)
-winget install MongoDB.Compass.Full --accept-package-agreements --accept-source-agreements
+#### Khởi chạy MongoDB container:
+```bash
+docker compose up -d
 ```
 
-### Cách 2: Cài đặt thủ công bằng MSI Installer
-1. Truy cập [MongoDB Community Download](https://www.mongodb.com/try/download/community) và tải bản MSI cho Windows.
-2. Khi cài đặt:
-   - Chọn kiểu: **Complete**.
-   - Màn hình Service: Giữ tùy chọn **"Install MongoD as a Service"**.
-   - Tích chọn **"Install MongoDB Compass"**.
-3. Hoàn tất cài đặt.
+#### Kiểm tra container đang chạy:
+```bash
+docker compose ps
+```
+Kết quả hiển thị `chatweb-mongodb` với trạng thái `Up` và cổng `0.0.0.0:27018->27017/tcp`.
+
+#### Dừng container khi không sử dụng:
+```bash
+docker compose down
+```
+*(Dữ liệu trong named volume `chatweb_mongo_data` vẫn được giữ nguyên an toàn)*.
 
 ---
 
-## 3. Kiểm tra kết nối MongoDB Local
+### Phương án B: Cài đặt MongoDB Local Windows Service (Dự phòng)
 
-Mở PowerShell thông thường và kiểm tra:
+Nếu máy tính không hỗ trợ ảo hóa hoặc không cài Docker Desktop:
 ```powershell
-# 1. Kiểm tra service MongoDB đang chạy
-Get-Service -Name MongoDB
-
-# 2. Kiểm tra port 27017 đang lắng nghe
-Get-NetTCPConnection -LocalPort 27017
-
-# 3. Ping database qua mongosh
-mongosh --eval "db.adminCommand({ ping: 1 })"
+# Chạy PowerShell bằng quyền Administrator:
+winget install MongoDB.Server --accept-package-agreements --accept-source-agreements
+winget install MongoDB.Shell --accept-package-agreements --accept-source-agreements
+winget install MongoDB.Compass.Full --accept-package-agreements --accept-source-agreements
 ```
-Kết quả trả về `{ ok: 1 }` tức là MongoDB đã sẵn sàng.
+MongoDB Service sẽ chạy ngầm tại cổng `127.0.0.1:27017`.
+
+---
+
+## 3. Sao Lưu & Phục Hồi Dữ Liệu Giữa Local và Docker
+
+Dự án cung cấp sẵn hai công cụ tự động:
+
+1. **Sao lưu dữ liệu từ MongoDB Local**:
+   ```bash
+   node server/scripts/backup-local.js
+   ```
+   Dữ liệu được xuất an toàn thành các file JSON kèm `manifest.json` trong thư mục `backup/`.
+
+2. **Phục hồi dữ liệu vào MongoDB Docker**:
+   ```bash
+   node server/scripts/restore-data.js
+   ```
+   Tự động nạp toàn bộ các bản ghi người dùng, hội thoại và tin nhắn vào cơ sở dữ liệu Docker `mongodb://127.0.0.1:27018/chatweb_db`.
 
 ---
 
 ## 4. Cài đặt mã nguồn dự án
 
-### Bước 4.1: Clone hoặc mở thư mục dự án
+### Bước 4.1: Mở thư mục dự án
 ```powershell
 cd /path/to/chatbox-realtime
 ```
@@ -67,15 +84,9 @@ cd /path/to/chatbox-realtime
 ### Bước 4.2: Cài đặt Dependencies cho toàn bộ dự án
 Chạy lệnh cài đặt từ thư mục gốc:
 ```powershell
-# Cài đặt đồng thời root, backend và frontend
 npm run install:all
 ```
-Hoặc cài thủ công từng phần:
-```powershell
-npm install
-npm --prefix server install
-npm --prefix client install
-```
+*(Lệnh này tự động chạy `npm install` ở root, `server/` và `client/`)*.
 
 ---
 
@@ -85,7 +96,13 @@ npm --prefix client install
 Tạo file `server/.env` (tham khảo `server/.env.example`):
 ```env
 PORT=5000
-MONGODB_URI=mongodb://127.0.0.1:27017/chatweb_db
+
+# Kết nối Docker MongoDB (Cổng 27018):
+MONGODB_URI=mongodb://127.0.0.1:27018/chatweb_db
+
+# Hoặc kết nối Local Service (nếu không dùng Docker):
+# MONGODB_URI=mongodb://127.0.0.1:27017/chatweb_db
+
 CLIENT_URL=http://localhost:5173
 JWT_SECRET=chatweb_development_secret_key_2026_nosql_project
 ```
@@ -106,18 +123,33 @@ Tại thư mục gốc, chỉ cần một lệnh duy nhất:
 npm run dev
 ```
 
-Server sẽ tự động khởi chạy đồng thời:
-- **Backend API**: `http://localhost:5000` (Nodemon tự reload khi sửa code)
-- **Frontend Web**: `http://localhost:5173` (Vite HMR cực nhanh)
+Hệ thống sẽ chạy song song:
+- **Express Backend API & Socket.IO**: `http://localhost:5000`
+- **React Frontend (Vite HMR)**: `http://localhost:5173`
+- **MongoDB NoSQL Database**: Đang chạy trong Docker tại `127.0.0.1:27018`.
 
-Mở trình duyệt truy cập `http://localhost:5173` để xem giao diện Dashboard kiểm tra kết nối hệ thống.
+Mở trình duyệt truy cập: **`http://localhost:5173`**.
 
 ---
 
 ## 7. Xem và kiểm tra dữ liệu với MongoDB Compass
 
-1. Mở app **MongoDB Compass** trên máy tính.
-2. Nhập URI: `mongodb://127.0.0.1:27017`.
+1. Mở phần mềm **MongoDB Compass** trên máy tính.
+2. Dán chuỗi kết nối:
+   - Với Docker: `mongodb://127.0.0.1:27018/chatweb_db`
+   - Với Local Service: `mongodb://127.0.0.1:27017/chatweb_db`
 3. Nhấn **Connect**.
-4. Database của đồ án là `chatweb_db`. Khi hệ thống tạo người dùng và tin nhắn, bạn sẽ thấy trực tiếp các Document JSON tại đây để thuyết trình cho giảng viên.
+4. Bạn sẽ thấy database `chatweb_db` với 3 collection: `users`, `conversations`, `messages` chứa toàn bộ dữ liệu JSON trực quan để thuyết trình với giảng viên.
 
+---
+
+## 8. Chạy kiểm thử tự động (Automated Test Suites)
+
+```powershell
+# Chạy toàn bộ 57 bài test kiểm thử tích hợp (REST API + Socket.IO):
+npm run test:all
+
+# Hoặc chạy kiểm thử riêng lẻ:
+npm test              # 33 bài test REST API & Authentication
+npm run test:socket   # 24 bài test Socket.IO Real-time & MongoDB
+```
