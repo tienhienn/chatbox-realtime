@@ -33,3 +33,4 @@ const handleUpload = (req, res, next) => {
 router.post('/image', protect, handleUpload, uploadImage);
 
 export default router;
+
