@@ -144,5 +144,7 @@ messageSchema.index(
   { partialFilterExpression: { clientTempId: { $type: 'string' } } }
 );
 
-export const Message = mongoose.model('Message', messageSchema);
+// Index hỗ trợ kiểm tra trạng thái đã đọc và đếm tin nhắn chưa đọc
+messageSchema.index({ conversationId: 1, 'readBy.userId': 1 });
 
+export const Message = mongoose.model('Message', messageSchema);

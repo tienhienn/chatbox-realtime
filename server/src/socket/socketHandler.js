@@ -5,6 +5,12 @@ import { Message } from '../models/Message.js';
 import { isValidObjectId } from '../middleware/validate.js';
 
 /**
+ * Quản lý trạng thái trực tuyến đa tab (multi-tab online tracking)
+ * Map<userId, Set<socketId>>
+ */
+const onlineUsers = new Map();
+
+/**
  * Phân tích cookie string thành object key-value
  */
 function parseCookies(cookieHeader) {
@@ -66,6 +72,27 @@ export function setupSocketIO(io) {
 
     // Tự động gia nhập room cá nhân theo userId để nhận thông báo riêng
     socket.join(`user:${userId}`);
+
+    // --- Quản lý Online / Offline đa tab ---
+    let userSockets = onlineUsers.get(userId);
+    const isFirstSocket = !userSockets || userSockets.size === 0;
+
+    if (!userSockets) {
+      userSockets = new Set();
+      onlineUsers.set(userId, userSockets);
+    }
+    userSockets.add(socket.id);
+
+    // Nếu đây là socket đầu tiên của user (trước đó chưa mở tab nào) -> broadcast Online
+    if (isFirstSocket) {
+      io.emit('user:status', {
+        userId,
+        isOnline: true,
+      });
+    }
+
+    // Gửi danh sách tất cả các user đang online cho socket mới kết nối
+    socket.emit('users:online', Array.from(onlineUsers.keys()));
 
     // Gửi sự kiện chào mừng
     socket.emit('server:welcome', {
@@ -361,6 +388,52 @@ export function setupSocketIO(io) {
     });
 
     // -------------------------------------------------------------
+    // EVENT: message:read (Đánh dấu đã xem tin nhắn)
+    // -------------------------------------------------------------
+    socket.on('message:read', async (payload, callback) => {
+      try {
+        const conversationId = payload?.conversationId;
+        if (!isValidObjectId(conversationId)) return;
+
+        const conversation = await Conversation.findOne({
+          _id: conversationId,
+          members: socket.user._id,
+        });
+        if (!conversation) return;
+
+        const now = new Date();
+        await Message.updateMany(
+          {
+            conversationId,
+            'readBy.userId': { $ne: socket.user._id },
+            deletedForEveryoneAt: null,
+          },
+          {
+            $addToSet: {
+              readBy: {
+                userId: socket.user._id,
+                readAt: now,
+              },
+            },
+          }
+        );
+
+        // Phát tới tất cả client trong cuộc trò chuyện (bao gồm người gửi) để cập nhật trạng thái "Đã xem"
+        io.to(`conversation:${conversationId}`).emit('message:read', {
+          conversationId,
+          userId: socket.user._id,
+          readAt: now,
+        });
+
+        if (typeof callback === 'function') {
+          callback({ success: true, conversationId });
+        }
+      } catch (error) {
+        console.error('[Socket message:read Error]', error);
+      }
+    });
+
+    // -------------------------------------------------------------
     // EVENT: typing:start & typing:stop
     // -------------------------------------------------------------
     socket.on('typing:start', async (payload) => {
@@ -401,9 +474,32 @@ export function setupSocketIO(io) {
     // -------------------------------------------------------------
     // EVENT: disconnect
     // -------------------------------------------------------------
-    socket.on('disconnect', (reason) => {
+    socket.on('disconnect', async (reason) => {
       console.log(`[Socket.IO] Client ngắt kết nối: ${socket.user.username} (${reason})`);
+
+      const userSet = onlineUsers.get(userId);
+      if (userSet) {
+        userSet.delete(socket.id);
+        // Chỉ khi TẤT CẢ các tab của user đã đóng thì mới đánh dấu Offline và cập nhật lastSeen
+        if (userSet.size === 0) {
+          onlineUsers.delete(userId);
+          const now = new Date();
+
+          // Ghi lastSeen vào MongoDB một lần duy nhất khi offline hoàn toàn
+          try {
+            await User.findByIdAndUpdate(userId, { lastSeen: now });
+          } catch (dbErr) {
+            console.error('[Socket disconnect DB Error]', dbErr.message);
+          }
+
+          // Thông báo cho tất cả client rằng user đã offline kèm lastSeen
+          io.emit('user:status', {
+            userId,
+            isOnline: false,
+            lastSeen: now,
+          });
+        }
+      }
     });
   });
 }
-

@@ -18,7 +18,7 @@ Cơ sở dữ liệu MongoDB được đóng gói chuẩn hóa bằng **Docker C
 
 | Thành phần | Công nghệ | Phiên bản | Mục đích sử dụng |
 | :--- | :--- | :--- | :--- |
-| **Container Engine** | Docker Compose | `v5.5.x / v29.x` | Điều phối container MongoDB và quản lý Named Volume |
+| **Container Engine** | Docker Compose | `v2.40.x / Engine 28.x` | Điều phối container MongoDB và quản lý Named Volume |
 | **Database** | MongoDB Server | `8.0 (Docker)` | Cơ sở dữ liệu NoSQL containerized (ánh xạ cổng host `27018:27017`) |
 | **Database Tool** | MongoDB Compass | `1.53.x` | Giao diện GUI xem và thao tác dữ liệu trực quan phục vụ báo cáo |
 | **Database CLI** | MongoDB Shell (`mongosh`) | `2.14.x` | Công cụ dòng lệnh thực thi truy vấn NoSQL |
@@ -26,6 +26,7 @@ Cơ sở dữ liệu MongoDB được đóng gói chuẩn hóa bằng **Docker C
 | **Backend Framework** | Express.js | `^4.21.2` | Xây dựng RESTful API, Middleware bảo mật và định tuyến |
 | **ODM** | Mongoose | `^8.9.5` | Quản lý schema, kết nối và ánh xạ dữ liệu MongoDB |
 | **Real-time** | Socket.IO | `^4.8.1` | Truyền thông hai chiều thời gian thực qua WebSocket |
+| **Uploads** | Multer | `^2.5.0` | Xử lý tải ảnh lên đĩa cứng cục bộ, lọc MIME type và giới hạn 5MB |
 | **Bảo mật** | Helmet, bcryptjs, JWT | Tối tân | Mã hóa mật khẩu, tạo token xác thực và bảo vệ HTTP headers |
 | **Frontend Framework**| React.js + Vite | `React 19` / `Vite 8` | Xây dựng giao diện Single Page Application hiện đại |
 | **CSS Framework** | Tailwind CSS | `v4.x` | Thiết kế giao diện responsive và trực quan |
@@ -34,7 +35,38 @@ Cơ sở dữ liệu MongoDB được đóng gói chuẩn hóa bằng **Docker C
 
 ---
 
-## 3. Cấu trúc thư mục
+## 3. Tính năng chính (Cấp độ 2 - Advanced Chat)
+
+1. **Trò chuyện Nhóm (Group Chat & Roles)**:
+   - Tạo nhóm trò chuyện với tên nhóm và ảnh đại diện tự sinh.
+   - Quản trị viên (Admin) có quyền thêm thành viên mới và xóa (kick) thành viên.
+   - Thành viên thường bị giới hạn quyền hạn (bảo vệ 403 Forbidden).
+   - Bất kỳ thành viên nào cũng có thể chủ động rời nhóm.
+   - Cập nhật danh sách thành viên và trạng thái nhóm theo thời gian thực.
+2. **Trạng thái Trực tuyến & Multi-Tab Tracking**:
+   - Theo dõi trạng thái Online/Offline theo thời gian thực trên cả Sidebar và Chat Header.
+   - Hỗ trợ người dùng mở nhiều tab trên cùng một tài khoản (chỉ khi đóng toàn bộ tab mới chuyển sang Offline).
+   - Tối ưu hóa ghi đĩa: chỉ cập nhật `lastSeen` vào MongoDB một lần khi ngắt kết nối hoàn toàn, không ghi định kỳ gây nghẽn database.
+3. **Chỉ báo Đang Soạn Tin (Typing Indicator)**:
+   - Hiển thị hiệu ứng "... đang soạn tin nhắn" trong cả chat 1-1 và nhóm chat.
+   - Tự động debounce và tắt sau 2.5 giây không thao tác.
+   - Hoàn toàn xử lý in-memory, tuyệt đối không tạo rác dữ liệu trong MongoDB.
+4. **Xác nhận Đã Đọc & Đếm Tin Chưa Đọc (Read Receipts & Unread Badges)**:
+   - Hiển thị dấu kiểm: `✓` (Đã gửi) và `✓✓` (Đã xem).
+   - Tự động đánh dấu đã đọc khi người dùng mở cuộc trò chuyện.
+   - Hiển thị huy hiệu số tin chưa đọc trên từng cuộc trò chuyện ở Sidebar bằng MongoDB Aggregation tối ưu.
+5. **Gửi Hình ảnh & Biểu cảm (Image Attachment & Emoji Picker)**:
+   - Tải ảnh đính kèm cục bộ qua `multer` (lưu tại `server/uploads/images/`, bảo vệ MIME Type và kích thước tối đa 5MB).
+   - Xem trước ảnh (preview banner) trước khi gửi.
+   - Xem ảnh kích thước đầy đủ qua cửa sổ Lightbox và hỗ trợ tải ảnh về máy.
+   - Bảng chọn Emoji tích hợp với các nhóm cảm xúc phổ biến.
+6. **Đồng bộ Hồ Sơ Người Dùng (Real-time Profile Sync)**:
+   - Cập nhật tên hiển thị, tiểu sử, ảnh đại diện tại `/profile`.
+   - Đồng bộ hóa tức thì tới toàn bộ các cuộc trò chuyện đang kết nối qua Socket.IO.
+
+---
+
+## 4. Cấu trúc thư mục
 
 ```text
 chatweb/ (Thư mục gốc)
@@ -42,7 +74,7 @@ chatweb/ (Thư mục gốc)
 │   ├── public/                 # Static assets
 │   ├── src/
 │   │   ├── components/         # Các React component (StatusCard.jsx, ...)
-│   │   ├── pages/              # Các trang chính (ChatApp.jsx, Login.jsx, ...)
+│   │   ├── pages/              # Các trang chính (ChatApp.jsx, Login.jsx, Profile.jsx, ...)
 │   │   ├── services/           # Kết nối API Axios & Socket.IO client
 │   │   ├── App.jsx             # React Router định tuyến
 │   │   ├── main.jsx            # Điểm vào chính của React
@@ -53,20 +85,23 @@ chatweb/ (Thư mục gốc)
 │   └── vite.config.js          # Cấu hình Vite & Tailwind
 │
 ├── server/                     # Mã nguồn Backend (Node.js + Express)
+│   ├── uploads/                # Thư mục lưu trữ hình ảnh tải lên cục bộ
+│   │   └── images/             # Ảnh đính kèm tin nhắn (phục vụ static)
 │   ├── scripts/                # Scripts sao lưu và phục hồi dữ liệu DB
 │   │   ├── backup-local.js     # Trích xuất dữ liệu từ MongoDB Local
 │   │   └── restore-data.js     # Nạp dữ liệu vào MongoDB Docker
 │   ├── src/
-│   │   ├── socket/             # Bộ xử lý sự kiện Socket.IO real-time
-│   │   ├── controllers/        # Các controller REST API
+│   │   ├── socket/             # Socket.IO handlers (online tracking, typing, read receipts)
+│   │   ├── controllers/        # Controllers REST API (auth, user, conversation, message, upload)
+│   │   ├── middleware/         # Auth JWT, Multer upload, Validation
 │   │   ├── models/             # Mongoose Schemas (User, Conversation, Message)
-│   │   └── server.js           # Express Server, Mongoose, Socket.IO, Health Check
-│   ├── test/                   # Thư mục kiểm thử tự động (REST API & Socket.IO)
+│   │   └── server.js           # Express Server, Mongoose, Socket.IO, Static File Serving
+│   ├── test/                   # Kiểm thử tự động (REST API, Socket.IO, Level 2)
 │   ├── .env                    # Biến môi trường Backend (kết nối cổng 27018)
 │   ├── .env.example            # Bản mẫu biến môi trường Backend
 │   └── package.json            # Dependencies Backend
 │
-├── backup/                     # Thư mục lưu các bản sao lưu JSON dữ liệu
+├── backups/                    # Thư mục lưu các bản sao lưu JSON dữ liệu
 ├── docs/                       # Tài liệu dự án
 │   ├── SETUP.md                # Hướng dẫn cài đặt chi tiết (Docker + Local)
 │   ├── DATABASE.md             # Thiết kế Schema NoSQL & Aggregations
@@ -81,7 +116,7 @@ chatweb/ (Thư mục gốc)
 
 ---
 
-## 4. Hướng dẫn khởi chạy nhanh
+## 5. Hướng dẫn khởi chạy nhanh
 
 ### Bước 1: Khởi động MongoDB Container bằng Docker Compose
 Tại thư mục gốc, chạy lệnh:
@@ -108,7 +143,7 @@ Mở trình duyệt truy cập: **`http://localhost:5173`** để trải nghiệ
 
 ---
 
-## 5. Danh sách các lệnh npm scripts hỗ trợ
+## 6. Danh sách các lệnh npm scripts hỗ trợ
 
 | Lệnh | Ý nghĩa |
 | :--- | :--- |
@@ -119,7 +154,8 @@ Mở trình duyệt truy cập: **`http://localhost:5173`** để trải nghiệ
 | `npm run db:restore` | Phục hồi dữ liệu sao lưu vào MongoDB Docker |
 | `npm test` | Chạy bộ kiểm thử tự động REST API & Authentication (33 tests) |
 | `npm run test:socket` | Chạy bộ kiểm thử tự động Real-time Socket.IO & MongoDB (24 tests) |
-| `npm run test:all` | Chạy toàn bộ 57 bài kiểm thử hồi quy (REST API + Socket.IO) |
+| `npm run test:advanced`| Chạy bộ kiểm thử tự động tính năng Level 2 (25 tests) |
+| `npm run test:all` | Chạy toàn bộ **82 bài kiểm thử tự động** (API + Socket + Advanced) |
 | `npm run server:dev` | Chỉ chạy Backend ở chế độ tự động reload (`nodemon`) |
 | `npm run client:dev` | Chỉ chạy Frontend với máy chủ phát triển Vite |
 | `npm run build:client` | Kiểm tra đóng gói mã nguồn Frontend ra thư mục `dist` |
@@ -127,19 +163,22 @@ Mở trình duyệt truy cập: **`http://localhost:5173`** để trải nghiệ
 
 ---
 
-## 6. Trải nghiệm Chat Real-time trên hai trình duyệt độc lập
+## 7. Trải nghiệm Chat Real-time trên hai trình duyệt độc lập
 
 1. Đảm bảo Docker MongoDB đang chạy: `npm run docker:up`.
 2. Khởi chạy dự án: `npm run dev`.
 3. Mở trình duyệt thường vào [http://localhost:5173](http://localhost:5173) và đăng ký tài khoản `alice`.
 4. Mở cửa sổ ẩn danh (Incognito) vào [http://localhost:5173](http://localhost:5173) và đăng ký tài khoản `bob`.
-5. Tìm kiếm nhau và bấm "Nhắn tin".
-6. Thử nhắn tin, chỉnh sửa tin nhắn, thu hồi tin nhắn hoặc gõ chữ: Cả hai trình duyệt sẽ đồng bộ hóa tức thì theo thời gian thực mà không cần tải lại trang!
-7. Mở **MongoDB Compass**, kết nối `mongodb://127.0.0.1:27018/chatweb_db` để quan sát trực tiếp các document trong Docker container.
+5. Tạo nhóm chat hoặc nhắn tin 1-1:
+   - Thử gửi tin nhắn văn bản, emoji hoặc gửi kèm hình ảnh.
+   - Thử gõ bàn phím để quan sát thông báo đang gõ tức thì.
+   - Quan sát trạng thái Đã gửi `✓` chuyển sang Đã xem `✓✓` khi đối phương mở chat.
+   - Quan sát chấm xanh Online bật/tắt chính xác khi đóng hoặc mở tab.
+6. Mở **MongoDB Compass**, kết nối `mongodb://127.0.0.1:27018/chatweb_db` để quan sát trực tiếp các document trong Docker container.
 
 ---
 
-## 7. Tài liệu kỹ thuật chi tiết
+## 8. Tài liệu kỹ thuật chi tiết
 
 - [Hướng dẫn cài đặt chi tiết (SETUP.md)](docs/SETUP.md)
 - [Thiết kế Cơ sở dữ liệu NoSQL & Schema (DATABASE.md)](docs/DATABASE.md)

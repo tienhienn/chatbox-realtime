@@ -7,6 +7,7 @@ import {
   updateConversation,
   addMembers,
   removeMember,
+  markConversationAsRead,
 } from '../controllers/conversation.controller.js';
 import { getMessages, createMessage } from '../controllers/message.controller.js';
 import { protect } from '../middleware/auth.js';
@@ -21,6 +22,7 @@ router.post('/group', createGroupConversation);
 router.get('/', getConversations);
 router.get('/:id', getConversationById);
 router.patch('/:id', updateConversation);
+router.post('/:id/read', markConversationAsRead);
 router.post('/:id/members', addMembers);
 router.delete('/:id/members/:userId', removeMember);
 

@@ -19,6 +19,10 @@ dist-ssr/
 build/
 *.local
 
+# Uploaded Files
+server/uploads/images/*
+!server/uploads/images/.gitkeep
+
 # Logs
 logs/
 *.log

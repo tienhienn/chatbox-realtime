@@ -37,6 +37,23 @@ export const chatService = {
     return res.data;
   },
 
+  async markAsRead(id) {
+    const res = await api.post(`/conversations/${id}/read`);
+    return res.data;
+  },
+
+  // Upload hình ảnh (Multipart form-data)
+  async uploadImage(file) {
+    const formData = new FormData();
+    formData.append('image', file);
+    const res = await api.post('/upload/image', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+    return res.data;
+  },
+
   // Messages
   async getMessages(conversationId, params = {}) {
     const searchParams = new URLSearchParams();
@@ -64,4 +81,3 @@ export const chatService = {
     return res.data;
   },
 };
-
