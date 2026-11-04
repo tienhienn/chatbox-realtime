@@ -35,6 +35,12 @@ const conversationSchema = new mongoose.Schema(
         ref: 'User',
       },
     ],
+    mutedBy: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
     lastMessageId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Message',
@@ -48,6 +54,12 @@ const conversationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
+    },
+    // Khóa chống tạo trùng khi client gửi lặp yêu cầu tạo nhóm (Idempotency key)
+    clientRequestId: {
+      type: String,
+      trim: true,
+      default: undefined,
     },
     // Khóa duy nhất cho hội thoại 1-1 nhằm chống tạo trùng cặp user ở tầng Database
     privateKey: {
@@ -83,5 +95,16 @@ conversationSchema.pre('validate', function () {
 // Index phục vụ lấy danh sách hội thoại của một user xếp theo tin nhắn mới nhất
 conversationSchema.index({ members: 1, lastMessageAt: -1, updatedAt: -1 });
 
-export const Conversation = mongoose.model('Conversation', conversationSchema);
+// Index chống tạo trùng nhóm khi client gửi cùng một clientRequestId
+conversationSchema.index(
+  { createdBy: 1, clientRequestId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      type: 'group',
+      clientRequestId: { $type: 'string' },
+    },
+  }
+);
 
+export const Conversation = mongoose.model('Conversation', conversationSchema);

@@ -10,7 +10,8 @@
     "test": "node test/api.test.js",
     "test:socket": "node test/socket.test.js",
     "test:advanced": "node test/advanced-chat.test.js",
-    "test:level3": "node test/level3-messaging.test.js"
+    "test:level3": "node test/level3-messaging.test.js",
+    "test:group-mgmt": "node test/group-management.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

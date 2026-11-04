@@ -203,3 +203,53 @@ Số lượng thành viên: 2 sinh viên
     - `server/test/socket.test.js`: **24/24 PASS**
     - `server/test/advanced-chat.test.js`: **26/26 PASS**
     - `server/test/level3-messaging.test.js`: **48/48 PASS** (bao gồm kiểm thử chặn ảnh giả mạo Magic Bytes và phân quyền truy cập tệp đính kèm riêng tư).
+
+---
+
+## Giai đoạn 8: Quản lý nhóm, Khắc phục lỗi & Cuộc gọi WebRTC (Branch `feature/group-management-and-calls`)
+
+- [x] **Trạng thái phục hồi sau phiên làm việc bị ngắt quãng (Interrupted Session Recovery)**:
+  - Kiểm tra toàn vẹn Git branch `feature/group-management-and-calls`, bảo toàn 100% dữ liệu `chatweb_db`.
+  - Kiểm tra cú pháp và khả năng đóng gói Frontend: `npm --prefix client run build` **PASS** (`1.00s`, `0 errors`).
+  - Kiểm tra toàn bộ 4 bộ test tự động Backend: **131/131 PASS** (API: 33, Socket: 24, Level 2: 26, Level 3: 48).
+- [x] **Các thành phần Backend & Database đã hoàn thiện**:
+  - `User.js` & `user.controller.js`: Bổ sung `blockedUsers` schema, endpoint `GET /api/users/blocked`, `POST /api/users/:id/block`, `DELETE /api/users/:id/block`, hàm `checkBlockBetweenUsers` kiểm tra chặn hai chiều và sự kiện Socket `user:block-updated`.
+  - `Conversation.js` & `conversation.controller.js`:
+    - Bổ sung `mutedBy` và `clientRequestId` (Idempotency key) kèm index `{ createdBy: 1, clientRequestId: 1 }` chống tạo trùng nhóm khi double-click hoặc retry.
+    - Endpoints `POST /api/conversations/:id/mute` và `DELETE /api/conversations/:id/mute`.
+    - Endpoint `GET /api/conversations/:id/attachments?type=image|file&page=1&limit=12` phục vụ xem lại kho ảnh/tệp tin đã chia sẻ theo phân trang.
+    - Cập nhật đổi tên nhóm và ảnh đại diện nhóm kèm broadcast tức thì.
+  - `message.controller.js` & `socketHandler.js`:
+    - Ngăn chặn gửi tin nhắn giữa các người dùng bị block trong hội thoại 1-1 (403 `BLOCKED_BY_ME` / `BLOCKED_BY_OTHER`).
+    - Hoàn tất Socket.IO Signaling cho WebRTC 1-1: `call:start`, `call:accept`, `call:reject`, `call:ice-candidate`, `call:media-toggle`, `call:end` kèm cơ chế timeout (35s) và dọn dẹp phiên khi ngắt kết nối.
+- [x] **Các component Frontend đã xây dựng**:
+  - `client/src/components/GroupDetailsSidebar.jsx`: Thanh bên phải trượt ra hiển thị thông tin nhóm, quản lý thành viên (admin/member), đổi tên & avatar từ file máy tính, gallery ảnh với lightbox/download, danh sách tệp đính kèm và cài đặt thông báo/chặn.
+  - `client/src/components/CallOverlay.jsx`: Giao diện cuộc gọi thoại/video WebRTC (popup cuộc gọi đến, toàn màn hình, cửa sổ thu nhỏ nổi, thời gian cuộc gọi, bật/tắt micro/camera, ngắt máy).
+  - `chat.service.js` & `auth.service.js`: Bổ sung các hàm API cho mute, attachments, block/unblock, `clientRequestId`.
+- [x] **Các hạng mục đã tích hợp hoàn tất vào `ChatApp.jsx`**:
+  - **Checkpoint A: Khắc phục triệt để lỗi tạo nhóm trùng (Duplicate Group Creation)**:
+    - Cơ chế Idempotency 3 lớp: Tạo `groupRequestIdRef.current` cho mỗi phiên mở modal, truyền `clientRequestId` sang REST API, backend kiểm tra và upsert/trả về nhóm hiện hữu nhờ unique index `{ createdBy: 1, clientRequestId: 1 }`.
+    - Bảo vệ UI Form Submit: Chặn double-click với `if (creatingGroup) return;`, disable nút "Tạo nhóm" và hiển thị trạng thái đang xử lý.
+    - Chống xung đột Race Condition: Lọc trùng `_id` trước khi chèn vào `setConversations` ở cả REST handler và Socket event `conversation:new`.
+  - **Checkpoint B: Tinh chỉnh bố cục Thanh tiêu đề hội thoại (Chat Header Layout)**:
+    - Bố cục flex 2 hàng/cột với `min-width: 0`, `truncate` tên nhóm/người dùng và `whitespace-nowrap` trạng thái online/offline, loại bỏ hoàn toàn tình trạng vỡ layout hoặc tràn màn hình trên mobile.
+    - Nút bấm công cụ linh hoạt: Thu gọn văn bản trên màn hình nhỏ (`hidden sm:inline`), hiển thị huy hiệu `BellOff` khi cuộc trò chuyện bị tắt thông báo.
+    - Hỗ trợ click vào avatar/tên hoặc nút "Thông tin" để mở bảng chi tiết cuộc trò chuyện.
+  - **Checkpoint C: Tích hợp hoàn thiện Bảng chi tiết cuộc trò chuyện (`GroupDetailsSidebar.jsx`)**:
+    - Hiển thị linh hoạt: Drawer trượt phủ mờ trên di động và Sidebar cố định cạnh phải (`lg:static lg:w-80 xl:w-96`) trên máy tính.
+    - Đổi tên nhóm và thay đổi ảnh đại diện nhóm trực tiếp từ tệp máy tính (xem trước trước khi lưu).
+    - Quản lý thành viên (chỉ định Admin, thêm bạn bè, xóa thành viên, rời khỏi nhóm).
+    - Kho phương tiện & tệp tin đã chia sẻ: Xem ảnh thumbnail sắc nét, phóng to/thu nhỏ với Lightbox, tải xuống an toàn, phân trang tự động.
+    - Bật/tắt thông báo cuộc trò chuyện (`conversation:mute-updated`).
+    - Chặn/Bỏ chặn người dùng trong hội thoại 1-1 (`user:block-updated`), hiển thị banner cảnh báo và khóa khung soạn thảo khi bị chặn.
+  - **Kiểm thử tự động hồi quy & tính năng mới**:
+    - Frontend build: `npm --prefix client run build` **PASS** (`811ms`, `0 errors`).
+    - Backend tests: **147/147 PASS (100%)**:
+      - `api.test.js`: 33/33 PASS
+      - `socket.test.js`: 24/24 PASS
+      - `advanced-chat.test.js`: 26/26 PASS
+      - `level3-messaging.test.js`: 48/48 PASS
+      - `group-management.test.js`: 16/16 PASS (kiểm thử chống tạo nhóm trùng, mute/unmute, block/unblock, phân quyền và attachments).
+    - Dữ liệu thực tế trên `chatweb_db`: 3 users, 5 conversations, 26 messages bảo toàn nguyên vẹn.
+- [ ] **Hạng mục tiếp theo (Giai đoạn tiếp theo)**:
+  - Tích hợp cuộc gọi thoại & video WebRTC 1-1 vào `ChatApp.jsx` kết nối với `CallOverlay.jsx`.
