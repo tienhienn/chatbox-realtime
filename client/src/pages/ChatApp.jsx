@@ -59,6 +59,7 @@ import {
   Ban,
   Phone,
   PhoneOff,
+  Video,
 } from 'lucide-react';
 
 const COMMON_EMOJIS = [
@@ -73,6 +74,44 @@ function getFileExtensionBadge(filename = '') {
   const idx = filename.lastIndexOf('.');
   if (idx === -1) return 'FILE';
   return filename.slice(idx + 1).toUpperCase().slice(0, 5) || 'FILE';
+}
+
+/**
+ * Khử trùng lặp danh sách tin nhắn theo _id, callInfo.callId (cho tin nhắn cuộc gọi),
+ * và clientTempId (chỉ khi clientTempId là chuỗi hợp lệ khác rỗng), đồng thời sắp xếp tăng dần theo createdAt.
+ */
+function deduplicateAndSortMessages(messageList = []) {
+  const seenIds = new Set();
+  const seenCallIds = new Set();
+  const seenTempIds = new Set();
+  const result = [];
+
+  for (const msg of messageList) {
+    if (!msg) continue;
+    const idStr = msg._id ? String(msg._id) : '';
+    const callIdStr =
+      msg.type === 'call' && msg.callInfo?.callId ? String(msg.callInfo.callId) : '';
+    const tempIdStr =
+      typeof msg.clientTempId === 'string' && msg.clientTempId.trim().length > 0
+        ? msg.clientTempId.trim()
+        : '';
+
+    if (idStr && seenIds.has(idStr)) continue;
+    if (callIdStr && seenCallIds.has(callIdStr)) continue;
+    if (tempIdStr && seenTempIds.has(tempIdStr)) continue;
+
+    if (idStr) seenIds.add(idStr);
+    if (callIdStr) seenCallIds.add(callIdStr);
+    if (tempIdStr) seenTempIds.add(tempIdStr);
+
+    result.push(msg);
+  }
+
+  return result.sort((a, b) => {
+    const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return timeA - timeB;
+  });
 }
 
 export default function ChatApp() {
@@ -186,6 +225,8 @@ export default function ChatApp() {
   const callStateRef = useRef(null);
   callStateRef.current = callState;
   const iceCandidateQueueRef = useRef([]);
+  const isEndingCallRef = useRef(false);
+  const callConnectedEmittedRef = useRef(false);
 
   // Thông báo nổi (Toasts)
   const [toasts, setToasts] = useState([]);
@@ -269,7 +310,9 @@ export default function ChatApp() {
         socket.emit('conversation:join', { conversationId: currentConv._id });
         chatService.getMessages(currentConv._id, { limit: 30 }).then((res) => {
           if (res.success) {
-            setMessages(res.messages.map((m) => ({ ...m, status: 'sent' })));
+            setMessages(
+              deduplicateAndSortMessages(res.messages.map((m) => ({ ...m, status: 'sent' })))
+            );
             setHasMoreMessages(res.hasMore);
             setNextCursor(res.nextCursor);
           }
@@ -354,19 +397,62 @@ export default function ChatApp() {
 
       if (currentConv && currentConv._id === conversationId) {
         setMessages((prev) => {
-          const isExist = prev.some(
-            (m) =>
-              (m._id && m._id === message._id) ||
-              (message.clientTempId && m.clientTempId === message.clientTempId)
-          );
+          const msgTempId =
+            typeof message.clientTempId === 'string' && message.clientTempId.trim().length > 0
+              ? message.clientTempId.trim()
+              : null;
+          const msgId = message._id ? String(message._id) : null;
+          const msgCallId =
+            message.type === 'call' && message.callInfo?.callId
+              ? String(message.callInfo.callId)
+              : null;
+
+          const isExist = prev.some((m) => {
+            if (msgId && m._id && String(m._id) === msgId) return true;
+            if (
+              msgTempId &&
+              typeof m.clientTempId === 'string' &&
+              m.clientTempId.trim() === msgTempId
+            ) {
+              return true;
+            }
+            if (
+              msgCallId &&
+              m.type === 'call' &&
+              m.callInfo?.callId &&
+              String(m.callInfo.callId) === msgCallId
+            ) {
+              return true;
+            }
+            return false;
+          });
+
           if (isExist) {
-            return prev.map((m) =>
-              m.clientTempId === message.clientTempId || m._id === message._id
-                ? { ...message, status: 'sent' }
-                : m
+            return deduplicateAndSortMessages(
+              prev.map((m) => {
+                const matchById = msgId && m._id && String(m._id) === msgId;
+                const matchByTempId =
+                  msgTempId &&
+                  typeof m.clientTempId === 'string' &&
+                  m.clientTempId.trim() === msgTempId;
+                const matchByCallId =
+                  msgCallId &&
+                  m.type === 'call' &&
+                  m.callInfo?.callId &&
+                  String(m.callInfo.callId) === msgCallId;
+
+                if (matchById || matchByTempId || matchByCallId) {
+                  // Với bản ghi lịch sử cuộc gọi đã ở trạng thái cuối, bảo toàn trạng thái bất biến
+                  if (m.type === 'call' && m.callInfo?.status) {
+                    return m;
+                  }
+                  return { ...message, status: 'sent' };
+                }
+                return m;
+              })
             );
           }
-          return [...prev, { ...message, status: 'sent' }];
+          return deduplicateAndSortMessages([...prev, { ...message, status: 'sent' }]);
         });
 
         if (message.senderId?._id !== user?._id && message.senderId !== user?._id) {
@@ -900,6 +986,8 @@ export default function ChatApp() {
 
     iceCandidateQueueRef.current = [];
     currentCallIdRef.current = null;
+    isEndingCallRef.current = false;
+    callConnectedEmittedRef.current = false;
     setCallState(null);
   }, []);
 
@@ -916,10 +1004,12 @@ export default function ChatApp() {
   }, []);
 
   const handleEndCall = useCallback(
-    (reason = 'Cuộc gọi đã kết thúc.') => {
+    (reason = 'Cuộc gọi đã kết thúc.', isFailure = false) => {
+      if (isEndingCallRef.current) return;
+      isEndingCallRef.current = true;
       const callId = currentCallIdRef.current || callStateRef.current?.callId;
       if (callId) {
-        socket.emit('call:end', { callId, reason });
+        socket.emit('call:end', { callId, reason, failed: Boolean(isFailure) });
       }
       cleanupCallSessionState();
     },
@@ -964,36 +1054,52 @@ export default function ChatApp() {
       pc.onconnectionstatechange = () => {
         const state = pc.connectionState;
         if (state === 'connected') {
+          const activeId = currentCallIdRef.current || callId;
+          if (activeId && !callConnectedEmittedRef.current) {
+            callConnectedEmittedRef.current = true;
+            socket.emit('call:connected', { callId: activeId });
+          }
           setCallState((prev) =>
             prev
               ? {
-                ...prev,
-                status: 'connected',
-                connectedAt: prev.connectedAt || Date.now(),
-              }
+                  ...prev,
+                  status: 'connected',
+                  connectedAt: prev.connectedAt || Date.now(),
+                  iceConnectionState: 'connected',
+                }
               : null
           );
         } else if (state === 'failed') {
           showToast('Kết nối cuộc gọi thất bại do lỗi mạng.', 'error');
-          handleEndCall('Kết nối WebRTC thất bại.');
+          handleEndCall('Kết nối WebRTC thất bại.', true);
         }
       };
 
       pc.oniceconnectionstatechange = () => {
         const iceState = pc.iceConnectionState;
         if (iceState === 'connected' || iceState === 'completed') {
+          const activeId = currentCallIdRef.current || callId;
+          if (activeId && !callConnectedEmittedRef.current) {
+            callConnectedEmittedRef.current = true;
+            socket.emit('call:connected', { callId: activeId });
+          }
           setCallState((prev) =>
             prev
               ? {
-                ...prev,
-                status: 'connected',
-                connectedAt: prev.connectedAt || Date.now(),
-              }
+                  ...prev,
+                  status: 'connected',
+                  connectedAt: prev.connectedAt || Date.now(),
+                  iceConnectionState: iceState,
+                }
               : null
+          );
+        } else if (iceState === 'disconnected' || iceState === 'checking') {
+          setCallState((prev) =>
+            prev ? { ...prev, iceConnectionState: iceState } : null
           );
         } else if (iceState === 'failed') {
           showToast('Không thể kết nối ICE tới đối phương.', 'error');
-          handleEndCall('Kết nối ICE thất bại.');
+          handleEndCall('Kết nối ICE thất bại.', true);
         }
       };
 
@@ -1009,145 +1115,310 @@ export default function ChatApp() {
     [handleEndCall, showToast]
   );
 
-  const handleStartVoiceCall = useCallback(async () => {
-    if (callStateRef.current) {
-      showToast('Bạn đang trong một cuộc gọi khác.', 'warning');
-      return;
-    }
-
-    if (!activeConversation || activeConversation.type !== 'private') {
-      showToast('Cuộc gọi thoại chỉ khả dụng trong cuộc trò chuyện 1-1.', 'warning');
-      return;
-    }
-
-    const isBlockedActive =
-      activeConversation.blockStatus?.isBlockedByMe ||
-      activeConversation.blockStatus?.isBlockedByOther;
-    if (isBlockedActive) {
-      showToast(
-        activeConversation.blockStatus?.isBlockedByMe
-          ? 'Bạn đã chặn người dùng này. Bỏ chặn để gọi điện.'
-          : 'Không thể gọi điện do cài đặt chặn người dùng.',
-        'error'
-      );
-      return;
-    }
-
-    const otherUser = (activeConversation.members || []).find(
-      (m) => (m._id || m).toString() !== user?._id?.toString()
-    );
-    if (!otherUser) {
-      showToast('Không tìm thấy thông tin đối phương để gọi.', 'error');
-      return;
-    }
-
-    const otherUserId = (otherUser._id || otherUser).toString();
-    if (!onlineUserIds.has(otherUserId)) {
-      showToast('Đối phương hiện đang ngoại tuyến.', 'warning');
-      return;
-    }
-
-    if (!navigator?.mediaDevices?.getUserMedia) {
-      showToast('Trình duyệt không hỗ trợ truy cập thiết bị âm thanh.', 'error');
-      return;
-    }
-
-    let stream = null;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    } catch (mediaErr) {
-      console.error('[WebRTC] Microphone error:', mediaErr);
-      showToast('Không thể truy cập micro. Vui lòng cấp quyền micro để gọi thoại.', 'error');
-      return;
-    }
-
-    localStreamRef.current = stream;
-    setLocalStream(stream);
-
-    const pc = createPeerConnection();
-
-    setCallState({
-      callId: null,
-      conversationId: activeConversation._id,
-      direction: 'outgoing',
-      status: 'ringing',
-      callType: 'voice',
-      peerUser: otherUser,
-      isAudioMuted: false,
-      isVideoOff: true,
-      remoteAudioMuted: false,
-    });
-
-    try {
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-
-      socket.emit(
-        'call:start',
-        {
-          conversationId: activeConversation._id,
-          targetUserId: otherUserId,
-          callType: 'voice',
-          offer: pc.localDescription,
-        },
-        (ack) => {
-          if (!ack?.success) {
-            showToast(ack?.error || 'Không thể bắt đầu cuộc gọi.', 'error');
-            cleanupCallSessionState();
-          } else {
-            currentCallIdRef.current = ack.callId;
-            setCallState((prev) => (prev ? { ...prev, callId: ack.callId } : null));
-          }
+  // Gắn sự kiện lắng nghe khi thiết bị phần cứng (camera/micro) bị ngắt đột ngột
+  const attachTrackEndedListeners = useCallback((stream) => {
+    if (!stream) return;
+    stream.getVideoTracks().forEach((track) => {
+      track.onended = () => {
+        setCallState((prev) => (prev ? { ...prev, isVideoOff: true } : null));
+        const activeId = currentCallIdRef.current || callStateRef.current?.callId;
+        if (activeId) {
+          socket.emit('call:media-toggle', { callId: activeId, isVideoOff: true });
         }
+      };
+    });
+    stream.getAudioTracks().forEach((track) => {
+      track.onended = () => {
+        setCallState((prev) => (prev ? { ...prev, isAudioMuted: true } : null));
+        const activeId = currentCallIdRef.current || callStateRef.current?.callId;
+        if (activeId) {
+          socket.emit('call:media-toggle', { callId: activeId, isAudioMuted: true });
+        }
+      };
+    });
+  }, []);
+
+  const handleStartCall = useCallback(
+    async (requestedType = 'voice') => {
+      const isVideo = requestedType === 'video';
+      const validType = isVideo ? 'video' : 'voice';
+
+      if (callStateRef.current) {
+        showToast('Bạn đang trong một cuộc gọi khác.', 'warning');
+        return;
+      }
+
+      if (!activeConversation || activeConversation.type !== 'private') {
+        showToast(
+          isVideo
+            ? 'Gọi video chỉ khả dụng trong cuộc trò chuyện 1-1.'
+            : 'Cuộc gọi thoại chỉ khả dụng trong cuộc trò chuyện 1-1.',
+          'warning'
+        );
+        return;
+      }
+
+      const isBlockedActive =
+        activeConversation.blockStatus?.isBlockedByMe ||
+        activeConversation.blockStatus?.isBlockedByOther;
+      if (isBlockedActive) {
+        showToast(
+          activeConversation.blockStatus?.isBlockedByMe
+            ? 'Bạn đã chặn người dùng này. Bỏ chặn để gọi điện.'
+            : 'Không thể gọi điện do cài đặt chặn người dùng.',
+          'error'
+        );
+        return;
+      }
+
+      const otherUser = (activeConversation.members || []).find(
+        (m) => (m._id || m).toString() !== user?._id?.toString()
       );
-    } catch (err) {
-      console.error('[WebRTC] createOffer error:', err);
-      showToast('Lỗi khởi tạo phiên gọi WebRTC.', 'error');
-      cleanupCallSessionState();
-    }
-  }, [
-    activeConversation,
-    user?._id,
-    onlineUserIds,
-    createPeerConnection,
-    cleanupCallSessionState,
-    showToast,
-  ]);
+      if (!otherUser) {
+        showToast('Không tìm thấy thông tin đối phương để gọi.', 'error');
+        return;
+      }
+
+      const otherUserId = (otherUser._id || otherUser).toString();
+      if (!onlineUserIds.has(otherUserId)) {
+        showToast('Đối phương hiện đang ngoại tuyến.', 'warning');
+        return;
+      }
+
+      if (!navigator?.mediaDevices?.getUserMedia) {
+        showToast(
+          isVideo
+            ? 'Trình duyệt không hỗ trợ truy cập camera và micro.'
+            : 'Trình duyệt không hỗ trợ truy cập thiết bị âm thanh.',
+          'error'
+        );
+        return;
+      }
+
+      let stream = null;
+      let cameraFallbackOff = false;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(
+          isVideo
+            ? {
+                audio: true,
+                video: {
+                  width: { ideal: 1280 },
+                  height: { ideal: 720 },
+                  facingMode: 'user',
+                },
+              }
+            : { audio: true, video: false }
+        );
+      } catch (mediaErr) {
+        console.error('[WebRTC] Media access error:', mediaErr);
+        const errName = mediaErr?.name || '';
+        if (
+          isVideo &&
+          (errName === 'NotReadableError' ||
+            errName === 'TrackStartError' ||
+            errName === 'NotFoundError' ||
+            errName === 'DevicesNotFoundError' ||
+            errName === 'OverconstrainedError')
+        ) {
+          // Camera đang bị khóa bởi trình duyệt khác trên cùng máy hoặc không có camera -> tự động chuyển về micro + tắt camera để cuộc gọi video vẫn kết nối
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            cameraFallbackOff = true;
+            showToast(
+              'Camera đang bận hoặc không khả dụng. Tiếp tục cuộc gọi video ở chế độ tắt camera.',
+              'warning'
+            );
+          } catch (audioErr) {
+            showToast(
+              'Không thể truy cập camera hoặc micro. Vui lòng kiểm tra thiết bị.',
+              'error'
+            );
+            return;
+          }
+        } else if (isVideo) {
+          if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+            showToast(
+              'Không thể truy cập camera. Vui lòng cấp quyền camera và micro để gọi video.',
+              'error'
+            );
+          } else {
+            showToast('Không thể truy cập camera hoặc micro.', 'error');
+          }
+          return;
+        } else {
+          showToast('Không thể truy cập micro. Vui lòng cấp quyền micro để gọi thoại.', 'error');
+          return;
+        }
+      }
+
+      attachTrackEndedListeners(stream);
+      localStreamRef.current = stream;
+      setLocalStream(stream);
+
+      const pc = createPeerConnection();
+
+      setCallState({
+        callId: null,
+        conversationId: activeConversation._id,
+        direction: 'outgoing',
+        status: 'ringing',
+        callType: validType,
+        peerUser: otherUser,
+        isAudioMuted: false,
+        isVideoOff: !isVideo || cameraFallbackOff,
+        remoteAudioMuted: false,
+        remoteVideoOff: !isVideo,
+        iceConnectionState: 'new',
+      });
+
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+
+        socket.emit(
+          'call:start',
+          {
+            conversationId: activeConversation._id,
+            targetUserId: otherUserId,
+            callType: validType,
+            offer: pc.localDescription,
+          },
+          (ack) => {
+            if (!ack?.success) {
+              showToast(ack?.error || 'Không thể bắt đầu cuộc gọi.', 'error');
+              cleanupCallSessionState();
+            } else {
+              currentCallIdRef.current = ack.callId;
+              setCallState((prev) => (prev ? { ...prev, callId: ack.callId } : null));
+              if (cameraFallbackOff) {
+                socket.emit('call:media-toggle', { callId: ack.callId, isVideoOff: true });
+              }
+            }
+          }
+        );
+      } catch (err) {
+        console.error('[WebRTC] createOffer error:', err);
+        showToast('Lỗi khởi tạo phiên gọi WebRTC.', 'error');
+        cleanupCallSessionState();
+      }
+    },
+    [
+      activeConversation,
+      user?._id,
+      onlineUserIds,
+      attachTrackEndedListeners,
+      createPeerConnection,
+      cleanupCallSessionState,
+      showToast,
+    ]
+  );
+
+  const handleStartVoiceCall = useCallback(() => {
+    handleStartCall('voice');
+  }, [handleStartCall]);
+
+  const handleStartVideoCall = useCallback(() => {
+    handleStartCall('video');
+  }, [handleStartCall]);
 
   const handleAcceptCall = useCallback(async () => {
     const currentCall = callStateRef.current;
     if (!currentCall || currentCall.direction !== 'incoming' || !currentCall.callId) return;
 
+    const isVideo = currentCall.callType === 'video';
+
     if (!navigator?.mediaDevices?.getUserMedia) {
-      showToast('Trình duyệt không hỗ trợ thiết bị âm thanh.', 'error');
+      showToast(
+        isVideo
+          ? 'Trình duyệt không hỗ trợ camera và micro.'
+          : 'Trình duyệt không hỗ trợ thiết bị âm thanh.',
+        'error'
+      );
       socket.emit('call:reject', {
         callId: currentCall.callId,
-        reason: 'Trình duyệt không hỗ trợ micro.',
+        reason: 'Trình duyệt không hỗ trợ thiết bị nghe gọi.',
       });
       cleanupCallSessionState();
       return;
     }
 
     let stream = null;
+    let cameraFallbackOff = false;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      stream = await navigator.mediaDevices.getUserMedia(
+        isVideo
+          ? {
+              audio: true,
+              video: {
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+                facingMode: 'user',
+              },
+            }
+          : { audio: true, video: false }
+      );
     } catch (mediaErr) {
-      console.error('[WebRTC] Microphone error on accept:', mediaErr);
-      showToast('Không thể truy cập micro. Không thể nhận cuộc gọi.', 'error');
-      socket.emit('call:reject', {
-        callId: currentCall.callId,
-        reason: 'Không có quyền truy cập micro.',
-      });
-      cleanupCallSessionState();
-      return;
+      console.error('[WebRTC] Media error on accept:', mediaErr);
+      const errName = mediaErr?.name || '';
+      if (
+        isVideo &&
+        (errName === 'NotReadableError' ||
+          errName === 'TrackStartError' ||
+          errName === 'NotFoundError' ||
+          errName === 'DevicesNotFoundError' ||
+          errName === 'OverconstrainedError')
+      ) {
+        // Camera bị trình duyệt khác chiếm dụng trên cùng máy tính hoặc không tìm thấy camera -> fallback sang âm thanh + tắt camera
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          cameraFallbackOff = true;
+          showToast(
+            'Camera đang bận hoặc không khả dụng. Nhận cuộc gọi video ở chế độ tắt camera.',
+            'warning'
+          );
+        } catch (audioErr) {
+          showToast('Không thể truy cập camera hoặc micro. Không thể nhận cuộc gọi video.', 'error');
+          socket.emit('call:reject', {
+            callId: currentCall.callId,
+            reason: 'Không thể truy cập camera hoặc micro.',
+          });
+          cleanupCallSessionState();
+          return;
+        }
+      } else {
+        showToast(
+          isVideo
+            ? 'Không thể truy cập camera hoặc micro. Không thể nhận cuộc gọi video.'
+            : 'Không thể truy cập micro. Không thể nhận cuộc gọi.',
+          'error'
+        );
+        socket.emit('call:reject', {
+          callId: currentCall.callId,
+          reason: isVideo
+            ? 'Không thể truy cập camera hoặc micro.'
+            : 'Không có quyền truy cập micro.',
+        });
+        cleanupCallSessionState();
+        return;
+      }
     }
 
+    attachTrackEndedListeners(stream);
     localStreamRef.current = stream;
     setLocalStream(stream);
 
     const pc = createPeerConnection(currentCall.callId);
 
-    setCallState((prev) => (prev ? { ...prev, status: 'connecting' } : null));
+    setCallState((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: 'connecting',
+            isVideoOff: !isVideo || cameraFallbackOff,
+          }
+        : null
+    );
 
     try {
       if (currentCall.offer) {
@@ -1168,6 +1439,11 @@ export default function ChatApp() {
           if (!ack?.success) {
             showToast(ack?.error || 'Không thể chấp nhận cuộc gọi.', 'error');
             cleanupCallSessionState();
+          } else if (cameraFallbackOff) {
+            socket.emit('call:media-toggle', {
+              callId: currentCall.callId,
+              isVideoOff: true,
+            });
           }
         }
       );
@@ -1176,7 +1452,13 @@ export default function ChatApp() {
       showToast('Lỗi thiết lập cuộc gọi.', 'error');
       cleanupCallSessionState();
     }
-  }, [createPeerConnection, drainIceCandidateQueue, cleanupCallSessionState, showToast]);
+  }, [
+    attachTrackEndedListeners,
+    createPeerConnection,
+    drainIceCandidateQueue,
+    cleanupCallSessionState,
+    showToast,
+  ]);
 
   const handleRejectCall = useCallback(() => {
     const currentCall = callStateRef.current;
@@ -1204,9 +1486,36 @@ export default function ChatApp() {
       socket.emit('call:media-toggle', {
         callId,
         isAudioMuted: isMuted,
+        isVideoOff: Boolean(callStateRef.current?.isVideoOff),
       });
     }
   }, []);
+
+  const handleToggleVideo = useCallback(() => {
+    if (!localStreamRef.current) return;
+    const videoTracks = localStreamRef.current.getVideoTracks();
+    if (videoTracks.length === 0) {
+      showToast('Không thể truy cập camera.', 'warning');
+      return;
+    }
+
+    const nextEnabled = !videoTracks[0].enabled;
+    videoTracks.forEach((track) => {
+      track.enabled = nextEnabled;
+    });
+
+    const isVideoOff = !nextEnabled;
+    setCallState((prev) => (prev ? { ...prev, isVideoOff } : null));
+
+    const callId = currentCallIdRef.current || callStateRef.current?.callId;
+    if (callId) {
+      socket.emit('call:media-toggle', {
+        callId,
+        isAudioMuted: Boolean(callStateRef.current?.isAudioMuted),
+        isVideoOff,
+      });
+    }
+  }, [showToast]);
 
   // Lắng nghe các sự kiện thời gian thực cho cuộc gọi WebRTC qua Socket.IO
   useEffect(() => {
@@ -1225,17 +1534,20 @@ export default function ChatApp() {
         return;
       }
 
+      const incomingType = callType === 'video' ? 'video' : 'voice';
       currentCallIdRef.current = callId;
       setCallState({
         callId,
         conversationId,
         direction: 'incoming',
         status: 'ringing',
-        callType: 'voice',
+        callType: incomingType,
         peerUser: caller,
         isAudioMuted: false,
-        isVideoOff: true,
+        isVideoOff: incomingType !== 'video',
         remoteAudioMuted: false,
+        remoteVideoOff: incomingType !== 'video',
+        iceConnectionState: 'new',
         offer: offer || null,
       });
     };
@@ -1312,10 +1624,16 @@ export default function ChatApp() {
       }
     };
 
-    const handleCallMediaToggle = ({ callId, isAudioMuted }) => {
+    const handleCallMediaToggle = ({ callId, isAudioMuted, isVideoOff }) => {
       if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
       setCallState((prev) =>
-        prev ? { ...prev, remoteAudioMuted: Boolean(isAudioMuted) } : null
+        prev
+          ? {
+              ...prev,
+              ...(typeof isAudioMuted === 'boolean' ? { remoteAudioMuted: isAudioMuted } : {}),
+              ...(typeof isVideoOff === 'boolean' ? { remoteVideoOff: isVideoOff } : {}),
+            }
+          : null
       );
     };
 
@@ -1381,7 +1699,9 @@ export default function ChatApp() {
       .getMessages(activeConversation._id, { limit: 30 })
       .then((data) => {
         if (isMounted && data.success) {
-          setMessages(data.messages.map((m) => ({ ...m, status: 'sent' })));
+          setMessages(
+            deduplicateAndSortMessages(data.messages.map((m) => ({ ...m, status: 'sent' })))
+          );
           setHasMoreMessages(data.hasMore);
           setNextCursor(data.nextCursor);
           setTimeout(() => scrollToBottom(false), 50);
@@ -1411,10 +1731,12 @@ export default function ChatApp() {
         cursor: nextCursor,
       });
       if (data.success) {
-        setMessages((prev) => [
-          ...data.messages.map((m) => ({ ...m, status: 'sent' })),
-          ...prev,
-        ]);
+        setMessages((prev) =>
+          deduplicateAndSortMessages([
+            ...data.messages.map((m) => ({ ...m, status: 'sent' })),
+            ...prev,
+          ])
+        );
         setHasMoreMessages(data.hasMore);
         setNextCursor(data.nextCursor);
       }
@@ -2358,7 +2680,12 @@ export default function ChatApp() {
                                 : lastMsg.type === 'file'
                                   ? `📎 ${lastMsg.attachments?.[0]?.name || 'Tệp đính kèm'}`
                                   : lastMsg.type === 'call'
-                                    ? `📞 ${lastMsg.content || 'Cuộc gọi thoại'}`
+                                    ? `${lastMsg.callInfo?.callType === 'video' ? '📹' : '📞'} ${
+                                        lastMsg.content ||
+                                        (lastMsg.callInfo?.callType === 'video'
+                                          ? 'Cuộc gọi video'
+                                          : 'Cuộc gọi thoại')
+                                      }`
                                     : lastMsg.content}
                             </>
                           )
@@ -2454,23 +2781,43 @@ export default function ChatApp() {
               {/* Các nút công cụ trên thanh tiêu đề */}
               <div className="flex items-center gap-2 shrink-0">
                 {activeConversation.type === 'private' && (
-                  <button
-                    type="button"
-                    onClick={handleStartVoiceCall}
-                    disabled={callState !== null || isBlocked}
-                    aria-label="Gọi thoại"
-                    title={
-                      isBlocked
-                        ? 'Không thể gọi thoại do cài đặt chặn'
-                        : callState !== null
-                          ? 'Đang có cuộc gọi'
-                          : 'Gọi thoại (WebRTC)'
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
-                  >
-                    <Phone className="w-4 h-4 cw-text-primary shrink-0" />
-                    <span className="hidden sm:inline">Gọi thoại</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleStartVoiceCall}
+                      disabled={callState !== null || isBlocked}
+                      aria-label="Gọi thoại"
+                      title={
+                        isBlocked
+                          ? 'Không thể gọi thoại do cài đặt chặn'
+                          : callState !== null
+                            ? 'Đang có cuộc gọi'
+                            : 'Gọi thoại (WebRTC)'
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                    >
+                      <Phone className="w-4 h-4 cw-text-primary shrink-0" />
+                      <span className="hidden sm:inline">Gọi thoại</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleStartVideoCall}
+                      disabled={callState !== null || isBlocked}
+                      aria-label="Gọi video"
+                      title={
+                        isBlocked
+                          ? 'Không thể gọi video do cài đặt chặn'
+                          : callState !== null
+                            ? 'Đang có cuộc gọi'
+                            : 'Gọi video (WebRTC)'
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                    >
+                      <Video className="w-4 h-4 cw-text-primary shrink-0" />
+                      <span className="hidden sm:inline">Gọi video</span>
+                    </button>
+                  </>
                 )}
 
                 <button
@@ -2627,8 +2974,13 @@ export default function ChatApp() {
                     (r) => (r.userId?._id || r.userId).toString() === user?._id?.toString()
                   )?.emoji;
 
+                  const msgKey =
+                    msg.type === 'call' && msg.callInfo?.callId
+                      ? `call-${msg.callInfo.callId}`
+                      : String(msg._id || msg.clientTempId);
+
                   return (
-                    <React.Fragment key={msg._id || msg.clientTempId}>
+                    <React.Fragment key={msgKey}>
                       {/* Nhãn phân cách ngày */}
                       {showDateSeparator && (
                         <div className="flex items-center justify-center my-4">
@@ -2675,7 +3027,11 @@ export default function ChatApp() {
                                 <CallMessageCard
                                   message={msg}
                                   currentUserId={user?._id}
-                                  onCallAgain={handleStartVoiceCall}
+                                  onCallAgain={(callType) =>
+                                    callType === 'video'
+                                      ? handleStartVideoCall()
+                                      : handleStartVoiceCall()
+                                  }
                                   isCallActive={callState !== null}
                                   isBlocked={isBlocked}
                                 />
@@ -3431,7 +3787,8 @@ export default function ChatApp() {
         }}
         onToggleBlockUser={handleToggleBlockUser}
         onStartCall={(callType) => {
-          if (callType === 'voice') handleStartVoiceCall();
+          if (callType === 'video') handleStartVideoCall();
+          else handleStartVoiceCall();
         }}
         showToast={showToast}
         setConfirmDialog={setConfirmDialog}
@@ -4180,7 +4537,7 @@ export default function ChatApp() {
           onRejectCall={handleRejectCall}
           onEndCall={() => handleEndCall('Người dùng đã kết thúc cuộc gọi.')}
           onToggleAudio={handleToggleAudio}
-          onToggleVideo={() => { }}
+          onToggleVideo={handleToggleVideo}
           localStream={localStream}
           remoteStream={remoteStream}
         />

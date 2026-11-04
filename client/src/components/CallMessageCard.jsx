@@ -5,6 +5,8 @@ import {
   PhoneOff,
   PhoneIncoming,
   PhoneOutgoing,
+  Video,
+  VideoOff,
 } from 'lucide-react';
 import { formatCallDurationVN, formatTimeVN } from '../utils/formatters';
 
@@ -26,10 +28,11 @@ export default function CallMessageCard({
   const myIdStr = (currentUserId || '').toString();
   const isOutgoing = callerIdStr === myIdStr;
 
+  const isVideoCall = callInfo.callType === 'video';
   const status = callInfo.status || 'completed';
   const duration = callInfo.durationSeconds || 0;
 
-  let title = 'Cuộc gọi thoại';
+  let title = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
   let subtitle = '';
   let icon = null;
   let iconBg = 'bg-emerald-500/10 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400';
@@ -37,66 +40,93 @@ export default function CallMessageCard({
 
   switch (status) {
     case 'completed':
-      title = 'Cuộc gọi thoại';
-      subtitle = duration > 0 ? `Thời lượng: ${formatCallDurationVN(duration, true)}` : 'Đã kết thúc';
-      icon = isOutgoing ? (
-        <PhoneOutgoing className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-      ) : (
-        <PhoneIncoming className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-      );
+      title = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+      subtitle =
+        duration > 0
+          ? `Đã kết thúc • ${formatCallDurationVN(duration, true)}`
+          : 'Đã kết thúc';
+      if (isVideoCall) {
+        icon = <Video className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />;
+      } else {
+        icon = isOutgoing ? (
+          <PhoneOutgoing className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+        ) : (
+          <PhoneIncoming className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+        );
+      }
       break;
 
     case 'missed':
       isMissedOrRejected = true;
       iconBg = 'bg-rose-500/10 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400';
       title = 'Cuộc gọi nhỡ';
-      subtitle = isOutgoing ? 'Người nhận không trả lời' : 'Cuộc gọi nhỡ';
-      icon = <PhoneMissed className="w-5 h-5 text-rose-600 dark:text-rose-400" />;
+      subtitle = isVideoCall ? 'Cuộc gọi video • Không trả lời' : 'Không trả lời';
+      icon = isVideoCall ? (
+        <VideoOff className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+      ) : (
+        <PhoneMissed className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+      );
       break;
 
     case 'rejected':
       isMissedOrRejected = true;
       iconBg = 'bg-rose-500/10 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400';
-      title = 'Cuộc gọi bị từ chối';
-      subtitle = isOutgoing ? 'Đối phương đã từ chối cuộc gọi' : 'Đã từ chối cuộc gọi';
-      icon = <PhoneOff className="w-5 h-5 text-rose-600 dark:text-rose-400" />;
+      title = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+      subtitle = 'Cuộc gọi đã bị từ chối';
+      icon = isVideoCall ? (
+        <VideoOff className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+      ) : (
+        <PhoneOff className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+      );
       break;
 
     case 'cancelled':
       iconBg = 'bg-slate-500/10 text-slate-600 dark:bg-slate-500/20 dark:text-slate-400';
-      title = 'Cuộc gọi đã hủy';
-      subtitle = isOutgoing ? 'Bạn đã hủy cuộc gọi' : 'Cuộc gọi đã hủy';
-      icon = <PhoneOff className="w-5 h-5 text-slate-600 dark:text-slate-400" />;
+      title = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+      subtitle = 'Cuộc gọi đã hủy';
+      icon = isVideoCall ? (
+        <VideoOff className="w-5 h-5 text-slate-600 dark:text-slate-400" />
+      ) : (
+        <PhoneOff className="w-5 h-5 text-slate-600 dark:text-slate-400" />
+      );
       break;
 
     case 'failed':
     default:
       isMissedOrRejected = true;
       iconBg = 'bg-rose-500/10 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400';
-      title = 'Cuộc gọi thất bại';
-      subtitle = 'Không thể kết nối';
-      icon = <PhoneOff className="w-5 h-5 text-rose-600 dark:text-rose-400" />;
+      title = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+      subtitle = 'Cuộc gọi không thành công';
+      icon = isVideoCall ? (
+        <VideoOff className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+      ) : (
+        <PhoneOff className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+      );
       break;
   }
 
   const handleCallAgain = (e) => {
     e.stopPropagation();
     if (isCallActive || isBlocked || !onCallAgain) return;
-    onCallAgain();
+    onCallAgain(isVideoCall ? 'video' : 'voice');
   };
 
   return (
     <div className="w-full max-w-sm rounded-2xl p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm transition-all hover:shadow-md">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${iconBg}`}>
+          <div
+            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${iconBg}`}
+          >
             {icon}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <span
                 className={`text-sm font-semibold truncate ${
-                  isMissedOrRejected ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'
+                  isMissedOrRejected
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-slate-900 dark:text-white'
                 }`}
               >
                 {title}
@@ -127,10 +157,16 @@ export default function CallMessageCard({
                 ? 'Không thể gọi do cài đặt chặn'
                 : isCallActive
                 ? 'Đang có cuộc gọi khác'
-                : 'Gọi lại cho người dùng này'
+                : isVideoCall
+                ? 'Gọi lại video cho người dùng này'
+                : 'Gọi lại thoại cho người dùng này'
             }
           >
-            <PhoneCall className="w-3.5 h-3.5" />
+            {isVideoCall ? (
+              <Video className="w-3.5 h-3.5" />
+            ) : (
+              <PhoneCall className="w-3.5 h-3.5" />
+            )}
             <span>Gọi lại</span>
           </button>
         )}
@@ -148,4 +184,3 @@ export default function CallMessageCard({
     </div>
   );
 }
-

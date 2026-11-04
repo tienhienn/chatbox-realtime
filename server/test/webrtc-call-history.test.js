@@ -1,4 +1,5 @@
 process.env.NODE_ENV = 'test';
+process.env.CALL_RING_TIMEOUT_MS = '600';
 import http from 'http';
 import mongoose from 'mongoose';
 import { io as ClientIO } from 'socket.io-client';
@@ -104,10 +105,20 @@ async function run() {
       new Promise((res) => socketB.on('connect', res)),
     ]);
 
-    // Cho phép socket nhận thông báo hội thoại
-    socketA.emit('conversation:join', conversation._id.toString());
-    socketB.emit('conversation:join', conversation._id.toString());
+    // Cho phép socket nhận thông báo hội thoại (gửi đúng payload object { conversationId })
+    socketA.emit('conversation:join', { conversationId: conversation._id.toString() });
+    socketB.emit('conversation:join', { conversationId: conversation._id.toString() });
     await new Promise((r) => setTimeout(r, 200));
+
+    // Đếm tổng số sự kiện message:new mà mỗi socket nhận được để chứng minh không bị bắn đúp
+    let socketAMessageNewCount = 0;
+    let socketBMessageNewCount = 0;
+    socketA.on('message:new', () => {
+      socketAMessageNewCount++;
+    });
+    socketB.on('message:new', () => {
+      socketBMessageNewCount++;
+    });
 
     // -------------------------------------------------------------
     // TEST 1: Cuộc gọi thành công (Status: completed, Duration > 0)
@@ -226,7 +237,10 @@ async function run() {
 
     const savedRejectMsg = await Message.findOne({ 'callInfo.callId': rejectCallId });
     assert(savedRejectMsg?.callInfo?.status === 'rejected', 'Bản ghi MongoDB có status "rejected"');
-    assert(savedRejectMsg?.content === 'Cuộc gọi bị từ chối', 'Nội dung hiển thị là "Cuộc gọi bị từ chối"');
+    assert(
+      savedRejectMsg?.content === 'Cuộc gọi đã bị từ chối',
+      'Nội dung hiển thị là "Cuộc gọi đã bị từ chối"'
+    );
 
     // -------------------------------------------------------------
     // TEST 3: Cuộc gọi đã hủy (Status: cancelled, Duration = 0)
@@ -303,9 +317,78 @@ async function run() {
     );
 
     // -------------------------------------------------------------
-    // TEST 5: REST API truy vấn lịch sử tin nhắn cuộc gọi
+    // TEST 5: Cuộc gọi Video (callType: 'video'), Bật/Tắt Camera & Lịch sử Video
     // -------------------------------------------------------------
-    console.log('\n--- 5. Kiểm thử REST API truy vấn lịch sử hội thoại có tin nhắn cuộc gọi ---');
+    console.log('\n--- 5. Kiểm thử cuộc gọi Video (callType: video), bật/tắt Camera & lưu lịch sử ---');
+
+    const incomingVideoPromise = waitForSocketEvent(socketB, 'call:incoming');
+    const startVideoRes = await new Promise((res) => {
+      socketA.emit(
+        'call:start',
+        {
+          conversationId: conversation._id.toString(),
+          targetUserId: userB._id.toString(),
+          callType: 'video',
+          offer: { type: 'offer', sdp: 'v=0\r\nm=video...' },
+        },
+        res
+      );
+    });
+    assert(startVideoRes?.success === true, 'Bắt đầu cuộc gọi video thành công');
+    assert(startVideoRes?.callType === 'video', 'Phản hồi call:start trả về callType = "video"');
+
+    const incomingVideoData = await incomingVideoPromise;
+    assert(incomingVideoData?.callType === 'video', 'Người nhận B nhận được sự kiện call:incoming với callType = "video"');
+
+    const videoCallId = startVideoRes.callId;
+    const acceptVideoRes = await new Promise((res) => {
+      socketB.emit(
+        'call:accept',
+        { callId: videoCallId, answer: { type: 'answer', sdp: 'v=0\r\nm=video...' } },
+        res
+      );
+    });
+    assert(acceptVideoRes?.status === 'connected', 'Bob chấp nhận cuộc gọi video thành công');
+
+    // Kiểm thử bật/tắt camera (isVideoOff)
+    const mediaTogglePromise = waitForSocketEvent(socketB, 'call:media-toggle');
+    socketA.emit('call:media-toggle', {
+      callId: videoCallId,
+      isVideoOff: true,
+    });
+    const mediaToggleData = await mediaTogglePromise;
+    assert(mediaToggleData?.isVideoOff === true, 'Bob nhận được trạng thái Alice tắt camera (isVideoOff = true)');
+    assert(
+      typeof mediaToggleData?.isAudioMuted === 'undefined',
+      'Trạng thái micro không bị ghi đè khi chỉ bật/tắt camera'
+    );
+
+    await new Promise((r) => setTimeout(r, 1200));
+
+    const videoMsgPromiseA = waitForSocketEvent(socketA, 'message:new');
+    const endVideoRes = await new Promise((res) => {
+      socketB.emit('call:end', { callId: videoCallId, reason: 'Kết thúc cuộc gọi video' }, res);
+    });
+    assert(endVideoRes?.success === true, 'Kết thúc cuộc gọi video thành công');
+
+    const videoMsgEvent = await videoMsgPromiseA;
+    assert(
+      videoMsgEvent?.message?.callInfo?.callType === 'video',
+      'Tin nhắn lịch sử cuộc gọi có callInfo.callType === "video"'
+    );
+    assert(
+      videoMsgEvent?.message?.content === 'Cuộc gọi video',
+      'Nội dung tin nhắn lịch sử là "Cuộc gọi video"'
+    );
+    assert(
+      videoMsgEvent?.message?.callInfo?.durationSeconds >= 1,
+      `Thời lượng cuộc gọi video chính xác (${videoMsgEvent?.message?.callInfo?.durationSeconds}s)`
+    );
+
+    // -------------------------------------------------------------
+    // TEST 6: REST API truy vấn lịch sử tin nhắn cuộc gọi
+    // -------------------------------------------------------------
+    console.log('\n--- 6. Kiểm thử REST API truy vấn lịch sử hội thoại có tin nhắn cuộc gọi ---');
 
     const apiRes = await fetch(`${BASE_URL}/api/conversations/${conversation._id}/messages`, {
       headers: {
@@ -317,8 +400,8 @@ async function run() {
 
     const callMessagesInApi = (apiData.messages || []).filter((m) => m.type === 'call');
     assert(
-      callMessagesInApi.length >= 3,
-      `REST API trả về đủ các tin nhắn cuộc gọi (${callMessagesInApi.length} cuộc gọi)`
+      callMessagesInApi.length >= 4,
+      `REST API trả về đủ các tin nhắn cuộc gọi thoại & video (${callMessagesInApi.length} cuộc gọi)`
     );
 
     const firstApiCall = callMessagesInApi.find((m) => m.callInfo?.callId === completedCallId);
@@ -329,6 +412,175 @@ async function run() {
     assert(
       firstApiCall?.callInfo?.receiverId?.username === userB.username,
       'callInfo.receiverId được populate username đầy đủ trong REST API'
+    );
+
+    // -------------------------------------------------------------
+    // TEST 7: Cuộc gọi nhỡ khi hết thời gian đổ chuông (Status: missed)
+    // -------------------------------------------------------------
+    console.log('\n--- 7. Kiểm thử cuộc gọi nhỡ do hết thời gian chờ (missed / timeout) ---');
+
+    const startMissedRes = await new Promise((res) => {
+      socketA.emit(
+        'call:start',
+        {
+          conversationId: conversation._id.toString(),
+          targetUserId: userB._id.toString(),
+          callType: 'voice',
+        },
+        res
+      );
+    });
+    assert(startMissedRes?.success === true, 'Bắt đầu cuộc gọi kiểm thử missed thành công');
+    const missedCallId = startMissedRes.callId;
+
+    const timeoutPromiseA = waitForSocketEvent(socketA, 'call:timeout', 2500);
+    const missedMsgPromise = waitForSocketEvent(socketA, 'message:new', 2500);
+
+    const [timeoutDataA, missedMsgEvent] = await Promise.all([timeoutPromiseA, missedMsgPromise]);
+    assert(timeoutDataA?.callId === missedCallId, 'Nhận được sự kiện call:timeout đúng callId');
+    assert(
+      missedMsgEvent?.message?.callInfo?.status === 'missed',
+      'Tin nhắn lịch sử cuộc gọi nhỡ có status = "missed"'
+    );
+    assert(
+      missedMsgEvent?.message?.content === 'Cuộc gọi nhỡ',
+      'Nội dung tin nhắn cuộc gọi nhỡ là "Cuộc gọi nhỡ"'
+    );
+    const missedCountInDb = await Message.countDocuments({ 'callInfo.callId': missedCallId });
+    assert(missedCountInDb === 1, 'Chính xác 1 bản ghi MongoDB cho cuộc gọi nhỡ');
+
+    // -------------------------------------------------------------
+    // TEST 8: Cả hai bên cúp máy cùng lúc (Simultaneous hangup) & gửi đúp call:end
+    // -------------------------------------------------------------
+    console.log('\n--- 8. Kiểm thử cả hai bên cúp máy đồng thời & gửi lặp call:end ---');
+
+    const startSimulRes = await new Promise((res) => {
+      socketA.emit(
+        'call:start',
+        {
+          conversationId: conversation._id.toString(),
+          targetUserId: userB._id.toString(),
+          callType: 'video',
+        },
+        res
+      );
+    });
+    const simulCallId = startSimulRes.callId;
+    await new Promise((res) => {
+      socketB.emit('call:accept', { callId: simulCallId }, res);
+    });
+    socketA.emit('call:connected', { callId: simulCallId });
+    await new Promise((r) => setTimeout(r, 1100));
+
+    // Cả hai bên gửi call:end đồng thời + gửi bồi thêm 2 sự kiện call:end trùng lặp
+    await Promise.all([
+      new Promise((res) => socketA.emit('call:end', { callId: simulCallId }, res)),
+      new Promise((res) => socketB.emit('call:end', { callId: simulCallId }, res)),
+      new Promise((res) => socketA.emit('call:end', { callId: simulCallId }, res)),
+      new Promise((res) => socketB.emit('call:end', { callId: simulCallId, failed: true }, res)),
+    ]);
+
+    await new Promise((r) => setTimeout(r, 200));
+    const simulDocs = await Message.find({ 'callInfo.callId': simulCallId });
+    assert(simulDocs.length === 1, 'Cúp máy đồng thời chỉ tạo chính xác 1 bản ghi trong MongoDB');
+    assert(
+      simulDocs[0]?.callInfo?.status === 'completed',
+      'Trạng thái cuộc gọi khi cúp máy đồng thời vẫn giữ nguyên "completed", không bị ghi đè thành failed'
+    );
+
+    // -------------------------------------------------------------
+    // TEST 9: Gửi đúp call:reject & Tính bất biến của trạng thái cuối (Terminal State Immutability)
+    // -------------------------------------------------------------
+    console.log('\n--- 9. Kiểm thử gửi đúp call:reject & tính bất biến của trạng thái kết thúc ---');
+
+    const startDupRejRes = await new Promise((res) => {
+      socketA.emit(
+        'call:start',
+        {
+          conversationId: conversation._id.toString(),
+          targetUserId: userB._id.toString(),
+          callType: 'video',
+        },
+        res
+      );
+    });
+    const dupRejCallId = startDupRejRes.callId;
+
+    // Gửi liên tiếp nhiều sự kiện call:reject và call:end sau đó
+    await Promise.all([
+      new Promise((res) => socketB.emit('call:reject', { callId: dupRejCallId }, res)),
+      new Promise((res) => socketB.emit('call:reject', { callId: dupRejCallId }, res)),
+    ]);
+    await new Promise((res) => socketA.emit('call:end', { callId: dupRejCallId }, res));
+
+    const dupRejDocs = await Message.find({ 'callInfo.callId': dupRejCallId });
+    assert(dupRejDocs.length === 1, 'Gửi đúp call:reject + call:end chỉ tạo đúng 1 bản ghi trong MongoDB');
+    assert(
+      dupRejDocs[0]?.callInfo?.status === 'rejected',
+      'Trạng thái "rejected" là bất biến, không bị call:end đến sau ghi đè'
+    );
+
+    // -------------------------------------------------------------
+    // TEST 10: Cuộc gọi không thành công khi WebRTC lỗi trước khi kết nối media (status: failed)
+    // -------------------------------------------------------------
+    console.log('\n--- 10. Kiểm thử cuộc gọi thất bại kỹ thuật WebRTC (failed) ---');
+
+    const startFailRes = await new Promise((res) => {
+      socketA.emit(
+        'call:start',
+        {
+          conversationId: conversation._id.toString(),
+          targetUserId: userB._id.toString(),
+          callType: 'video',
+        },
+        res
+      );
+    });
+    const failedCallId = startFailRes.callId;
+
+    // Bob bấm chấp nhận nhưng ICE/WebRTC thất bại trước khi call:connected
+    await new Promise((res) => {
+      socketB.emit('call:accept', { callId: failedCallId }, res);
+    });
+    await new Promise((res) => {
+      socketA.emit(
+        'call:end',
+        { callId: failedCallId, reason: 'Kết nối ICE thất bại.', failed: true },
+        res
+      );
+    });
+
+    const failedDoc = await Message.findOne({ 'callInfo.callId': failedCallId });
+    assert(!!failedDoc, 'Bản ghi cuộc gọi failed được lưu trong MongoDB');
+    assert(failedDoc?.callInfo?.status === 'failed', 'Trạng thái bản ghi là "failed"');
+    assert(
+      failedDoc?.content === 'Cuộc gọi không thành công',
+      'Nội dung bản ghi là "Cuộc gọi không thành công"'
+    );
+    assert(failedDoc?.callInfo?.durationSeconds === 0, 'Thời lượng cuộc gọi failed bằng 0s');
+
+    // -------------------------------------------------------------
+    // TEST 11: Ngắt kết nối Socket sau khi cuộc gọi đã hoàn tất không tạo bản ghi thứ 2
+    // & kiểm chứng không bắn đúp message:new cho mỗi người dùng
+    // -------------------------------------------------------------
+    console.log('\n--- 11. Kiểm thử disconnect sau khi kết thúc & kiểm chứng không bắn đúp message:new ---');
+
+    const totalCallsExecuted = 8; // Test 1, 2, 3, 5, 7, 8, 9, 10
+    const totalCallMessagesInDb = await Message.countDocuments({
+      conversationId: conversation._id,
+      type: 'call',
+    });
+    assert(
+      totalCallMessagesInDb === totalCallsExecuted,
+      `Tổng số bản ghi call trong DB (${totalCallMessagesInDb}) khớp chính xác tổng số cuộc gọi (${totalCallsExecuted})`
+    );
+    assert(
+      socketAMessageNewCount === totalCallsExecuted,
+      `Socket A nhận chính xác 1 sự kiện message:new cho mỗi cuộc gọi (${socketAMessageNewCount}/${totalCallsExecuted})`
+    );
+    assert(
+      socketBMessageNewCount === totalCallsExecuted,
+      `Socket B nhận chính xác 1 sự kiện message:new cho mỗi cuộc gọi (${socketBMessageNewCount}/${totalCallsExecuted})`
     );
 
     // Dọn dẹp sockets

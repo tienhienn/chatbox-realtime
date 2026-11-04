@@ -319,3 +319,34 @@ Số lượng thành viên: 2 sinh viên
       - `webrtc-call.test.js`: 31/31 PASS
       - `webrtc-call-history.test.js`: 32/32 PASS
     - Bảo toàn toàn vẹn cơ sở dữ liệu chính `chatweb_db`.
+
+- [x] **Giai đoạn 11: Tích hợp hoàn thiện Cuộc gọi Video WebRTC 1-1 (Prompt C — Đã Hoàn Thành)**:
+  - **Tái sử dụng Kiến trúc WebRTC & Signaling hiện có**:
+    - Hợp nhất luồng khởi tạo cuộc gọi `handleStartCall(callType)` hỗ trợ cả `voice` và `video` trên cùng một hạ tầng `RTCPeerConnection` và Socket.IO.
+    - Yêu cầu quyền truy cập cả Camera và Micro (`getUserMedia({ audio: true, video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } })`) cho cuộc gọi video, xử lý thông báo lỗi tiếng Việt rõ ràng khi người dùng từ chối quyền hoặc thiếu thiết bị.
+    - Lắng nghe sự kiện `track.onended` trên cả video và audio tracks để tự động cập nhật trạng thái nếu thiết bị phần cứng bị ngắt kết nối giữa chừng.
+    - Đồng bộ độc lập trạng thái bật/tắt Micro (`isAudioMuted`) và bật/tắt Camera (`isVideoOff`) qua sự kiện `call:media-toggle`.
+  - **Nâng cấp Giao diện Video Call (`CallOverlay.jsx`)**:
+    - Khung hình video của đối phương hiển thị làm màn hình chính (`playsInline`, `autoPlay`), tự động chuyển sang giao diện dự phòng với Avatar và nhãn `"Người dùng đã tắt camera"` khi đối phương tắt camera.
+    - Khung hình camera bản thân dạng Picture-in-Picture (PiP) tắt tiếng (`muted` chống vọng âm), hỗ trợ kéo thả tự do bằng chuột/cảm ứng (`Pointer Events`) hoặc bấm nút chuyển nhanh qua 4 góc màn hình.
+    - Hiển thị chỉ báo trạng thái kết nối thực tế (`Đang kết nối...`, `Kết nối ổn định`, `Đang khôi phục kết nối...`) dựa trên `iceConnectionState`.
+    - Hỗ trợ thu nhỏ thành widget nổi có video mini khi người dùng chuyển sang xem tin nhắn văn bản.
+  - **Lịch sử Cuộc gọi Video & Gọi lại (`CallMessageCard.jsx`)**:
+    - Lưu lịch sử cuộc gọi video với `callInfo.callType: 'video'`, hiển thị `"Cuộc gọi video"` hoặc `"Cuộc gọi video nhỡ"`, xem trước ở thanh bên với biểu tượng `📹`.
+    - Nút **"Gọi lại"** trên thẻ cuộc gọi video tự động khởi tạo một **cuộc gọi video mới**, trong khi nút **"Gọi lại"** trên thẻ cuộc gọi thoại vẫn khởi tạo cuộc gọi thoại.
+  - **Kiểm thử tự động & Build**:
+    - Frontend build: `npm --prefix client run build` **PASS** (`649ms`, `0 errors`).
+    - Bộ kiểm thử lịch sử cuộc gọi & video call: `npm --prefix server run test:call-history` **PASS (42/42)**.
+    - Tổng số kiểm thử tự động toàn hệ thống: **220/220 PASS (100%)**.
+
+- [x] **Giai đoạn 12: Khắc phục triệt để Lỗi Trùng lặp Lịch sử Cuộc gọi & Sai Trạng thái (Critical Fix — Đã Hoàn Thành)**:
+  - **Xác định 4 nguyên nhân gốc rễ (Root Causes)**:
+    1. **Lỗi so sánh `null === null` trong `handleNewMessage` (`client/src/pages/ChatApp.jsx`)**: Biểu thức `m.clientTempId === message.clientTempId || m._id === message._id` không kiểm tra `Boolean(message.clientTempId)`. Vì tin nhắn cuộc gọi (và tin nhắn tải từ DB) có `clientTempId: null`, phép so sánh `null === null` trả về `true` cho mọi phần tử trong `messages`, khiến sự kiện `message:new` thứ hai ghi đè toàn bộ các thẻ tin nhắn/cuộc gọi trước đó trong React state thành bản sao của cuộc gọi mới nhất (hoặc biến cuộc gọi `completed` trước đó thành `rejected` khi có cuộc gọi bị từ chối sau đó).
+    2. **Phát sự kiện `message:new` 3 lần riêng biệt trong `recordCallHistoryMessage` (`server/src/socket/socketHandler.js`)**: Gọi rời rạc `io.to('conversation:...').emit(...)`, `io.to('user:callerId').emit(...)` và `io.to('user:calleeId').emit(...)` khiến mỗi người dùng đang mở cuộc trò chuyện nhận 2 sự kiện `message:new` liên tiếp cho cùng 1 bản ghi. Đã gộp thành chuỗi `io.to(...).to(...).to(...).emit('message:new', ...)` để Socket.IO tự động khử trùng lặp trên từng socket.
+    3. **Khóa phần cứng Webcam khi thử nghiệm 2 trình duyệt trên cùng 1 máy tính (`client/src/pages/ChatApp.jsx`)**: Khi trình duyệt A giữ webcam, trình duyệt B bấm "Chấp nhận" gọi `getUserMedia({ audio: true, video: ... })` bị lỗi `NotReadableError` và tự động bắn `call:reject`, làm cuộc gọi video bị ghi nhận là `rejected`. Đã bổ sung cơ chế tự động chuyển tiếp (fallback) sang `{ audio: true, video: false }` kèm `isVideoOff: true` khi camera bận hoặc không khả dụng.
+    4. **Đua sự kiện (Race Condition) khi cúp máy và tính bất biến của trạng thái kết thúc**: Bổ sung sự kiện `call:connected`, khóa `isEndingCallRef` ở client, và sử dụng truy vấn nguyên tử `Message.findOneAndUpdate({ 'callInfo.callId': session.callId }, { $setOnInsert: ... }, { upsert: true })` ở server để đảm bảo trạng thái cuối (`completed`, `rejected`, `missed`, `cancelled`, `failed`) chỉ được ghi 1 lần duy nhất và không bao giờ bị ghi đè.
+  - **Kiểm thử tự động & Build**:
+    - Frontend build: `npm --prefix client run build` **PASS** (`605ms`, `0 errors`).
+    - Bộ kiểm thử lịch sử cuộc gọi mở rộng (11 kịch bản): `npm --prefix server run test:call-history` **PASS (58/58)**.
+    - Toàn bộ 7 bộ kiểm thử tự động Backend: **239/239 PASS (100%)**.
+    - Bảo toàn nguyên vẹn 100% dữ liệu lịch sử trong `chatweb_db` (không tự ý xóa hoặc sửa bất kỳ bản ghi nào).
