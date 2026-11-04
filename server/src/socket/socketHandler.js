@@ -1,4 +1,5 @@
 import { verifyToken } from '../utils/token.js';
+import { env } from '../config/env.js';
 import { User } from '../models/User.js';
 import { Conversation } from '../models/Conversation.js';
 import { Message } from '../models/Message.js';
@@ -6,7 +7,7 @@ import { isValidObjectId } from '../middleware/validate.js';
 import { checkBlockBetweenUsers } from '../controllers/user.controller.js';
 
 const ALLOWED_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡'];
-const CALL_RING_TIMEOUT_MS = Number(process.env.CALL_RING_TIMEOUT_MS) || 35000;
+const CALL_RING_TIMEOUT_MS = env.getCallRingTimeoutMs();
 
 /**
  * Quản lý trạng thái trực tuyến đa tab (multi-tab online tracking)

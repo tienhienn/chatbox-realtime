@@ -1,8 +1,7 @@
-process.env.NODE_ENV = 'test';
 process.env.CALL_RING_TIMEOUT_MS = '600';
 import http from 'http';
-import mongoose from 'mongoose';
 import { io as ClientIO } from 'socket.io-client';
+import { ensureTestDatabaseConnected, listenTestServer } from './testEnv.js';
 
 const { app } = await import('../src/server.js');
 const { User } = await import('../src/models/User.js');
@@ -12,8 +11,7 @@ const { setupSocketIO } = await import('../src/socket/socketHandler.js');
 const { Server: SocketIOServer } = await import('socket.io');
 const { signToken } = await import('../src/utils/token.js');
 
-const TEST_PORT = 5011;
-const BASE_URL = `http://localhost:${TEST_PORT}`;
+let BASE_URL = '';
 
 let testHttpServer;
 let testIo;
@@ -63,12 +61,10 @@ async function run() {
     app.set('io', testIo);
     setupSocketIO(testIo);
 
-    await new Promise((resolve) => testHttpServer.listen(TEST_PORT, resolve));
-    console.log(`[Test Server] Đang lắng nghe tại cổng ${TEST_PORT}`);
-
-    if (mongoose.connection.readyState !== 1) {
-      await new Promise((resolve) => mongoose.connection.once('open', resolve));
-    }
+    await ensureTestDatabaseConnected();
+    const { port, baseUrl } = await listenTestServer(testHttpServer, 'TEST_PORT_CALL_HISTORY');
+    BASE_URL = baseUrl;
+    console.log(`[Test Server] Đang lắng nghe tại cổng ${port}`);
 
     const ts = Date.now();
     const userA = await User.create({

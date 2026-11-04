@@ -1,7 +1,4 @@
-const BACKEND_ORIGIN = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(
-  /\/api\/?$/,
-  ''
-);
+import { BACKEND_ORIGIN } from '../config/env';
 
 /**
  * Chuẩn hóa đường dẫn tệp phương tiện (hình ảnh, ảnh đại diện, tệp đính kèm)

@@ -1,7 +1,11 @@
-process.env.NODE_ENV = 'test';
 import http from 'http';
 import mongoose from 'mongoose';
 import { io as ClientIO } from 'socket.io-client';
+import {
+  ensureTestDatabaseConnected,
+  listenTestServer,
+  EXPECTED_TEST_DB_NAME,
+} from './testEnv.js';
 
 const { app } = await import('../src/server.js');
 const { User } = await import('../src/models/User.js');
@@ -10,26 +14,22 @@ const { Message } = await import('../src/models/Message.js');
 const { setupSocketIO } = await import('../src/socket/socketHandler.js');
 const { Server: SocketIOServer } = await import('socket.io');
 
-const DOCKER_MONGO_URI = 'mongodb://127.0.0.1:27018/chatweb_db';
-const TEST_PORT = 5007;
-const BASE_URL = `http://localhost:${TEST_PORT}`;
-
 async function run() {
   console.log('\n======================================================');
-  console.log('🧪 KIỂM THỬ ĐĂNG NHẬP & CHAT REALTIME 2 TÀI KHOẢN TRÊN DOCKER MONGODB');
+  console.log('🧪 KIỂM THỬ ĐĂNG NHẬP & CHAT REALTIME 2 TÀI KHOẢN TRÊN DOCKER MONGODB (TEST DB)');
   console.log('======================================================\n');
 
-  // Kết nối MongoDB Docker
-  await mongoose.connect(DOCKER_MONGO_URI);
-  console.log(`[Database] Đã kết nối Mongoose tới Docker MongoDB: ${DOCKER_MONGO_URI}`);
+  // 0. Xác minh bắt buộc đang kết nối vào database kiểm thử (chatweb_test_db), tuyệt đối không đụng vào chatweb_db
+  const activeDb = await ensureTestDatabaseConnected();
+  console.log(`[Database] Đã xác thực kết nối an toàn tới Test DB: ${activeDb}`);
 
-  // Khởi động server
+  // Khởi động server trên cổng kiểm thử
   const server = http.createServer(app);
   const io = new SocketIOServer(server, { cors: { origin: '*', credentials: true } });
   app.set('io', io);
   setupSocketIO(io);
-  await new Promise((resolve) => server.listen(TEST_PORT, resolve));
-  console.log(`[Server] Đang chạy tại cổng ${TEST_PORT}`);
+  const { port, baseUrl: BASE_URL } = await listenTestServer(server, 'TEST_PORT_DOCKER');
+  console.log(`[Server] Đang chạy tại cổng ${port}`);
 
   const ts = Date.now();
   const aliceData = {
@@ -106,7 +106,7 @@ async function run() {
 
   // 5. Alice gửi tin nhắn -> Bob nhận ngay lập tức
   console.log('\n--- 5. Kiểm thử gửi & nhận tin nhắn Realtime 2 chiều ---');
-  const aliceMsgContent = 'Chào Bob! Hệ thống ChatWeb đang chạy trực tiếp trên Docker MongoDB port 27018.';
+  const aliceMsgContent = 'Chào Bob! Hệ thống ChatWeb đang chạy kiểm thử cách ly an toàn trên Docker MongoDB.';
   const bobReceivePromise = new Promise((resolve) => {
     socketBob.on('message:new', ({ message }) => {
       if (message.content === aliceMsgContent) resolve(message);
@@ -155,17 +155,20 @@ async function run() {
   const aliceReceived = await aliceReceivePromise;
   console.log(`✔ Alice nhận tin nhắn tức thời từ Bob: "${aliceReceived.content}" (Sender: ${aliceReceived.senderId.displayName})`);
 
-  // 7. Kiểm tra dữ liệu thực tế được ghi vào MongoDB Docker
-  console.log('\n--- 7. Kiểm tra đối soát trong Docker MongoDB ---');
+  // 7. Kiểm tra dữ liệu thực tế được ghi vào Test DB
+  console.log('\n--- 7. Kiểm tra đối soát trong Test MongoDB ---');
   const dbMessages = await Message.find({ conversationId }).sort({ createdAt: 1 });
-  console.log(`✔ Tổng số tin nhắn đã lưu trong Docker MongoDB: ${dbMessages.length}`);
-  dbMessages.forEach((m, idx) => {
-    console.log(`   [${idx + 1}] ID=${m._id} | Sender=${m.senderId} | Content="${m.content}"`);
-  });
+  console.log(`✔ Tổng số tin nhắn đã lưu trong ${EXPECTED_TEST_DB_NAME}: ${dbMessages.length}`);
 
-  // 8. Dọn dẹp test sockets & server
+  // 8. Tự động dọn dẹp dữ liệu test trong Test DB & đóng kết nối
   socketAlice.disconnect();
   socketBob.disconnect();
+
+  await Message.deleteMany({ conversationId });
+  await Conversation.deleteOne({ _id: conversationId });
+  await User.deleteMany({ _id: { $in: [regAlice.user._id, regBob.user._id] } });
+  console.log(`✔ Đã dọn dẹp sạch dữ liệu kiểm thử trong ${EXPECTED_TEST_DB_NAME}`);
+
   server.close();
   await mongoose.disconnect();
 
@@ -179,4 +182,3 @@ run().catch((err) => {
   console.error('Lỗi kiểm thử:', err);
   process.exit(1);
 });
-

@@ -1,10 +1,15 @@
-process.env.NODE_ENV = 'test';
 import http from 'http';
 import mongoose from 'mongoose';
 import { io as ClientIO } from 'socket.io-client';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  env,
+  ensureTestDatabaseConnected,
+  listenTestServer,
+  EXPECTED_TEST_DB_NAME,
+} from './testEnv.js';
 
 const { app } = await import('../src/server.js');
 const { User } = await import('../src/models/User.js');
@@ -17,9 +22,8 @@ const { signToken } = await import('../src/utils/token.js');
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const TEST_PORT = 5008;
-const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
-const EXPECTED_TEST_DB = 'chatweb_test_db';
+let BASE_URL = '';
+const EXPECTED_TEST_DB = EXPECTED_TEST_DB_NAME;
 
 let httpServer;
 let testIo;
@@ -97,16 +101,10 @@ async function runLevel3Tests() {
     app.set('io', testIo);
     setupSocketIO(testIo);
 
-    await new Promise((resolve) => {
-      httpServer.listen(TEST_PORT, () => {
-        console.log(`[Test Server] Đang lắng nghe tại cổng ${TEST_PORT}`);
-        resolve();
-      });
-    });
-
-    if (mongoose.connection.readyState !== 1) {
-      await new Promise((resolve) => mongoose.connection.once('open', resolve));
-    }
+    await ensureTestDatabaseConnected();
+    const { port, baseUrl } = await listenTestServer(httpServer, 'TEST_PORT_LEVEL3');
+    BASE_URL = baseUrl;
+    console.log(`[Test Server] Đang lắng nghe tại cổng ${port}`);
 
     const currentDbName = mongoose.connection.name;
     assert(
@@ -624,7 +622,7 @@ async function runLevel3Tests() {
     console.log('\n--- TỰ ĐỘNG DỌN DẸP TEST DATA (DATA CLEANUP) ---');
 
     // Kiểm tra an toàn trước khi dọn dẹp
-    assert(process.env.NODE_ENV === 'test', 'Xác thực NODE_ENV === "test"');
+    assert(env.isTest, 'Xác thực môi trường kiểm thử (env.isTest === true)');
     assert(
       mongoose.connection.name === EXPECTED_TEST_DB,
       `Xác thực chính xác Database dọn dẹp là "${EXPECTED_TEST_DB}"`

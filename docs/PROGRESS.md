@@ -363,3 +363,18 @@ Số lượng thành viên: 2 sinh viên
     4. **Cột 4 — Bảng thông tin chi tiết cuộc trò chuyện (`GroupDetailsSidebar`)**.
   - **Kiểm thử & Đóng gói**:
     - Frontend build (`npm --prefix client run build`): **PASS** (`672ms`, `0 errors`).
+
+- [x] **Giai đoạn 14: Kiểm toán Cấu hình Môi trường & Bảo mật Toàn Dự án (Full Project Configuration & Security Audit)**:
+  - **Phase A & B — Quét toàn diện Repository & Lập báo cáo `docs/ENV_AUDIT.md`**:
+    - Phát hiện và lập danh mục đầy đủ 26 vị trí cấu hình môi trường bị hardcode hoặc dùng biểu thức fallback rủi ro trên toàn bộ `server/src/`, `server/scripts/`, `server/test/`, `client/src/`, `client/vite.config.js`, `compose.yaml` và `.gitignore`.
+  - **Phase C & D — Tập trung hóa Cấu hình & Tách biệt 3 Môi trường (`Development` / `Testing` / `Production`)**:
+    - **Backend (`server/src/config/env.js`)**: Kiểm tra nghiêm ngặt `MONGODB_URI`, `MONGODB_TEST_URI`, `PORT`, `CLIENT_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `UPLOAD_DIR`, `CALL_RING_TIMEOUT_MS`. Loại bỏ hoàn toàn fallback URI sang database chính và fallback `JWT_SECRET` yếu. Tự động ẩn mật khẩu (`maskMongoUri`) khi in log. Chặn sử dụng `localhost` hoặc `JWT_SECRET` yếu (< 32 ký tự) khi `NODE_ENV=production`.
+    - **Frontend (`client/src/config/env.js`)**: Tập trung `API_BASE_URL`, `SOCKET_URL`, `BACKEND_ORIGIN`, và `getWebRTCIceServers()` (hỗ trợ `VITE_STUN_URLS`, `VITE_TURN_URL`, `VITE_TURN_USERNAME`, `VITE_TURN_CREDENTIAL`), không fallback sang `localhost` trong bản build production.
+    - **Test Environment (`server/test/testEnv.js`)**: Chuẩn hóa toàn bộ 8 file kiểm thử trong `server/test/` sử dụng `ensureTestDatabaseConnected()` và `listenTestServer()` (cổng động `0` hoặc `TEST_PORT`), tuyệt đối từ chối chạy nếu DB đích là `chatweb_db`.
+    - Cập nhật đầy đủ `server/.env.example`, `server/.env.test.example`, `client/.env.example`, `.gitignore`, `client/.gitignore` và `docs/SETUP.md`.
+  - **Phase E — Bảo vệ an toàn cho Sao lưu & Phục hồi (`backup-local.js`, `restore-data.js`)**:
+    - `restore-data.js` bắt buộc sử dụng biến riêng `MONGODB_RESTORE_URI`, mặc định chạy ở chế độ **Dry-Run (chỉ kiểm tra, không ghi dữ liệu)** trừ khi truyền đồng thời `CONFIRM_RESTORE=YES` và `--execute`.
+  - **Phase G — Quét xác minh lần 2 & Chạy toàn bộ các bộ kiểm thử**:
+    - Frontend build (`npm --prefix client run build`): **PASS** (`750ms`, `0 errors`).
+    - Toàn bộ 8 bộ kiểm thử tự động Backend (`api`, `socket`, `advanced-chat`, `level3-messaging`, `group-management`, `webrtc-call`, `webrtc-call-history`, `docker-two-accounts`): **PASS 100%** trên `chatweb_test_db`.
+    - Kiểm thử chế độ Dry-Run của `restore-data.js` và các chốt chặn bảo mật (`Security Guard`): **PASS 100%**.

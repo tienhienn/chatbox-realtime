@@ -6,12 +6,12 @@ node_modules/
 
 # Environment Variables & Secrets
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+!.env.test.example
 *.env
 !*.env.example
+!*.env.test.example
 
 # Production & Build outputs
 dist/
@@ -51,4 +51,3 @@ coverage/
 
 # Local Backups
 backup/
-

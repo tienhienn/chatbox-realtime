@@ -1,22 +1,19 @@
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
-import { fileURLToPath } from 'url';
+import { env } from '../config/env.js';
 import { Message } from '../models/Message.js';
 import { Conversation } from '../models/Conversation.js';
 import { verifyToken } from '../utils/token.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
 // 1. Thư mục lưu trữ hình ảnh
-const IMAGE_UPLOAD_DIR = path.resolve(__dirname, '../../uploads/images');
+const IMAGE_UPLOAD_DIR = path.resolve(env.UPLOAD_DIR, 'images');
 if (!fs.existsSync(IMAGE_UPLOAD_DIR)) {
   fs.mkdirSync(IMAGE_UPLOAD_DIR, { recursive: true });
 }
 
 // 2. Thư mục lưu trữ tệp tin tài liệu
-const FILE_UPLOAD_DIR = path.resolve(__dirname, '../../uploads/files');
+const FILE_UPLOAD_DIR = path.resolve(env.UPLOAD_DIR, 'files');
 if (!fs.existsSync(FILE_UPLOAD_DIR)) {
   fs.mkdirSync(FILE_UPLOAD_DIR, { recursive: true });
 }

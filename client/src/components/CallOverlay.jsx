@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Avatar from './Avatar';
+import { getWebRTCIceServers } from '../config/env';
 import {
   Phone,
   PhoneOff,
@@ -15,6 +16,8 @@ import {
   Loader2,
 } from 'lucide-react';
 
+export { getWebRTCIceServers };
+
 function formatCallDuration(seconds = 0) {
   const hrs = Math.floor(seconds / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
@@ -23,32 +26,6 @@ function formatCallDuration(seconds = 0) {
     return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-/**
- * Xây dựng cấu hình STUN/TURN cho RTCPeerConnection.
- * Mặc định sử dụng máy chủ STUN công cộng cho môi trường phát triển.
- * Trong môi trường Production xuyên NAT/Firewall phức tạp, có thể cấu hình thêm TURN qua biến môi trường VITE_TURN_URL.
- */
-export function getWebRTCIceServers() {
-  const iceServers = [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-  ];
-
-  const turnUrl = import.meta.env.VITE_TURN_URL;
-  const turnUsername = import.meta.env.VITE_TURN_USERNAME;
-  const turnCredential = import.meta.env.VITE_TURN_CREDENTIAL;
-
-  if (turnUrl) {
-    iceServers.push({
-      urls: turnUrl,
-      ...(turnUsername ? { username: turnUsername } : {}),
-      ...(turnCredential ? { credential: turnCredential } : {}),
-    });
-  }
-
-  return iceServers;
 }
 
 const PIP_CORNERS = [

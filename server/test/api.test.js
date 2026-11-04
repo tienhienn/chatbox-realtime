@@ -1,15 +1,12 @@
-process.env.NODE_ENV = 'test';
 import http from 'http';
-import mongoose from 'mongoose';
+import { ensureTestDatabaseConnected, listenTestServer } from './testEnv.js';
 
 const { app } = await import('../src/server.js');
 const { User } = await import('../src/models/User.js');
 const { Conversation } = await import('../src/models/Conversation.js');
 const { Message } = await import('../src/models/Message.js');
 
-const TEST_PORT = 5005;
-const BASE_URL = `http://localhost:${TEST_PORT}/api`;
-
+let BASE_URL = '';
 let testServer;
 
 // Helper fetch wrapper
@@ -63,15 +60,13 @@ async function runTests() {
   console.log('======================================================\n');
 
   try {
-    // 0. Khởi động Test Server trên cổng TEST_PORT
+    // 0. Khởi động Test Server & xác minh kết nối an toàn vào database kiểm thử
     testServer = http.createServer(app);
-    await new Promise((resolve) => testServer.listen(TEST_PORT, resolve));
-    console.log(`[Test Server] Đang lắng nghe tại cổng ${TEST_PORT}`);
+    const { port, apiBaseUrl } = await listenTestServer(testServer, 'TEST_PORT_API');
+    BASE_URL = apiBaseUrl;
+    console.log(`[Test Server] Đang lắng nghe tại cổng ${port}`);
 
-    // Đợi kết nối MongoDB
-    if (mongoose.connection.readyState !== 1) {
-      await new Promise((resolve) => mongoose.connection.once('open', resolve));
-    }
+    await ensureTestDatabaseConnected();
 
     // Dọn dẹp dữ liệu test cũ (chỉ dọn các user có tiền tố test_)
     const testUsers = await User.find({ username: /^test_/ });

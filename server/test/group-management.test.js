@@ -1,10 +1,8 @@
 /**
  * Kiểm thử tính năng Quản lý nhóm, Chống trùng lặp, Chặn & Tắt thông báo
  */
-process.env.NODE_ENV = 'test';
 import http from 'http';
-import mongoose from 'mongoose';
-import jwt from 'jsonwebtoken';
+import { ensureTestDatabaseConnected, listenTestServer } from './testEnv.js';
 
 const { app } = await import('../src/server.js');
 const { User } = await import('../src/models/User.js');
@@ -12,46 +10,28 @@ const { Conversation } = await import('../src/models/Conversation.js');
 const { Message } = await import('../src/models/Message.js');
 const { signToken } = await import('../src/utils/token.js');
 
-const TEST_PORT = 5009;
-const TEST_DB_URI = process.env.MONGODB_TEST_URI || 'mongodb://127.0.0.1:27018/chatweb_test_db';
-
+let BASE_URL = '';
 let server;
 
-function request(method, path, body = null, token = null) {
-  return new Promise((resolve, reject) => {
-    const payload = body ? JSON.stringify(body) : null;
-    const headers = {
-      'Content-Type': 'application/json',
-    };
-    if (payload) headers['Content-Length'] = Buffer.byteLength(payload);
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+async function request(method, path, body = null, token = null) {
+  const headers = {
+    'Content-Type': 'application/json',
+  };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    const req = http.request(
-      {
-        hostname: '127.0.0.1',
-        port: TEST_PORT,
-        path,
-        method,
-        headers,
-      },
-      (res) => {
-        let rawData = '';
-        res.on('data', (chunk) => (rawData += chunk));
-        res.on('end', () => {
-          let json = null;
-          try {
-            json = JSON.parse(rawData);
-          } catch (_) {
-            json = rawData;
-          }
-          resolve({ status: res.statusCode, data: json });
-        });
-      }
-    );
-    req.on('error', reject);
-    if (payload) req.write(payload);
-    req.end();
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method,
+    headers,
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
+
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = await res.text();
+  }
+  return { status: res.status, data };
 }
 
 function assert(condition, message) {
@@ -67,12 +47,11 @@ async function run() {
   console.log('🚀 BẮT ĐẦU KIỂM THỬ GROUP MANAGEMENT, BLOCK & MUTE');
   console.log('======================================================\n');
 
-  if (mongoose.connection.readyState === 0) {
-    await mongoose.connect(TEST_DB_URI);
-  }
+  await ensureTestDatabaseConnected();
   server = http.createServer(app);
-  await new Promise((resolve) => server.listen(TEST_PORT, resolve));
-  console.log(`[Test Server] Đang lắng nghe tại cổng ${TEST_PORT}`);
+  const { port, baseUrl } = await listenTestServer(server, 'TEST_PORT_GROUP_MGMT');
+  BASE_URL = baseUrl;
+  console.log(`[Test Server] Đang lắng nghe tại cổng ${port}`);
 
   const stamp = Date.now();
   const userA = await User.create({
