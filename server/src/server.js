@@ -1,5 +1,7 @@
 import express from 'express';
 import http from 'http';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
 import mongoose from 'mongoose';
 import cors from 'cors';
@@ -13,7 +15,11 @@ import authRoutes from './routes/auth.routes.js';
 import userRoutes from './routes/user.routes.js';
 import conversationRoutes from './routes/conversation.routes.js';
 import messageRoutes from './routes/message.routes.js';
+import uploadRoutes from './routes/upload.routes.js';
 import { setupSocketIO } from './socket/socketHandler.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 // 1. Tải biến môi trường
 dotenv.config();
@@ -36,7 +42,11 @@ const io = new Server(server, {
 app.set('io', io);
 
 // 3. Middlewares bảo mật và parsing
-app.use(helmet());
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
 app.use(
   cors({
     origin: CLIENT_URL,
@@ -46,6 +56,9 @@ app.use(
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
+
+// Phục vụ tệp tĩnh tải lên (hình ảnh đính kèm)
+app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
 
 // Rate limiter chung cho toàn bộ API
 const generalLimiter = rateLimit({
@@ -112,6 +125,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/conversations', conversationRoutes);
 app.use('/api/messages', messageRoutes);
+app.use('/api/upload', uploadRoutes);
 
 // 7. Khởi tạo Socket.IO Handlers & Middleware xác thực
 setupSocketIO(io);

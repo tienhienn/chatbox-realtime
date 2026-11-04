@@ -96,6 +96,17 @@ export const updateMe = async (req, res, next) => {
 
     const updatedUser = await User.findByIdAndUpdate(req.user._id, { $set: updates }, { new: true });
 
+    // Phát sự kiện real-time cập nhật thông tin cá nhân tới các thành viên đang kết nối
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('user:profile-updated', {
+        userId: updatedUser._id,
+        displayName: updatedUser.displayName,
+        avatarUrl: updatedUser.avatarUrl,
+        bio: updatedUser.bio,
+      });
+    }
+
     res.status(200).json({
       success: true,
       message: 'Cập nhật thông tin thành công',
@@ -105,4 +116,3 @@ export const updateMe = async (req, res, next) => {
     next(error);
   }
 };
-

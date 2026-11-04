@@ -1,5 +1,6 @@
 import { Conversation } from '../models/Conversation.js';
 import { User } from '../models/User.js';
+import { Message } from '../models/Message.js';
 import { isValidObjectId } from '../middleware/validate.js';
 
 export const createPrivateConversation = async (req, res, next) => {
@@ -41,7 +42,7 @@ export const createPrivateConversation = async (req, res, next) => {
       .populate('members', 'username displayName avatarUrl lastSeen bio')
       .populate({
         path: 'lastMessageId',
-        select: 'content senderId type attachments createdAt deletedForEveryoneAt',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy',
       });
 
     if (conversation) {
@@ -64,6 +65,12 @@ export const createPrivateConversation = async (req, res, next) => {
       'members',
       'username displayName avatarUrl lastSeen bio'
     );
+
+    // Gửi thông báo real-time tới người nhận nếu đang online
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`user:${recipientId}`).emit('conversation:new', conversation);
+    }
 
     res.status(201).json({
       success: true,
@@ -143,6 +150,14 @@ export const createGroupConversation = async (req, res, next) => {
       .populate('members', 'username displayName avatarUrl lastSeen bio')
       .populate('admins', 'username displayName avatarUrl');
 
+    // Gửi thông báo real-time tới tất cả thành viên trong nhóm mới
+    const io = req.app.get('io');
+    if (io) {
+      validMemberIds.forEach((mId) => {
+        io.to(`user:${mId}`).emit('conversation:new', conversation);
+      });
+    }
+
     res.status(201).json({
       success: true,
       message: 'Tạo nhóm trò chuyện thành công',
@@ -163,17 +178,48 @@ export const getConversations = async (req, res, next) => {
       .populate('admins', 'username displayName avatarUrl')
       .populate({
         path: 'lastMessageId',
-        select: 'content senderId type attachments createdAt deletedForEveryoneAt',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy',
         populate: {
           path: 'senderId',
           select: 'username displayName avatarUrl',
         },
       });
 
+    const conversationIds = conversations.map((c) => c._id);
+
+    // Tính toán số tin nhắn chưa đọc cho từng conversation bằng aggregation tối ưu
+    const unreadAgg = await Message.aggregate([
+      {
+        $match: {
+          conversationId: { $in: conversationIds },
+          senderId: { $ne: req.user._id },
+          'readBy.userId': { $ne: req.user._id },
+          deletedForEveryoneAt: null,
+        },
+      },
+      {
+        $group: {
+          _id: '$conversationId',
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+
+    const unreadMap = {};
+    unreadAgg.forEach((item) => {
+      unreadMap[item._id.toString()] = item.count;
+    });
+
+    const conversationsWithUnread = conversations.map((conv) => {
+      const convObj = conv.toObject();
+      convObj.unreadCount = unreadMap[conv._id.toString()] || 0;
+      return convObj;
+    });
+
     res.status(200).json({
       success: true,
-      count: conversations.length,
-      conversations,
+      count: conversationsWithUnread.length,
+      conversations: conversationsWithUnread,
     });
   } catch (error) {
     next(error);
@@ -195,7 +241,7 @@ export const getConversationById = async (req, res, next) => {
       .populate('admins', 'username displayName avatarUrl')
       .populate({
         path: 'lastMessageId',
-        select: 'content senderId type attachments createdAt deletedForEveryoneAt',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy',
         populate: {
           path: 'senderId',
           select: 'username displayName avatarUrl',
@@ -218,9 +264,19 @@ export const getConversationById = async (req, res, next) => {
       });
     }
 
+    const convObj = conversation.toObject();
+    // Đếm số tin nhắn chưa đọc
+    const unreadCount = await Message.countDocuments({
+      conversationId: id,
+      senderId: { $ne: req.user._id },
+      'readBy.userId': { $ne: req.user._id },
+      deletedForEveryoneAt: null,
+    });
+    convObj.unreadCount = unreadCount;
+
     res.status(200).json({
       success: true,
-      conversation,
+      conversation: convObj,
     });
   } catch (error) {
     next(error);
@@ -256,7 +312,7 @@ export const updateConversation = async (req, res, next) => {
       });
     }
 
-    // Nếu là nhóm, chỉ admin hoặc creator mới được đổi tên / avatar
+    // Nếu là nhóm, chỉ admin mới được đổi tên / avatar
     if (conversation.type === 'group') {
       const isAdmin = conversation.admins.some((a) => a.toString() === req.user._id.toString());
       if (!isAdmin) {
@@ -275,6 +331,12 @@ export const updateConversation = async (req, res, next) => {
     const updated = await Conversation.findById(id)
       .populate('members', 'username displayName avatarUrl lastSeen bio')
       .populate('admins', 'username displayName avatarUrl');
+
+    // Thông báo real-time
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`conversation:${id}`).emit('conversation:updated', updated);
+    }
 
     res.status(200).json({
       success: true,
@@ -346,6 +408,19 @@ export const addMembers = async (req, res, next) => {
       .populate('members', 'username displayName avatarUrl lastSeen bio')
       .populate('admins', 'username displayName avatarUrl');
 
+    // Socket.IO event thông báo cho tất cả thành viên trong phòng và thành viên mới được thêm
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`conversation:${id}`).emit('group:member-added', {
+        conversationId: id,
+        addedMemberIds: toAdd,
+        conversation: updated,
+      });
+      toAdd.forEach((newMemId) => {
+        io.to(`user:${newMemId}`).emit('conversation:new', updated);
+      });
+    }
+
     res.status(200).json({
       success: true,
       message: `Đã thêm ${toAdd.length} thành viên vào nhóm`,
@@ -408,6 +483,21 @@ export const removeMember = async (req, res, next) => {
       .populate('members', 'username displayName avatarUrl lastSeen bio')
       .populate('admins', 'username displayName avatarUrl');
 
+    // Socket.IO event thông báo
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`conversation:${id}`).emit('group:member-removed', {
+        conversationId: id,
+        removedUserId: userId,
+        isSelf,
+        conversation: updated,
+      });
+      // Gửi riêng thông báo cho người bị kick / đã rời
+      io.to(`user:${userId}`).emit('group:removed-you', {
+        conversationId: id,
+      });
+    }
+
     res.status(200).json({
       success: true,
       message: isSelf ? 'Bạn đã rời nhóm thành công' : 'Đã xóa thành viên khỏi nhóm',
@@ -418,3 +508,66 @@ export const removeMember = async (req, res, next) => {
   }
 };
 
+export const markConversationAsRead = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Conversation ID không hợp lệ.',
+      });
+    }
+
+    const conversation = await Conversation.findById(id);
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy cuộc trò chuyện.',
+      });
+    }
+
+    const isMember = conversation.members.some((m) => m.toString() === req.user._id.toString());
+    if (!isMember) {
+      return res.status(403).json({
+        success: false,
+        message: 'Bạn không phải là thành viên của cuộc trò chuyện này.',
+      });
+    }
+
+    const now = new Date();
+    // Cập nhật tất cả các tin nhắn chưa được đọc bởi người dùng này
+    const result = await Message.updateMany(
+      {
+        conversationId: id,
+        'readBy.userId': { $ne: req.user._id },
+        deletedForEveryoneAt: null,
+      },
+      {
+        $addToSet: {
+          readBy: {
+            userId: req.user._id,
+            readAt: now,
+          },
+        },
+      }
+    );
+
+    // Phát sự kiện Socket.IO để các bên cập nhật real-time trạng thái đã xem
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`conversation:${id}`).emit('message:read', {
+        conversationId: id,
+        userId: req.user._id,
+        readAt: now,
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã đánh dấu cuộc trò chuyện là đã đọc',
+      modifiedCount: result.modifiedCount,
+    });
+  } catch (error) {
+    next(error);
+  }
+};

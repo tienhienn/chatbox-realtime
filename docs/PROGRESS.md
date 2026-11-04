@@ -35,6 +35,7 @@ Số lượng thành viên: 2 sinh viên
     - `{ conversationId: 1, createdAt: -1 }`: Cho Cursor Pagination siêu tốc.
     - `{ conversationId: 1, senderId: 1, clientTempId: 1 }`: Cho cơ chế chống gửi trùng lặp.
     - `{ privateKey: 1 }`: Chống trùng lặp đoạn chat 1-1 ở tầng Database.
+    - `{ conversationId: 1, 'readBy.userId': 1 }`: Tối ưu hóa đếm tin chưa đọc và cập nhật đã xem.
 - [x] **Authentication & Bảo Mật Hoàn Chỉnh**:
   - `POST /api/auth/register`: Validate dữ liệu, mã hóa mật khẩu bằng `bcryptjs`, kiểm tra trùng lặp email/username, phát hành HTTP-only cookie.
   - `POST /api/auth/login`: Hỗ trợ đăng nhập bằng username hoặc email, so khớp mật khẩu bcrypt, phát hành HTTP-only cookie.
@@ -43,45 +44,11 @@ Số lượng thành viên: 2 sinh viên
   - Rate limiting riêng cho nhóm route Auth chống Brute-force.
   - Middleware bảo vệ `protect` xác thực qua HTTP-only cookie và Authorization Bearer.
 - [x] **RESTful API Đầy Đủ**:
-  - **Users API**:
-    - `GET /api/users/search`: Tìm kiếm người dùng theo từ khóa, loại trừ chính mình.
-    - `GET /api/users/:id`: Lấy chi tiết thông tin hồ sơ người dùng.
-    - `PATCH /api/users/me`: Cập nhật `displayName`, `bio`, `avatarUrl`.
-  - **Conversations API**:
-    - `POST /api/conversations/private`: Tạo chat 1-1 (hoặc trả về đoạn chat có sẵn nếu đã tồn tại).
-    - `POST /api/conversations/group`: Tạo nhóm chat với nhiều thành viên và phân quyền admin.
-    - `GET /api/conversations`: Lấy danh sách hội thoại của người dùng, sắp xếp theo tin nhắn mới nhất.
-    - `GET /api/conversations/:id`: Kiểm tra quyền thành viên (403 nếu người ngoài cố tình truy cập).
-    - `PATCH /api/conversations/:id`: Cập nhật tên nhóm, ảnh đại diện nhóm (kiểm tra quyền Admin).
-    - `POST /api/conversations/:id/members`: Thêm thành viên vào nhóm.
-    - `DELETE /api/conversations/:id/members/:userId`: Rời nhóm hoặc Admin xóa thành viên.
-  - **Messages API**:
-    - `GET /api/conversations/:id/messages`: Lấy tin nhắn theo **Cursor Pagination** (`limit`, `cursor`, `direction`), phân quyền chỉ thành viên mới được đọc.
-    - `POST /api/conversations/:id/messages`: Gửi tin nhắn mới kèm trích dẫn trả lời `replyTo`, cơ chế chống gửi trùng `clientTempId`, cập nhật `lastMessageAt` cho Conversation.
-    - `PATCH /api/messages/:id`: Chỉnh sửa tin nhắn (chỉ người gửi mới được sửa, đánh dấu `editedAt`).
-    - `DELETE /api/messages/:id`: Thu hồi tin nhắn cho mọi người (Soft delete: `deletedForEveryoneAt`).
-- [x] **Giao diện Frontend Toàn Diện**:
-  - `AuthContext`: Quản lý phiên làm việc tự động qua HTTP-only cookie, không lưu token vào `localStorage`.
-  - `ProtectedRoute` & `PublicOnlyRoute`: Bảo vệ các trang nhạy cảm và điều hướng thông minh.
-  - Trang `/login`: Đăng nhập mượt mà với validation và hiển thị lỗi trực quan.
-  - Trang `/register`: Đăng ký tài khoản đầy đủ trường.
-  - Trang `/profile`: Xem và cập nhật thông tin hồ sơ cá nhân, đổi tên, avatar và bio.
-  - Trang `/` (Chat Layout Hiện Đại):
-    - Sidebar: Danh sách các đoạn chat, avatar, tin nhắn cuối, thời gian, menu quản trị.
-    - Tìm kiếm bạn bè toàn hệ thống và tạo phòng chat 1-1 tức thời.
-    - Modal tạo nhóm trò chuyện mới với tính năng chọn nhiều thành viên.
-    - Chat Area: Xem lịch sử tin nhắn, nút "Tải tin nhắn cũ hơn" (Cursor Pagination), phân biệt bong bóng chat của mình/người khác, menu thao tác Reply, Sửa, Thu hồi tin nhắn.
+  - **Users API**: `GET /api/users/search`, `GET /api/users/:id`, `PATCH /api/users/me`.
+  - **Conversations API**: `POST /api/conversations/private`, `POST /api/conversations/group`, `GET /api/conversations`, `GET /api/conversations/:id`, `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `DELETE /api/conversations/:id/members/:userId`, `POST /api/conversations/:id/read`.
+  - **Messages API**: `GET /api/conversations/:id/messages` (Cursor Pagination), `POST /api/conversations/:id/messages`, `PATCH /api/messages/:id`, `DELETE /api/messages/:id`.
 - [x] **Kiểm thử Tích hợp Tự động (Automated Test Suite)**:
-  - Viết bộ test `server/test/api.test.js` bao quát 33 ca kiểm thử:
-    - Register, Login, Logout, Cookie, Token.
-    - Duplicate email, Duplicate username, Invalid credentials.
-    - Authorization checks (401 không token, 403 người ngoài xem chat/gửi tin).
-    - Conversation CRUD, Group CRUD, Private Duplicate Prevention.
-    - Message CRUD, Edit, Soft Delete, Idempotency retry với clientTempId.
-    - Cursor Pagination (hasMore, nextCursor, tải trang tiếp theo).
-  - Kết quả: **33/33 PASS (100% Thành công)**.
-- [x] **Tài liệu Kỹ thuật**:
-  - `docs/DATABASE.md`: Chi tiết 3 collections, sơ đồ Mermaid ERD, các indexes, lý giải vì sao dùng Reference thay vì Embedding, ví dụ truy vấn và Aggregation pipelines.
+  - `server/test/api.test.js`: **33/33 PASS**.
 
 ---
 
@@ -90,55 +57,87 @@ Số lượng thành viên: 2 sinh viên
 - [x] **Socket.IO Server Khởi tạo & Bảo mật**:
   - Tích hợp Socket.IO dùng chung HTTP server với Express 4.
   - Middleware xác thực Socket Connection trích xuất JWT Token an toàn từ HTTP-only Cookie hoặc Authorization header.
-  - Tự động từ chối (reject) kết nối không có token hoặc token không hợp lệ (401 Reject).
-  - Tự động join room cá nhân theo `user:${userId}` khi kết nối thành công.
-- [x] **Quản lý Room & Phân quyền bảo mật**:
-  - `conversation:join`: Chỉ cho phép người dùng gia nhập room cuộc trò chuyện nếu là thành viên trong `members` (Kiểm tra authorization chặt chẽ).
-  - `conversation:leave`: Rời khỏi room khi chuyển đổi cuộc trò chuyện.
-  - Tuyệt đối không tin tưởng `senderId` từ client, luôn gắn `socket.user._id` đã xác thực từ JWT.
-- [x] **Hệ thống Sự Kiện Real-Time Hai Chiều**:
-  - `message:send`: Gửi tin nhắn real-time kèm Acknowledgement callback. Lưu thành công vào MongoDB trước khi phát sóng sự kiện.
-  - `message:new`: Broadcast tin nhắn tới tất cả client trong room cuộc trò chuyện.
-  - `conversation:updated`: Cập nhật `lastMessage` và đẩy cuộc trò chuyện lên đầu danh sách trong Sidebar cho tất cả thành viên.
-  - `message:edit` & `message:updated`: Đồng bộ hóa nội dung chỉnh sửa tức thì, chỉ cho phép chính chủ sửa tin.
-  - `message:delete` & `message:deleted`: Thu hồi tin nhắn đối với mọi người (Soft delete), đồng bộ tức thời.
-  - `typing:start`, `typing:stop` & `typing:update`: Hiển thị hiệu ứng "... đang soạn tin nhắn" với cơ chế debounce 2.5s.
-- [x] **Độ tin cậy & Khả năng chịu lỗi (Reliability)**:
-  - Cơ chế **Idempotency** chống lưu trùng tin nhắn khi client retry bằng `clientTempId`.
-  - Quản lý trạng thái tin nhắn `sending` -> `sent` / `failed` kèm nút Thử lại (Retry).
-  - Tự động đồng bộ lại tin nhắn từ MongoDB sau khi Socket Disconnect và Reconnect.
-  - Khử trùng lặp đa tầng trên React state và Database index.
-  - Hỗ trợ đa tab (Multiple browser tabs) thông qua room `user:${userId}`.
-- [x] **Giao diện Chat UI Hoàn Thiện**:
-  - Tích hợp Socket.IO client vào giao diện [ChatApp.jsx](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/client/src/pages/ChatApp.jsx).
-  - Huy hiệu trạng thái kết nối Realtime Online / Reconnecting trực quan.
-  - Hỗ trợ phím Enter để gửi tin nhắn, Shift+Enter để xuống dòng.
-  - Tự động cuộn xuống tin nhắn mới nhất (Auto scroll).
-  - Skeleton loading khi tải cuộc trò chuyện và tin nhắn.
-  - Responsive đầy đủ trên cả giao diện Di động (Mobile) và Máy tính (Desktop).
-- [x] **Kiểm thử Tích hợp Socket.IO & MongoDB Tự động (24/24 PASS)**:
-  - File kiểm thử: `server/test/socket.test.js`.
-  - Kiểm tra kết nối từ chối không token & thành công có token.
-  - Kiểm tra phân quyền cấm người ngoài gia nhập room.
-  - Kiểm tra User A gửi, User B nhận ngay lập tức qua Socket.
-  - Kiểm tra lưu kiên cố vào MongoDB.
-  - Kiểm tra chống trùng lặp khi retry với cùng `clientTempId`.
-  - Kiểm tra đồng bộ hóa chỉnh sửa & thu hồi tin nhắn.
-  - Kiểm tra Typing indicator start/stop.
-  - Kiểm tra Disconnect/Reconnect và đồng bộ tin nhắn offline từ MongoDB.
-  - **Kết quả: 24/24 PASS (100% Thành công)**.
-  - **Tổng kết kiểm thử toàn hệ thống (API + Socket): 57/57 PASS**.
-- [x] **Tài liệu Kỹ thuật**:
-  - `docs/SOCKET_EVENTS.md`: Đặc tả chi tiết các Socket Events, sơ đồ tuần tự (Mermaid Sequence Diagrams), cơ chế bắt tay và bảo mật.
+  - Tự động từ chối kết nối không token (401 Reject).
+  - Tự động join room cá nhân theo `user:${userId}`.
+- [x] **Quản lý Room & Phân quyền**:
+  - `conversation:join`: Kiểm tra authorization thành viên.
+  - `conversation:leave`: Rời room khi chuyển cuộc trò chuyện.
+  - Không tin tưởng `senderId` client gửi lên, luôn gán bằng `socket.user._id`.
+- [x] **Hệ thống Sự Kiện Real-Time**:
+  - `message:send`, `message:new`, `conversation:updated`, `message:edit`, `message:updated`, `message:delete`, `message:deleted`.
+- [x] **Độ tin cậy (Reliability)**:
+  - Idempotency key `clientTempId` chống lưu trùng khi retry.
+  - Tự động đồng bộ tin nhắn sau khi Socket reconnect.
+- [x] **Kiểm thử Socket.IO Tự động**:
+  - `server/test/socket.test.js`: **24/24 PASS**.
 
 ---
 
-## Giai đoạn 4: Tối ưu hóa & Hoàn thiện Đồ án (Kế hoạch tiếp theo)
+## Giai đoạn 4: Thiết lập Docker Compose cho MongoDB (Đã Hoàn Thành)
 
-- [ ] Upload tệp đính kèm / hình ảnh qua Cloud Storage (Cloudinary / S3) hoặc local static uploads.
-- [ ] Trình diễn dữ liệu đồ thị trên MongoDB Compass để phục vụ báo cáo hội đồng.
-- [ ] Soạn slide thuyết trình và hoàn thiện báo cáo môn học.
+- [x] **Kiểm tra Docker Desktop**: Docker Engine `28.3.3`, Compose `v2.40.3-desktop.1`.
+- [x] **Sao lưu an toàn dữ liệu MongoDB Local**:
+  - Lưu vào `backups/backup_local_2026-11-04_15-18-09/data_dump.json` (14 documents gồm Users, Conversations, Messages).
+- [x] **Tạo file `compose.yaml`**:
+  - Image `mongo:8.0`. Container: `chatweb-mongodb`.
+  - Ánh xạ cổng host `27018:27017` (tránh xung đột với MongoDB local chạy trên port `27017`).
+  - Named Volume `chatweb_mongo_data` đảm bảo lưu trữ dữ liệu bền vững.
+- [x] **Phục hồi dữ liệu sang Docker MongoDB**:
+  - Script tự động `server/scripts/restore-data.js` phục hồi đầy đủ 14 documents.
+- [x] **Cập nhật tài liệu cấu hình**:
+  - Cập nhật `compose.yaml`, `.env.example`, `server/.env`, `docs/SETUP.md`.
 
-- [ ] Upload tệp đính kèm / hình ảnh qua Cloud Storage (Cloudinary / S3) hoặc local static uploads.
-- [ ] Trình diễn dữ liệu đồ thị trên MongoDB Compass để phục vụ báo cáo hội đồng.
-- [ ] Soạn slide thuyết trình và hoàn thiện báo cáo môn học.
+---
+
+## Giai đoạn 5: Advanced Chat Features - Level 2 (Prompt 3A - Đã Hoàn Thành)
+
+- [x] **1. Group Chat Hoàn Thiện**:
+  - Tạo nhóm với tên và nhiều thành viên (`POST /api/conversations/group`).
+  - Hiển thị danh sách thành viên trong nhóm, huy hiệu Quản trị viên (Admin) và Thành viên.
+  - Admin có quyền thêm thành viên mới (`POST /api/conversations/:id/members`) và kick thành viên (`DELETE /api/conversations/:id/members/:userId`).
+  - Thành viên thường bị từ chối quyền thêm/xóa người khác (403 Forbidden).
+  - Thành viên tự do rời nhóm bất cứ lúc nào.
+  - Phát sự kiện Socket real-time: `group:member-added`, `group:member-removed`, `group:removed-you`, `conversation:new`, `conversation:updated`.
+- [x] **2. Online / Offline Status & Multi-Tab Tracking**:
+  - Quản lý trạng thái trực tuyến đa tab qua in-memory `Map<userId, Set<socketId>>`.
+  - Khi mở tab đầu tiên: broadcast `user:status` (`isOnline: true`).
+  - Khi mở thêm nhiều tab: duy trì kết nối mượt mà, không phát lặp sự kiện thừa.
+  - Khi đóng tab cuối cùng: chỉ khi toàn bộ socket của user đã ngắt kết nối thì mới chuyển sang Offline.
+  - Ghi nhận `lastSeen = new Date()` vào MongoDB đúng 1 lần duy nhất khi offline hoàn toàn (tuyệt đối không ghi đĩa định kỳ gây quá tải).
+  - Gửi danh sách toàn bộ người dùng đang online qua sự kiện `users:online`.
+  - Hiển thị chấm xanh trực tuyến và thời gian hoạt động gần nhất trên Sidebar và Header.
+- [x] **3. Typing Indicator (Thời gian thực)**:
+  - Sự kiện `typing:start` và `typing:stop`, phát tới các client khác qua `typing:update`.
+  - Hỗ trợ cho cả hội thoại cá nhân 1-1 và trò chuyện nhóm.
+  - Tự động debounce và tắt sau 2.5 giây không gõ phím.
+  - Trạng thái hoàn toàn lưu in-memory, **không ghi dữ liệu vào MongoDB**.
+- [x] **4. Read Receipts & Unread Badges**:
+  - Endpoint `POST /api/conversations/:id/read` và sự kiện Socket `message:read`.
+  - Cập nhật mảng `readBy: [{ userId, readAt }]` của các tin nhắn trong cuộc trò chuyện.
+  - Sử dụng MongoDB Aggregation tối ưu hóa truy vấn đếm số tin nhắn chưa đọc `unreadCount` cho mỗi cuộc trò chuyện.
+  - Hiển thị huy hiệu số tin chưa đọc (Unread badge) trên Sidebar.
+  - Đánh dấu đã đọc tức thì khi người dùng mở cuộc trò chuyện.
+  - Hiển thị trạng thái tin nhắn trực quan: 1 dấu kiểm `✓` (Đã gửi) và 2 dấu kiểm xanh `✓✓` (Đã xem).
+- [x] **5. User Profile Real-time Sync**:
+  - `PATCH /api/users/me` cập nhật displayName, avatarUrl, bio.
+  - Phát sóng sự kiện `user:profile-updated` tới tất cả các client đang kết nối để cập nhật tên và avatar hiển thị ngay lập tức mà không cần reload trang.
+- [x] **6. Image & Emoji Pickers (Local Uploads)**:
+  - Cài đặt `multer` lưu trữ đĩa cứng cục bộ tại thư mục `server/uploads/images/`.
+  - Bộ lọc MIME Type an toàn: `image/jpeg`, `image/png`, `image/webp`, `image/gif`.
+  - Giới hạn dung lượng tải lên tối đa 5MB.
+  - Express phục vụ tệp tĩnh qua endpoint `/uploads/images/:filename`.
+  - Không lưu binary vào MongoDB, chỉ lưu URL và metadata.
+  - Preview thumbnail ảnh trước khi gửi kèm nút hủy.
+  - Hộp thoại chọn Emoji nhẹ nhàng, trực quan với các danh mục cảm xúc phổ biến.
+  - Tính năng Lightbox xem ảnh kích thước đầy đủ và nút tải ảnh về máy.
+- [x] **7. UI/UX & Reliability**:
+  - Giao diện Dark theme cao cấp, tinh chỉnh bằng Tailwind CSS 4.
+  - Toast notifications nổi bật hiển thị các hành động thêm/xóa thành viên, gửi ảnh, lỗi mạng.
+  - Hỗ trợ đầy đủ Desktop và Responsive Mobile navigation (Back button, drawer).
+- [x] **8. Kiểm thử Tự động Cấp độ 2 (Level 2 Test Suite)**:
+  - File test: `server/test/advanced-chat.test.js`.
+  - Kết quả: **25/25 PASS (100% Thành công)**.
+  - **Tổng kết kiểm thử toàn hệ thống: 82/82 PASS**.
+    - REST API Tests: 33 PASS
+    - Socket.IO 1-1 Tests: 24 PASS
+    - Advanced Level 2 Tests: 25 PASS

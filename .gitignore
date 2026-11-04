@@ -19,6 +19,10 @@ dist-ssr/
 build/
 *.local
 
+# Uploaded Files
+server/uploads/images/*
+!server/uploads/images/.gitkeep
+
 # Logs
 logs/
 *.log
@@ -42,4 +46,3 @@ Thumbs.db
 # Testing & Coverage
 coverage/
 .nyc_output/
-
