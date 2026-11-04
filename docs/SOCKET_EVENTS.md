@@ -215,3 +215,35 @@ sequenceDiagram
   - `VITE_TURN_USERNAME`
   - `VITE_TURN_CREDENTIAL`
 - **Lưu ý kỹ thuật:** Máy chủ STUN chỉ hỗ trợ tìm kiếm địa chỉ IP công khai phản hồi (Reflexive Candidate). Trong các môi trường mạng phức tạp (Symmetric NAT, Firewall công ty hoặc trường học chặn cổng UDP), cần có máy chủ TURN (Relay) để đảm bảo khả năng kết nối 100%.
+
+### 5.4 Đồng bộ Lịch sử Cuộc gọi (Call History Synchronization)
+
+Khi một phiên gọi kết thúc (bất kể lý do thành công, nhỡ, từ chối hay hủy), Socket Server tự động:
+1. Ghi một bản ghi tin nhắn mới vào MongoDB với `type: 'call'` và subdocument `callInfo`.
+2. Tính toán `durationSeconds` (Server-authoritative) từ mốc `answeredAt`/`connectedAt` và `endedAt`.
+3. Phát sự kiện `message:new` tới phòng `conversation:${conversationId}` và tới từng socket cá nhân `user:${callerId}`, `user:${calleeId}`:
+   ```json
+   {
+     "conversationId": "65b...",
+     "message": {
+       "_id": "67b...",
+       "conversationId": "65b...",
+       "senderId": { "_id": "65a...", "username": "alice", "displayName": "Alice" },
+       "type": "call",
+       "content": "Cuộc gọi thoại",
+       "callInfo": {
+         "callId": "call_1793813...",
+         "callerId": { "_id": "65a...", "username": "alice" },
+         "receiverId": { "_id": "65b...", "username": "bob" },
+         "callType": "audio",
+         "status": "completed",
+         "startedAt": "2026-11-05T00:10:00.000Z",
+         "answeredAt": "2026-11-05T00:10:05.000Z",
+         "endedAt": "2026-11-05T00:15:37.000Z",
+         "durationSeconds": 332
+       },
+       "createdAt": "2026-11-05T00:15:37.000Z"
+     }
+   }
+   ```
+4. Phát sự kiện `conversation:updated` để cập nhật preview thanh bên (`lastMessageId`, `lastMessageAt`).

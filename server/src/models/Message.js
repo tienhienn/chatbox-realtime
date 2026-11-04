@@ -58,6 +58,54 @@ const readReceiptSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const callMetadataSchema = new mongoose.Schema(
+  {
+    callId: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    callerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    receiverId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    callType: {
+      type: String,
+      enum: ['audio', 'video'],
+      default: 'audio',
+    },
+    status: {
+      type: String,
+      enum: ['completed', 'missed', 'rejected', 'cancelled', 'failed'],
+      required: true,
+    },
+    startedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    answeredAt: {
+      type: Date,
+      default: null,
+    },
+    endedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    durationSeconds: {
+      type: Number,
+      default: 0,
+      min: [0, 'Thời lượng cuộc gọi không thể âm'],
+    },
+  },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     conversationId: {
@@ -81,11 +129,15 @@ const messageSchema = new mongoose.Schema(
     type: {
       type: String,
       enum: {
-        values: ['text', 'image', 'file'],
-        message: 'Loại tin nhắn phải là text, image hoặc file',
+        values: ['text', 'image', 'file', 'call'],
+        message: 'Loại tin nhắn phải là text, image, file hoặc call',
       },
       default: 'text',
       required: true,
+    },
+    callInfo: {
+      type: callMetadataSchema,
+      default: null,
     },
     attachments: {
       type: [attachmentSchema],
@@ -159,5 +211,11 @@ messageSchema.index({ conversationId: 1, deletedForUsers: 1 });
 
 // Index hỗ trợ tìm kiếm nội dung tin nhắn
 messageSchema.index({ conversationId: 1, content: 'text' });
+
+// Index duy nhất chống trùng lặp bản ghi lịch sử cuộc gọi (Unique constraint trên callId)
+messageSchema.index(
+  { 'callInfo.callId': 1 },
+  { unique: true, partialFilterExpression: { 'callInfo.callId': { $type: 'string' } } }
+);
 
 export const Message = mongoose.model('Message', messageSchema);

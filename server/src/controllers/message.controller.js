@@ -54,6 +54,8 @@ export const getMessages = async (req, res, next) => {
       .sort({ createdAt: -1 })
       .limit(limit + 1)
       .populate('senderId', 'username displayName avatarUrl')
+      .populate('callInfo.callerId', 'username displayName avatarUrl')
+      .populate('callInfo.receiverId', 'username displayName avatarUrl')
       .populate({
         path: 'replyTo',
         select: 'content senderId type attachments createdAt deletedForEveryoneAt',
@@ -678,6 +680,8 @@ export const searchMessages = async (req, res, next) => {
       .skip((page - 1) * limit)
       .limit(limit)
       .populate('senderId', 'username displayName avatarUrl')
+      .populate('callInfo.callerId', 'username displayName avatarUrl')
+      .populate('callInfo.receiverId', 'username displayName avatarUrl')
       .populate({
         path: 'replyTo',
         select: 'content senderId type attachments createdAt deletedForEveryoneAt',

@@ -285,3 +285,37 @@ Số lượng thành viên: 2 sinh viên
       - `group-management.test.js`: 16/16 PASS
       - `webrtc-call.test.js`: 31/31 PASS
     - Bảo toàn toàn vẹn cơ sở dữ liệu `chatweb_db`: 3 users, 5 conversations, 26 messages.
+
+- [x] **Giai đoạn 10: Call History, Duration & Call Again (Đã Hoàn Thành)**:
+  - **Lưu trữ Lịch sử Cuộc gọi trong MongoDB (`Message` collection)**:
+    - Bổ sung schema `callMetadataSchema` chứa các trường: `callId`, `callerId`, `receiverId`, `callType` (`audio`/`video`), `status` (`completed`/`missed`/`rejected`/`cancelled`/`failed`), `startedAt`, `answeredAt`, `endedAt`, `durationSeconds`.
+    - Cập nhật enum loại tin nhắn: `['text', 'image', 'file', 'call']` và nhúng trường `callInfo`.
+    - Tạo partial unique index `{ 'callInfo.callId': 1 }` với `{ unique: true, partialFilterExpression: { 'callInfo.callId': { $type: 'string' } } }` ngăn chặn triệt để bản ghi trùng lặp ở tầng MongoDB.
+  - **Cơ chế tính thời lượng phía máy chủ & Chống trùng lặp (Server Authoritative & Idempotency)**:
+    - Máy chủ tính toán chính xác thời lượng `durationSeconds` dựa trên chênh lệch giữa `endedAt` và `answeredAt`/`connectedAt`. Các trạng thái không kết nối (nhỡ, từ chối, hủy) có thời lượng là 0.
+    - Bộ đệm `finalizedCalls = new Set()` phía Node.js cùng xử lý bắt lỗi trùng lặp `11000` của MongoDB đảm bảo mỗi phiên gọi chỉ tạo DUY NHẤT một tin nhắn lịch sử kể cả khi nhận tín hiệu kết thúc hoặc mất kết nối đồng thời.
+  - **Tự động ghi nhận cho tất cả trạng thái kết thúc (Terminal States)**:
+    - `completed`: Cuộc gọi được chấp nhận và kết thúc bình thường hoặc ngắt kết nối khi đang đàm thoại.
+    - `missed`: Hết thời gian chờ đổ chuông (35 giây) mà người nhận không nghe máy.
+    - `rejected`: Người nhận chủ động từ chối khi đang đổ chuông.
+    - `cancelled`: Người gọi chủ động dập máy/hủy cuộc gọi trước khi đối phương trả lời.
+  - **Đồng bộ thời gian thực & Cập nhật Hội thoại**:
+    - Khi cuộc gọi kết thúc, máy chủ tự động phát sự kiện `message:new` và `conversation:updated` tới phòng trò chuyện cũng như các socket cá nhân của hai bên.
+    - Cập nhật `lastMessageId` và `lastMessageAt` của `Conversation`.
+    - Hiển thị preview trên thanh bên: `📞 Cuộc gọi thoại` hoặc `📞 Cuộc gọi nhỡ`.
+  - **Giao diện thẻ lịch sử cuộc gọi `CallMessageCard`**:
+    - Thẻ tin nhắn hiển thị biểu tượng điện thoại đổi màu theo trạng thái (xanh lá cây cho cuộc gọi thành công, đỏ/hồng cho cuộc gọi nhỡ/từ chối).
+    - Hiển thị rõ ràng hướng cuộc gọi ("Cuộc gọi đi" / "Cuộc gọi đến"), trạng thái, thời lượng tiếng Việt và mốc thời gian.
+    - Nút "Gọi lại" (Call again) tích hợp sẵn, khởi tạo cuộc gọi thoại mới tức thì khi bấm, tự động vô hiệu hóa khi đang có cuộc gọi khác hoặc đang bị chặn.
+  - **Kiểm thử tự động & Tính toàn vẹn**:
+    - Frontend build: `npm --prefix client run build` **PASS** (`710ms`, `0 errors`).
+    - Bộ kiểm thử mới: `npm --prefix server run test:call-history` **PASS (32/32)**.
+    - Toàn bộ các bộ kiểm thử backend: **210/210 PASS (100%)**:
+      - `api.test.js`: 33/33 PASS
+      - `socket.test.js`: 24/24 PASS
+      - `advanced-chat.test.js`: 26/26 PASS
+      - `level3-messaging.test.js`: 48/48 PASS
+      - `group-management.test.js`: 19/19 PASS
+      - `webrtc-call.test.js`: 31/31 PASS
+      - `webrtc-call-history.test.js`: 32/32 PASS
+    - Bảo toàn toàn vẹn cơ sở dữ liệu chính `chatweb_db`.

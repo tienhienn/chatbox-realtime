@@ -55,7 +55,7 @@ export const createPrivateConversation = async (req, res, next) => {
       .populate('members', 'username displayName avatarUrl lastSeen bio')
       .populate({
         path: 'lastMessageId',
-        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
       });
 
     const blockInfo = await checkBlockBetweenUsers(req.user._id, recipientId);
@@ -269,7 +269,7 @@ export const getConversations = async (req, res, next) => {
       .populate('admins', 'username displayName avatarUrl')
       .populate({
         path: 'lastMessageId',
-        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
         populate: {
           path: 'senderId',
           select: 'username displayName avatarUrl',
@@ -362,7 +362,7 @@ export const getConversationById = async (req, res, next) => {
       .populate('admins', 'username displayName avatarUrl')
       .populate({
         path: 'lastMessageId',
-        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
         populate: {
           path: 'senderId',
           select: 'username displayName avatarUrl',
@@ -486,7 +486,7 @@ export const updateConversation = async (req, res, next) => {
       .populate('admins', 'username displayName avatarUrl')
       .populate({
         path: 'lastMessageId',
-        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
         populate: {
           path: 'senderId',
           select: 'username displayName avatarUrl',
@@ -765,8 +765,8 @@ export const setConversationMute = async (req, res, next) => {
       req.method === 'DELETE'
         ? false
         : req.body?.muted !== undefined
-        ? Boolean(req.body.muted)
-        : true;
+          ? Boolean(req.body.muted)
+          : true;
 
     if (!isValidObjectId(id)) {
       return res.status(400).json({
