@@ -417,3 +417,40 @@ Số lượng thành viên: 2 sinh viên
     - Bộ kiểm thử đơn vị logic đồng bộ (`server/test/reconcile-conversation.test.js`): Kiểm thử toàn diện 7 kịch bản góc cạnh (raw ID, null, populated mới, unreadCount, isMuted, socket payload): **PASS 100% (15/15)**.
     - Toàn bộ 9 bộ kiểm thử tự động Backend: **PASS 100% (254/254 assertions)** trên cơ sở dữ liệu kiểm thử cách ly.
     - Cơ sở dữ liệu chính `chatweb_db` được bảo toàn nguyên vẹn 100%.
+
+- [x] **Giai đoạn 16: Chuẩn hóa Giao diện Thẻ Lịch sử Cuộc gọi Thoại/Video theo Light & Dark Mode Design System (Đã Hoàn Thành)**:
+  - **Phân tích vấn đề & Nguyên nhân gốc rễ**:
+    - Trong Tailwind CSS v4, theo mặc định `dark:` kích hoạt dựa trên `@media (prefers-color-scheme: dark)` của hệ điều hành/trình duyệt thay vì class `.dark` hoặc attribute `[data-theme]`, trừ khi được cấu hình rõ ràng. Do đó, khi máy tính của người dùng bật Windows Dark Theme nhưng ứng dụng ChatWeb chuyển sang Light Mode, class `dark:bg-slate-900` vẫn bị kích hoạt, khiến thẻ cuộc gọi bị ép nền xanh navy đen (#0f172a) không ăn khớp với tông màu sáng dịu và trắng của ứng dụng.
+  - **Giải pháp xử lý & Thiết kế hoàn thiện**:
+    1. **Tailwind CSS v4 Strategy (`client/src/index.css`)**:
+       - Bổ sung `@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));`.
+       - Đảm bảo toàn bộ các class `dark:` trong ứng dụng hoàn toàn tuân theo thuộc tính và class do `ThemeContext` điều khiển, không bao giờ bị ép buộc bởi OS media query khi đang ở Light Mode.
+    2. **Tái thiết kế Thẻ Lịch sử Cuộc gọi (`client/src/components/CallMessageCard.jsx`)**:
+       - **Light Mode**:
+         - Nền thẻ: Trắng tinh tế `#FFFFFF` (`bg-white`).
+         - Viền thẻ: Xanh nhạt `#DBEAFE` (`border-[#DBEAFE]`).
+         - Chữ chính: `#172554` (`text-[#172554]`).
+         - Chữ phụ: `#64748B` (`text-[#64748B]`).
+         - Icon cuộc gọi thành công: Xanh lá dịu mắt `bg-emerald-50 text-emerald-600 border border-emerald-100`.
+         - Icon cuộc gọi nhỡ / từ chối: Đỏ/rose nhẹ nhàng `bg-rose-50 text-rose-500 border border-rose-100`, tiêu đề `text-rose-600`.
+         - Icon cuộc gọi hủy: `bg-slate-50 text-slate-500 border border-slate-200/60`.
+         - Nút **"Gọi lại"**: Tone xanh dương sang trọng `bg-blue-50 text-blue-600 border-blue-200/80 hover:bg-blue-100 hover:text-blue-700 hover:border-blue-300`.
+         - Shadow nhẹ: `shadow-[0_2px_8px_-2px_rgba(23,37,84,0.06)] hover:shadow-[0_4px_16px_-2px_rgba(23,37,84,0.12)]`.
+       - **Dark Mode**:
+         - Nền thẻ: Xanh navy sâu `#111C30` (`dark:bg-[#111C30]`).
+         - Viền thẻ: `#334155` (`dark:border-[#334155]`).
+         - Chữ chính: `#F1F5F9` (`dark:text-[#F1F5F9]`).
+         - Chữ phụ: `#94A3B8` (`dark:text-[#94A3B8]`).
+         - Icon cuộc gọi thành công: `dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800/40`.
+         - Icon cuộc gọi nhỡ / từ chối: `dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800/40`, tiêu đề `dark:text-rose-400`.
+         - Nút **"Gọi lại"**: `dark:bg-blue-950/50 dark:text-blue-400 dark:border-blue-800/50 dark:hover:bg-blue-900/60 dark:hover:text-blue-300`.
+         - Shadow: `dark:shadow-[0_4px_16px_rgba(0,0,0,0.3)] dark:hover:border-slate-600`.
+       - **Responsive & Bố cục**:
+         - Khung thẻ `max-w-[310px] sm:max-w-[350px]` co giãn tự nhiên trong bubble tin nhắn.
+         - Tách chiều cuộc gọi (`Cuộc gọi đi` / `Cuộc gọi đến`) xuống hàng footer cùng thời gian và thời lượng, giúp phần tiêu đề và nút Gọi lại có khoảng trống thoáng đãng, không bao giờ bị đè hoặc tràn màn hình mobile.
+  - **Kiểm thử tự động & Đóng gói**:
+    - Frontend build (`npm --prefix client run build`): **PASS** (`592ms`, `0 errors`).
+    - Linter (`npm --prefix client run lint`): **0 errors**.
+    - Bộ kiểm thử tự động thuộc tính theme thẻ cuộc gọi (`server/test/call-message-card-theme.test.js`): **PASS 100% (15/15 assertions)**.
+    - Bộ kiểm thử lịch sử cuộc gọi WebRTC (`server/test/webrtc-call-history.test.js`): **PASS 100% (58/58 assertions)**.
+    - Cơ sở dữ liệu chính `chatweb_db` bảo toàn nguyên vẹn 100%. Nhánh Git: `feature/group-management-and-calls`.
