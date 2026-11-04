@@ -253,3 +253,35 @@ Số lượng thành viên: 2 sinh viên
     - Dữ liệu thực tế trên `chatweb_db`: 3 users, 5 conversations, 26 messages bảo toàn nguyên vẹn.
 - [ ] **Hạng mục tiếp theo (Giai đoạn tiếp theo)**:
   - Tích hợp cuộc gọi thoại & video WebRTC 1-1 vào `ChatApp.jsx` kết nối với `CallOverlay.jsx`.
+
+- [x] **Giai đoạn 9: Tích hợp hoàn thiện Cuộc gọi thoại WebRTC 1-1 (Prompt B)**:
+  - **Checkpoint A: Hoàn thiện Signaling Plane trên Socket.IO (`socketHandler.js`)**:
+    - Bổ sung sự kiện trao đổi độc lập `call:offer` và `call:answer` bên cạnh `call:start` và `call:accept`.
+    - Bảo vệ và xác thực chặt chẽ: Chỉ cho phép gọi 1-1 cá nhân, xác minh quyền thành viên, kiểm tra trạng thái Online, kiểm tra chặn hai chiều (Blocking rules), phát hiện bận (`BUSY` / `ALREADY_IN_CALL`).
+    - Quản lý vòng đời phiên: Sinh `callId` duy nhất, hẹn giờ đổ chuông (35 giây), tự động giải phóng phiên khi ngắt kết nối (`disconnect`).
+  - **Checkpoint B & C: Tích hợp WebRTC Client & Giao diện Gọi thoại (`ChatApp.jsx` + `CallOverlay.jsx`)**:
+    - Máy trạng thái cuộc gọi hoàn chỉnh: `idle`, `ringing`, `connecting`, `connected`, `ended`.
+    - Quản lý luồng âm thanh qua `getUserMedia({ audio: true, video: false })`, bắt lỗi từ chối quyền micro hoặc thiết bị không hỗ trợ.
+    - Quản lý `RTCPeerConnection` với cấu hình máy chủ STUN mặc định (`stun.l.google.com:19302`) và cấu hình TURN an toàn qua biến môi trường `VITE_TURN_URL`.
+    - Cơ chế hàng đợi ứng viên ICE Candidate (`iceCandidateQueueRef`) đảm bảo candidate không bị thất lạc khi đến trước `setRemoteDescription`.
+    - Gắn `remoteStream` vào phần tử audio ẩn (`<audio autoPlay playsInline />`) kèm cơ chế xử lý lỗi chính sách Autoplay (`play().catch(...)`).
+    - Nút "Gọi thoại" trên thanh tiêu đề hội thoại 1-1 và trong `GroupDetailsSidebar`.
+    - Giao diện `CallOverlay`: Popup đổ chuông cuộc gọi đến, toàn màn hình và widget nổi thu nhỏ (`minimized`) ở góc màn hình khi di chuyển giữa các cuộc trò chuyện.
+    - Bật/tắt micro (`call:media-toggle`), đồng hồ đếm thời gian cuộc gọi, hiển thị trạng thái đối phương tắt micro và kết thúc cuộc gọi sạch sẽ (dừng mọi media tracks, đóng peer connection).
+  - **Checkpoint D: Kiểm thử tự động hồi quy & tính năng WebRTC**:
+    - Frontend build: `npm --prefix client run build` **PASS** (`843ms`, `0 errors`).
+    - Bộ kiểm thử tự động WebRTC: `npm --prefix server run test:call` **PASS (31/31)**:
+      - Chặn gọi nhóm, chặn gọi người offline, chặn gọi khi bị block.
+      - Quy trình đổ chuông, từ chối cuộc gọi, chấp nhận cuộc gọi.
+      - Trao đổi SDP Offer, Answer, ICE Candidate hai chiều.
+      - Bật/tắt micro trong cuộc gọi thời gian thực.
+      - Chặn gọi đè khi một trong hai bên đang bận (`BUSY`).
+      - Dọn dẹp phiên tự động khi một bên ngắt kết nối đột ngột.
+    - Toàn bộ các bộ kiểm thử tự động: **178/178 PASS (100%)**:
+      - `api.test.js`: 33/33 PASS
+      - `socket.test.js`: 24/24 PASS
+      - `advanced-chat.test.js`: 26/26 PASS
+      - `level3-messaging.test.js`: 48/48 PASS
+      - `group-management.test.js`: 16/16 PASS
+      - `webrtc-call.test.js`: 31/31 PASS
+    - Bảo toàn toàn vẹn cơ sở dữ liệu `chatweb_db`: 3 users, 5 conversations, 26 messages.

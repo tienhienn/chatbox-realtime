@@ -92,6 +92,9 @@ export default function CallOverlay({
     }
     if (remoteAudioRef.current && remoteStream) {
       remoteAudioRef.current.srcObject = remoteStream;
+      remoteAudioRef.current.play().catch((playErr) => {
+        console.warn('[CallOverlay] Remote audio autoplay deferred/blocked:', playErr?.message);
+      });
     }
   }, [remoteStream, callState?.status, minimized]);
 

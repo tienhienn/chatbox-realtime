@@ -968,7 +968,47 @@ export function setupSocketIO(io) {
       }
     });
 
-    // 4. Trao đổi WebRTC SDP Offer/Answer bổ sung hoặc ICE Candidate (call:ice-candidate)
+    // 4. Trao đổi WebRTC SDP Offer (call:offer)
+    socket.on('call:offer', (payload) => {
+      try {
+        const { callId, offer } = payload || {};
+        const session = activeCalls.get(callId);
+        if (!session || !offer) return;
+
+        if (session.callerId !== userId && session.calleeId !== userId) return;
+
+        const targetUserId = session.callerId === userId ? session.calleeId : session.callerId;
+        io.to(`user:${targetUserId}`).emit('call:offer', {
+          callId,
+          offer,
+          fromUserId: userId,
+        });
+      } catch (error) {
+        console.error('[Socket call:offer Error]', error);
+      }
+    });
+
+    // 5. Trao đổi WebRTC SDP Answer (call:answer)
+    socket.on('call:answer', (payload) => {
+      try {
+        const { callId, answer } = payload || {};
+        const session = activeCalls.get(callId);
+        if (!session || !answer) return;
+
+        if (session.callerId !== userId && session.calleeId !== userId) return;
+
+        const targetUserId = session.callerId === userId ? session.calleeId : session.callerId;
+        io.to(`user:${targetUserId}`).emit('call:answer', {
+          callId,
+          answer,
+          fromUserId: userId,
+        });
+      } catch (error) {
+        console.error('[Socket call:answer Error]', error);
+      }
+    });
+
+    // 6. Trao đổi WebRTC ICE Candidate (call:ice-candidate)
     socket.on('call:ice-candidate', (payload) => {
       try {
         const { callId, candidate } = payload || {};

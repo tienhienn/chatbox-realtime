@@ -8,6 +8,7 @@ import Avatar from '../components/Avatar';
 import ThemeSwitcher from '../components/ThemeSwitcher';
 import ConfirmDialog from '../components/ConfirmDialog';
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
+import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
 import {
   resolveMediaUrl,
   isImageAttachment,
@@ -54,6 +55,8 @@ import {
   AlertCircle,
   BellOff,
   Ban,
+  Phone,
+  PhoneOff,
 } from 'lucide-react';
 
 const COMMON_EMOJIS = [
@@ -169,6 +172,19 @@ export default function ChatApp() {
   const [groupSearchResults, setGroupSearchResults] = useState([]);
   const [isAddingMember, setIsAddingMember] = useState(false);
 
+  // Cuộc gọi thoại WebRTC 1-1
+  const [callState, setCallState] = useState(null);
+  const [localStream, setLocalStream] = useState(null);
+  const [remoteStream, setRemoteStream] = useState(null);
+
+  const pcRef = useRef(null);
+  const localStreamRef = useRef(null);
+  const remoteStreamRef = useRef(null);
+  const currentCallIdRef = useRef(null);
+  const callStateRef = useRef(null);
+  callStateRef.current = callState;
+  const iceCandidateQueueRef = useRef([]);
+
   // Thông báo nổi (Toasts)
   const [toasts, setToasts] = useState([]);
 
@@ -259,7 +275,13 @@ export default function ChatApp() {
       }
     };
 
-    const handleDisconnect = () => setSocketStatus('disconnected');
+    const handleDisconnect = () => {
+      setSocketStatus('disconnected');
+      if (callStateRef.current) {
+        cleanupCallSessionState();
+        showToast('Cuộc gọi kết thúc do mất kết nối mạng.', 'warning');
+      }
+    };
     const handleConnectError = () => setSocketStatus('disconnected');
 
     socket.on('connect', handleConnect);
@@ -847,6 +869,501 @@ export default function ChatApp() {
       });
     }
   };
+
+  // -------------------------------------------------------------
+  // WebRTC 1-1 Audio Call Handlers & Lifecycle
+  // -------------------------------------------------------------
+  const cleanupCallSessionState = useCallback(() => {
+    if (localStreamRef.current) {
+      try {
+        localStreamRef.current.getTracks().forEach((track) => track.stop());
+      } catch (_) {}
+      localStreamRef.current = null;
+    }
+    setLocalStream(null);
+
+    remoteStreamRef.current = null;
+    setRemoteStream(null);
+
+    if (pcRef.current) {
+      try {
+        pcRef.current.onicecandidate = null;
+        pcRef.current.ontrack = null;
+        pcRef.current.onconnectionstatechange = null;
+        pcRef.current.oniceconnectionstatechange = null;
+        pcRef.current.close();
+      } catch (_) {}
+      pcRef.current = null;
+    }
+
+    iceCandidateQueueRef.current = [];
+    currentCallIdRef.current = null;
+    setCallState(null);
+  }, []);
+
+  const drainIceCandidateQueue = useCallback(async (pc) => {
+    if (!pc || !pc.remoteDescription) return;
+    while (iceCandidateQueueRef.current.length > 0) {
+      const candidate = iceCandidateQueueRef.current.shift();
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (err) {
+        console.warn('[WebRTC] Error adding queued ICE candidate:', err);
+      }
+    }
+  }, []);
+
+  const handleEndCall = useCallback(
+    (reason = 'Cuộc gọi đã kết thúc.') => {
+      const callId = currentCallIdRef.current || callStateRef.current?.callId;
+      if (callId) {
+        socket.emit('call:end', { callId, reason });
+      }
+      cleanupCallSessionState();
+    },
+    [cleanupCallSessionState]
+  );
+
+  const createPeerConnection = useCallback(
+    (callId) => {
+      if (pcRef.current) {
+        try {
+          pcRef.current.close();
+        } catch (_) {}
+        pcRef.current = null;
+      }
+
+      const pc = new RTCPeerConnection({
+        iceServers: getWebRTCIceServers(),
+      });
+
+      pc.onicecandidate = (event) => {
+        const activeId = currentCallIdRef.current || callId;
+        if (event.candidate && activeId) {
+          socket.emit('call:ice-candidate', {
+            callId: activeId,
+            candidate: event.candidate,
+          });
+        }
+      };
+
+      pc.ontrack = (event) => {
+        if (event.streams && event.streams[0]) {
+          remoteStreamRef.current = event.streams[0];
+          setRemoteStream(event.streams[0]);
+        } else if (event.track) {
+          const stream = remoteStreamRef.current || new MediaStream();
+          stream.addTrack(event.track);
+          remoteStreamRef.current = stream;
+          setRemoteStream(stream);
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        const state = pc.connectionState;
+        if (state === 'connected') {
+          setCallState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'connected',
+                  connectedAt: prev.connectedAt || Date.now(),
+                }
+              : null
+          );
+        } else if (state === 'failed') {
+          showToast('Kết nối cuộc gọi thất bại do lỗi mạng.', 'error');
+          handleEndCall('Kết nối WebRTC thất bại.');
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        const iceState = pc.iceConnectionState;
+        if (iceState === 'connected' || iceState === 'completed') {
+          setCallState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'connected',
+                  connectedAt: prev.connectedAt || Date.now(),
+                }
+              : null
+          );
+        } else if (iceState === 'failed') {
+          showToast('Không thể kết nối ICE tới đối phương.', 'error');
+          handleEndCall('Kết nối ICE thất bại.');
+        }
+      };
+
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((track) => {
+          pc.addTrack(track, localStreamRef.current);
+        });
+      }
+
+      pcRef.current = pc;
+      return pc;
+    },
+    [handleEndCall, showToast]
+  );
+
+  const handleStartVoiceCall = useCallback(async () => {
+    if (callStateRef.current) {
+      showToast('Bạn đang trong một cuộc gọi khác.', 'warning');
+      return;
+    }
+
+    if (!activeConversation || activeConversation.type !== 'private') {
+      showToast('Cuộc gọi thoại chỉ khả dụng trong cuộc trò chuyện 1-1.', 'warning');
+      return;
+    }
+
+    const isBlockedActive =
+      activeConversation.blockStatus?.isBlockedByMe ||
+      activeConversation.blockStatus?.isBlockedByOther;
+    if (isBlockedActive) {
+      showToast(
+        activeConversation.blockStatus?.isBlockedByMe
+          ? 'Bạn đã chặn người dùng này. Bỏ chặn để gọi điện.'
+          : 'Không thể gọi điện do cài đặt chặn người dùng.',
+        'error'
+      );
+      return;
+    }
+
+    const otherUser = (activeConversation.members || []).find(
+      (m) => (m._id || m).toString() !== user?._id?.toString()
+    );
+    if (!otherUser) {
+      showToast('Không tìm thấy thông tin đối phương để gọi.', 'error');
+      return;
+    }
+
+    const otherUserId = (otherUser._id || otherUser).toString();
+    if (!onlineUserIds.has(otherUserId)) {
+      showToast('Đối phương hiện đang ngoại tuyến.', 'warning');
+      return;
+    }
+
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      showToast('Trình duyệt không hỗ trợ truy cập thiết bị âm thanh.', 'error');
+      return;
+    }
+
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch (mediaErr) {
+      console.error('[WebRTC] Microphone error:', mediaErr);
+      showToast('Không thể truy cập micro. Vui lòng cấp quyền micro để gọi thoại.', 'error');
+      return;
+    }
+
+    localStreamRef.current = stream;
+    setLocalStream(stream);
+
+    const pc = createPeerConnection();
+
+    setCallState({
+      callId: null,
+      conversationId: activeConversation._id,
+      direction: 'outgoing',
+      status: 'ringing',
+      callType: 'voice',
+      peerUser: otherUser,
+      isAudioMuted: false,
+      isVideoOff: true,
+      remoteAudioMuted: false,
+    });
+
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      socket.emit(
+        'call:start',
+        {
+          conversationId: activeConversation._id,
+          targetUserId: otherUserId,
+          callType: 'voice',
+          offer: pc.localDescription,
+        },
+        (ack) => {
+          if (!ack?.success) {
+            showToast(ack?.error || 'Không thể bắt đầu cuộc gọi.', 'error');
+            cleanupCallSessionState();
+          } else {
+            currentCallIdRef.current = ack.callId;
+            setCallState((prev) => (prev ? { ...prev, callId: ack.callId } : null));
+          }
+        }
+      );
+    } catch (err) {
+      console.error('[WebRTC] createOffer error:', err);
+      showToast('Lỗi khởi tạo phiên gọi WebRTC.', 'error');
+      cleanupCallSessionState();
+    }
+  }, [
+    activeConversation,
+    user?._id,
+    onlineUserIds,
+    createPeerConnection,
+    cleanupCallSessionState,
+    showToast,
+  ]);
+
+  const handleAcceptCall = useCallback(async () => {
+    const currentCall = callStateRef.current;
+    if (!currentCall || currentCall.direction !== 'incoming' || !currentCall.callId) return;
+
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      showToast('Trình duyệt không hỗ trợ thiết bị âm thanh.', 'error');
+      socket.emit('call:reject', {
+        callId: currentCall.callId,
+        reason: 'Trình duyệt không hỗ trợ micro.',
+      });
+      cleanupCallSessionState();
+      return;
+    }
+
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch (mediaErr) {
+      console.error('[WebRTC] Microphone error on accept:', mediaErr);
+      showToast('Không thể truy cập micro. Không thể nhận cuộc gọi.', 'error');
+      socket.emit('call:reject', {
+        callId: currentCall.callId,
+        reason: 'Không có quyền truy cập micro.',
+      });
+      cleanupCallSessionState();
+      return;
+    }
+
+    localStreamRef.current = stream;
+    setLocalStream(stream);
+
+    const pc = createPeerConnection(currentCall.callId);
+
+    setCallState((prev) => (prev ? { ...prev, status: 'connecting' } : null));
+
+    try {
+      if (currentCall.offer) {
+        await pc.setRemoteDescription(new RTCSessionDescription(currentCall.offer));
+        await drainIceCandidateQueue(pc);
+      }
+
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+
+      socket.emit(
+        'call:accept',
+        {
+          callId: currentCall.callId,
+          answer: pc.localDescription,
+        },
+        (ack) => {
+          if (!ack?.success) {
+            showToast(ack?.error || 'Không thể chấp nhận cuộc gọi.', 'error');
+            cleanupCallSessionState();
+          }
+        }
+      );
+    } catch (err) {
+      console.error('[WebRTC] Answer error:', err);
+      showToast('Lỗi thiết lập cuộc gọi.', 'error');
+      cleanupCallSessionState();
+    }
+  }, [createPeerConnection, drainIceCandidateQueue, cleanupCallSessionState, showToast]);
+
+  const handleRejectCall = useCallback(() => {
+    const currentCall = callStateRef.current;
+    if (currentCall?.callId) {
+      socket.emit('call:reject', { callId: currentCall.callId });
+    }
+    cleanupCallSessionState();
+  }, [cleanupCallSessionState]);
+
+  const handleToggleAudio = useCallback(() => {
+    if (!localStreamRef.current) return;
+    const audioTracks = localStreamRef.current.getAudioTracks();
+    if (audioTracks.length === 0) return;
+
+    const nextEnabled = !audioTracks[0].enabled;
+    audioTracks.forEach((track) => {
+      track.enabled = nextEnabled;
+    });
+
+    const isMuted = !nextEnabled;
+    setCallState((prev) => (prev ? { ...prev, isAudioMuted: isMuted } : null));
+
+    const callId = currentCallIdRef.current || callStateRef.current?.callId;
+    if (callId) {
+      socket.emit('call:media-toggle', {
+        callId,
+        isAudioMuted: isMuted,
+      });
+    }
+  }, []);
+
+  // Lắng nghe các sự kiện thời gian thực cho cuộc gọi WebRTC qua Socket.IO
+  useEffect(() => {
+    const handleCallIncoming = ({
+      callId,
+      conversationId,
+      callType,
+      caller,
+      offer,
+    }) => {
+      if (callStateRef.current) {
+        socket.emit('call:reject', {
+          callId,
+          reason: 'Người dùng đang bận trong một cuộc gọi khác.',
+        });
+        return;
+      }
+
+      currentCallIdRef.current = callId;
+      setCallState({
+        callId,
+        conversationId,
+        direction: 'incoming',
+        status: 'ringing',
+        callType: 'voice',
+        peerUser: caller,
+        isAudioMuted: false,
+        isVideoOff: true,
+        remoteAudioMuted: false,
+        offer: offer || null,
+      });
+    };
+
+    const handleCallAccepted = async ({ callId, answer }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+
+      setCallState((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'connecting',
+              connectedAt: prev.connectedAt || Date.now(),
+            }
+          : null
+      );
+
+      if (answer && pcRef.current) {
+        try {
+          if (!pcRef.current.currentRemoteDescription) {
+            await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer));
+            await drainIceCandidateQueue(pcRef.current);
+          }
+        } catch (err) {
+          console.error('[WebRTC] Error setting remote description from call:accepted:', err);
+        }
+      }
+    };
+
+    const handleCallOffer = async ({ callId, offer }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      if (pcRef.current) {
+        try {
+          await pcRef.current.setRemoteDescription(new RTCSessionDescription(offer));
+          await drainIceCandidateQueue(pcRef.current);
+          const answer = await pcRef.current.createAnswer();
+          await pcRef.current.setLocalDescription(answer);
+          socket.emit('call:answer', { callId, answer: pcRef.current.localDescription });
+        } catch (err) {
+          console.error('[WebRTC] Error handling separate call:offer:', err);
+        }
+      } else {
+        setCallState((prev) => (prev ? { ...prev, offer } : null));
+      }
+    };
+
+    const handleCallAnswer = async ({ callId, answer }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      if (pcRef.current && !pcRef.current.currentRemoteDescription) {
+        try {
+          await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer));
+          await drainIceCandidateQueue(pcRef.current);
+        } catch (err) {
+          console.error('[WebRTC] Error setting remote description from call:answer:', err);
+        }
+      }
+    };
+
+    const handleCallIceCandidate = async ({ callId, candidate }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId || !candidate) return;
+
+      if (
+        pcRef.current &&
+        pcRef.current.remoteDescription &&
+        pcRef.current.remoteDescription.type
+      ) {
+        try {
+          await pcRef.current.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch (err) {
+          console.warn('[WebRTC] Failed to add ICE candidate:', err);
+        }
+      } else {
+        iceCandidateQueueRef.current.push(candidate);
+      }
+    };
+
+    const handleCallMediaToggle = ({ callId, isAudioMuted }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      setCallState((prev) =>
+        prev ? { ...prev, remoteAudioMuted: Boolean(isAudioMuted) } : null
+      );
+    };
+
+    const handleCallRejected = ({ callId, reason }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      showToast(reason || 'Cuộc gọi đã bị từ chối.', 'info');
+      cleanupCallSessionState();
+    };
+
+    const handleCallEnded = ({ callId, reason }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      showToast(reason || 'Cuộc gọi đã kết thúc.', 'info');
+      cleanupCallSessionState();
+    };
+
+    const handleCallTimeout = ({ callId, reason }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      showToast(reason || 'Cuộc gọi nhỡ hoặc không có phản hồi.', 'warning');
+      cleanupCallSessionState();
+    };
+
+    const handleCallAnsweredElsewhere = ({ callId }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      cleanupCallSessionState();
+    };
+
+    socket.on('call:incoming', handleCallIncoming);
+    socket.on('call:accepted', handleCallAccepted);
+    socket.on('call:offer', handleCallOffer);
+    socket.on('call:answer', handleCallAnswer);
+    socket.on('call:ice-candidate', handleCallIceCandidate);
+    socket.on('call:media-toggle', handleCallMediaToggle);
+    socket.on('call:rejected', handleCallRejected);
+    socket.on('call:ended', handleCallEnded);
+    socket.on('call:timeout', handleCallTimeout);
+    socket.on('call:answered-elsewhere', handleCallAnsweredElsewhere);
+
+    return () => {
+      socket.off('call:incoming', handleCallIncoming);
+      socket.off('call:accepted', handleCallAccepted);
+      socket.off('call:offer', handleCallOffer);
+      socket.off('call:answer', handleCallAnswer);
+      socket.off('call:ice-candidate', handleCallIceCandidate);
+      socket.off('call:media-toggle', handleCallMediaToggle);
+      socket.off('call:rejected', handleCallRejected);
+      socket.off('call:ended', handleCallEnded);
+      socket.off('call:timeout', handleCallTimeout);
+      socket.off('call:answered-elsewhere', handleCallAnsweredElsewhere);
+    };
+  }, [cleanupCallSessionState, drainIceCandidateQueue, showToast]);
 
   useEffect(() => {
     if (!activeConversation) return;
@@ -1941,6 +2458,26 @@ export default function ChatApp() {
 
               {/* Các nút công cụ trên thanh tiêu đề */}
               <div className="flex items-center gap-2 shrink-0">
+                {activeConversation.type === 'private' && (
+                  <button
+                    type="button"
+                    onClick={handleStartVoiceCall}
+                    disabled={callState !== null || isBlocked}
+                    aria-label="Gọi thoại"
+                    title={
+                      isBlocked
+                        ? 'Không thể gọi thoại do cài đặt chặn'
+                        : callState !== null
+                        ? 'Đang có cuộc gọi'
+                        : 'Gọi thoại (WebRTC)'
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                  >
+                    <Phone className="w-4 h-4 cw-text-primary shrink-0" />
+                    <span className="hidden sm:inline">Gọi thoại</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setShowSearchMessagesModal(true)}
@@ -2907,6 +3444,9 @@ export default function ChatApp() {
           setLightboxZoom(1);
         }}
         onToggleBlockUser={handleToggleBlockUser}
+        onStartCall={(callType) => {
+          if (callType === 'voice') handleStartVoiceCall();
+        }}
         showToast={showToast}
         setConfirmDialog={setConfirmDialog}
         refreshTrigger={sidebarRefreshTrigger}
@@ -3644,6 +4184,22 @@ export default function ChatApp() {
             />
           </div>
         </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* GIAO DIỆN CUỘC GỌI WEBRTC 1-1 (CALL OVERLAY)                   */}
+      {/* ============================================================== */}
+      {callState && (
+        <CallOverlay
+          callState={callState}
+          onAcceptCall={handleAcceptCall}
+          onRejectCall={handleRejectCall}
+          onEndCall={() => handleEndCall('Người dùng đã kết thúc cuộc gọi.')}
+          onToggleAudio={handleToggleAudio}
+          onToggleVideo={() => {}}
+          localStream={localStream}
+          remoteStream={remoteStream}
+        />
       )}
     </div>
   );
