@@ -193,3 +193,6 @@ Mở trình duyệt truy cập: **`http://localhost:5173`** để trải nghiệ
 - [Đặc tả sự kiện Real-time Socket.IO (SOCKET_EVENTS.md)](docs/SOCKET_EVENTS.md)
 - [Chiến lược kiểm thử & An toàn dữ liệu (TESTING.md)](docs/TESTING.md)
 - [Báo cáo tiến độ và lộ trình tính năng (PROGRESS.md)](docs/PROGRESS.md)
+
+- [Báo cáo kiểm toán tổng thể hệ thống (FINAL_AUDIT.md)](docs/FINAL_AUDIT.md)
+- [Hướng dẫn triển khai Production lên Vercel & Render (DEPLOYMENT.md)](docs/DEPLOYMENT.md)

@@ -519,3 +519,36 @@ Số lượng thành viên: 2 sinh viên
 - **Kiểm thử tự động:**
   - `server/test/friend-and-message-requests.test.js`: **14/14 PASS (100%)**.
   - `npm --prefix client run build`: **PASS (0 errors, 643ms)**.
+
+
+---
+
+# GIAI ĐOẠN: FINAL TESTING, SECURITY AUDIT & PRODUCTION READINESS (PROMPT 4)
+- **Nhánh Git:** `chore/final-testing-production`
+- **Trạng thái:** Hoàn tất 100% 6 Checkpoints (A -> F) | 230/230 Assertions Pass (100%) | Deployment Readiness: **READY FOR DEPLOYMENT**.
+
+### 1. Tổng Kết Các Checkpoint Hoàn Thành
+- **CHECKPOINT A — FULL APPLICATION AUDIT:**
+  - Hoàn tất kiểm toán toàn bộ repository (client, server, test, config, Docker, git).
+  - Xuất bản tài liệu kiểm toán chi tiết [`docs/FINAL_AUDIT.md`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/docs/FINAL_AUDIT.md).
+- **CHECKPOINT B — FUNCTIONAL & REAL-TIME TESTING:**
+  - Xác minh toàn bộ các phân hệ Auth, Friend System, Message Requests, Private Chat, Group Chat, Attachments, User Settings, UI và Real-time Reliability.
+  - Sửa lỗi thứ tự kiểm tra Idempotency `clientTempId` trong `createMessage` và `socketHandler.js` giúp request retry được xử lý ngay lập tức mà không bị chặn bởi bước kiểm tra Message Request.
+- **CHECKPOINT C — WEBRTC & CALL HISTORY:**
+  - Kiểm toán luồng gọi thoại/video 1-1 WebRTC, bắt tay signaling, IceCandidate, xử lý ngắt kết nối mạng.
+  - Đảm bảo tính duy nhất tuyệt đối của mỗi cuộc gọi nhờ unique partial index `{ 'callInfo.callId': 1 }` trên MongoDB.
+  - Server-authoritative duration; giao diện thẻ cuộc gọi hỗ trợ Light/Dark mode.
+  - Tài liệu hóa đặc thù giải pháp STUN-only của Google.
+- **CHECKPOINT D — MONGODB OPTIMIZATION & DATA SAFETY:**
+  - Kiểm tra toàn bộ 5 collections trong MongoDB: `users`, `conversations`, `messages`, `friendships`, `friendrequests`.
+  - Thực thi kiểm toán dữ liệu thực tế `chatweb_db`: 0 cuộc gọi trùng lặp, 0 tin nhắn trùng lặp, 0 cuộc trò chuyện trùng lặp, 0 bạn bè trùng lặp.
+  - Cập nhật [`docs/DATABASE.md`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/docs/DATABASE.md) chi tiết về index, aggregation, Cursor Pagination và Reference vs. Embedding.
+- **CHECKPOINT E — SECURITY & DEPLOYMENT READINESS:**
+  - Bổ sung cơ chế Graceful Shutdown (`SIGTERM`/`SIGINT`) cho `server.js` đóng tuần tự kết nối HTTP, Socket.IO và MongoDB.
+  - Tạo cấu hình `client/vercel.json` phục vụ SPA rewrite định tuyến React Router trên Vercel.
+  - Soát lỗi bảo mật: JWT HttpOnly, bảo vệ file tĩnh `protectUploadedFiles`, rate limiting, helmet, CORS.
+- **CHECKPOINT F — FINAL VALIDATION & DOCUMENTATION:**
+  - Biên soạn hoàn chỉnh [`docs/DEPLOYMENT.md`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/docs/DEPLOYMENT.md).
+  - Cập nhật [`docs/TESTING.md`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/docs/TESTING.md), [`docs/SOCKET_EVENTS.md`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/docs/SOCKET_EVENTS.md), [`README.md`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/README.md).
+  - Chạy toàn bộ 9 bộ test suites: **230 assertions PASS 100%**.
+  - Kiểm tra Frontend Production Build: **PASS (0 errors, 719ms)**.

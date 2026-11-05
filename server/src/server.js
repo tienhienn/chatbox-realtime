@@ -191,6 +191,31 @@ if (!env.isTest) {
     console.log(`[Socket.IO] Đã sẵn sàng lắng nghe kết nối`);
     console.log(`[CORS] Cho phép truy cập từ: ${CLIENT_URL}`);
   });
+
+  // 11. Xử lý tắt ứng dụng an toàn (Graceful Shutdown)
+  const gracefulShutdown = (signal) => {
+    console.log(`\n[Server] Nhận tín hiệu ${signal}. Đang tiến hành đóng server an toàn...`);
+    server.close(async () => {
+      console.log('[Server] Đã đóng các kết nối HTTP và Socket.IO.');
+      try {
+        await mongoose.connection.close(false);
+        console.log('[Database] Đã đóng kết nối MongoDB an toàn.');
+        process.exit(0);
+      } catch (err) {
+        console.error('[Database Error] Lỗi khi đóng kết nối MongoDB:', err);
+        process.exit(1);
+      }
+    });
+
+    // Ép buộc thoát nếu quá 10 giây chưa đóng xong
+    setTimeout(() => {
+      console.error('[Server Error] Buộc thoát ứng dụng do đóng quá thời gian chờ (10s)');
+      process.exit(1);
+    }, 10000).unref();
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 export { app, server, io };

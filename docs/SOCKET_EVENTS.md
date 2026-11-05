@@ -247,3 +247,20 @@ Khi một phiên gọi kết thúc (bất kể lý do thành công, nhỡ, từ 
    }
    ```
 4. Phát sự kiện `conversation:updated` để cập nhật preview thanh bên (`lastMessageId`, `lastMessageAt`).
+
+
+---
+
+## 6. Các Sự Kiện Hệ Thống Bạn Bè & Tin Nhắn Chờ (Friend & Message Request Events)
+
+| Tên sự kiện | Chiều phát | Dữ liệu (Payload) | Ý nghĩa nghiệp vụ |
+| :--- | :---: | :--- | :--- |
+| `friend:request-received` | Server $\rightarrow$ Client | `{ request: populatedFriendRequest }` | Báo cho người nhận biết có lời mời kết bạn mới, tăng badge đếm. |
+| `friend:request-sent` | Server $\rightarrow$ Client | `{ request: populatedFriendRequest }` | Đồng bộ đa tab cho người gửi biết lời mời kết bạn đã được gửi đi. |
+| `friend:request-accepted` | Server $\rightarrow$ Client | `{ friendshipId, friend }` | Thông báo lời mời kết bạn được đồng ý, tự động ẩn banner kết bạn. |
+| `friend:request-rejected` | Server $\rightarrow$ Client | `{ requestId, rejectedBy, requesterId }` | Thông báo lời mời kết bạn bị từ chối, đưa banner về trạng thái `none`. |
+| `friend:request-cancelled` | Server $\rightarrow$ Client | `{ requestId, cancelledBy, recipientId }` | Thông báo người gửi đã hủy lời mời kết bạn, cập nhật badge. |
+| `friend:removed` | Server $\rightarrow$ Client | `{ removedUserId }` | Thông báo bị hủy kết bạn, đưa quan hệ và banner về trạng thái `none`. |
+| `message:request-received` | Server $\rightarrow$ Client | `{ conversationId, requesterId }` | Báo cho người nhận có tin nhắn chờ từ người lạ, tăng badge Tin nhắn chờ. |
+| `message:request-accepted` | Server $\rightarrow$ Client | `{ conversation }` | Thông báo yêu cầu tin nhắn chờ đã được duyệt, chuyển hội thoại sang danh sách chính. |
+| `message:request-rejected` | Server $\rightarrow$ Client | `{ conversationId }` | Thông báo yêu cầu tin nhắn chờ bị từ chối, khóa gửi tin nhắn tiếp theo. |

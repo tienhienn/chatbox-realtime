@@ -458,3 +458,16 @@ messageRequest: {
 }
 ```
 
+
+
+---
+
+## 9. Kiểm toán Thực tế Tính Toàn vẹn Dữ liệu (Production Database Integrity Audit)
+
+Trước khi chuẩn bị triển khai, đã thực hiện script kiểm tra toàn vẹn trên database MongoDB thực tế `chatweb_db`:
+
+1. **Cuộc gọi thoại/video trùng lặp (`callInfo.callId`):** 0 bản ghi trùng lặp (100% Unique).
+2. **Tin nhắn trùng lặp (`clientTempId`):** 0 bản ghi trùng lặp (100% Unique).
+3. **Cuộc trò chuyện 1-1 trùng lặp (`privateKey`):** 0 bản ghi trùng lặp (100% Unique).
+4. **Mối quan hệ bạn bè trùng lặp (`pairKey`):** 0 bản ghi trùng lặp (100% Unique).
+5. **Lời mời kết bạn trùng lặp (`requesterId` + `recipientId` pending):** 0 bản ghi trùng lặp (100% Unique).

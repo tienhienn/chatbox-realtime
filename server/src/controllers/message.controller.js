@@ -116,7 +116,32 @@ export const createMessage = async (req, res, next) => {
       });
     }
 
-    // 1.1 Kiểm tra trạng thái chặn (Blocking) & Phân quyền liên lạc đối với cuộc trò chuyện 1-1
+    // 2. Cơ chế chống lưu trùng khi client retry (Idempotency check qua clientTempId)
+    // Ưu tiên kiểm tra trước để trả về tin nhắn đã gửi thành công nếu client gửi lại (retry)
+    if (clientTempId && typeof clientTempId === 'string' && clientTempId.trim().length > 0) {
+      const existingMessage = await Message.findOne({
+        conversationId,
+        senderId: req.user._id,
+        clientTempId: clientTempId.trim(),
+      })
+        .populate('senderId', 'username displayName avatarUrl')
+        .populate({
+          path: 'replyTo',
+          select: 'content senderId type attachments createdAt deletedForEveryoneAt',
+          populate: { path: 'senderId', select: 'username displayName avatarUrl' },
+        })
+        .populate('reactions.userId', 'username displayName avatarUrl');
+
+      if (existingMessage) {
+        return res.status(200).json({
+          success: true,
+          message: 'Tin nhắn đã tồn tại (idempotent response)',
+          data: existingMessage,
+        });
+      }
+    }
+
+    // 3. Kiểm tra trạng thái chặn (Blocking) & Phân quyền liên lạc đối với cuộc trò chuyện 1-1
     if (conversation.type === 'private') {
       const otherMemberId = conversation.members.find(
         (m) => m.toString() !== req.user._id.toString()
@@ -201,31 +226,7 @@ export const createMessage = async (req, res, next) => {
       }
     }
 
-    // 2. Cơ chế chống lưu trùng khi client retry (Idempotency check qua clientTempId)
-    if (clientTempId && typeof clientTempId === 'string' && clientTempId.trim().length > 0) {
-      const existingMessage = await Message.findOne({
-        conversationId,
-        senderId: req.user._id,
-        clientTempId: clientTempId.trim(),
-      })
-        .populate('senderId', 'username displayName avatarUrl')
-        .populate({
-          path: 'replyTo',
-          select: 'content senderId type attachments createdAt deletedForEveryoneAt',
-          populate: { path: 'senderId', select: 'username displayName avatarUrl' },
-        })
-        .populate('reactions.userId', 'username displayName avatarUrl');
-
-      if (existingMessage) {
-        return res.status(200).json({
-          success: true,
-          message: 'Tin nhắn đã tồn tại (idempotent response)',
-          data: existingMessage,
-        });
-      }
-    }
-
-    // 3. Validation dữ liệu tin nhắn
+    // 4. Validation dữ liệu tin nhắn
     if (type === 'text' && (!content || typeof content !== 'string' || content.trim().length === 0)) {
       return res.status(400).json({
         success: false,

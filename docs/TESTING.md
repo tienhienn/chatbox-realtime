@@ -41,7 +41,7 @@ Nếu một trong hai điều kiện trên không thỏa mãn, tiến trình tes
 
 ---
 
-## 3. Danh Sách Fixtures Tạo Ra Trong Bộ Test Level 3
+## 3. Danh Sách Fixtures Tạo Ra Trong Bộ Test
 
 Mỗi bài test tạo dữ liệu độc lập với timestamp ngẫu nhiên để tránh xung đột khóa unique (`username`, `email`):
 
@@ -57,50 +57,42 @@ Mỗi bài test tạo dữ liệu độc lập với timestamp ngẫu nhiên đ�
 
 ---
 
-## 4. Danh Sách Các Bộ Kiểm Thử (Test Suites)
+## 4. Danh Sách Các Bộ Kiểm Thử Tự Động (Automated Test Suites)
 
-Toàn bộ hệ thống hiện có **4 bộ kiểm thử tự động**, đạt **127/127 PASS (100%)**:
+Hệ thống sở hữu bộ test toàn diện gồm **9 kịch bản kiểm thử tích hợp**, với tổng cộng **230 assertions đạt 100% PASS**:
 
-| Lệnh npm | File kịch bản test | Số tests | Phạm vi kiểm tra |
+| Lệnh npm | File kịch bản test | Số assertions | Phạm vi kiểm tra |
 | :--- | :--- | :---: | :--- |
-| `npm run test:server` | `server/test/api.test.js` | **33** | Authentication, JWT Cookie, Users API, Conversations API, Cursor Pagination, Idempotency |
+| `npm run test` | `server/test/api.test.js` | **33** | Authentication, JWT Cookie, Users API, Conversations API, Cursor Pagination, Idempotency |
 | `npm run test:socket` | `server/test/socket.test.js` | **24** | Socket Handshake JWT, Room Authorization, Real-time Send/Receive, Typing, Reconnect Sync |
 | `npm run test:advanced` | `server/test/advanced-chat.test.js` | **26** | Group Chat (Admin/Kick/Leave), Online/Offline Multi-tab, Read Receipts, Image Uploads |
 | `npm run test:level3` | `server/test/level3-messaging.test.js` | **44** | Reply Message, Reactions, Recall vs Delete-for-me, File Upload & Security, Regex Search, Isolation & Cleanup |
-| `npm run test:all` | Chạy tuần tự cả 4 bộ test | **127** | Kiểm thử hồi quy toàn diện hệ thống ChatWeb |
+| `npm run test:group-mgmt` | `server/test/group-management.test.js` | **15** | Phân quyền Quản trị viên nhóm, chuyển nhượng Admin, kick thành viên, chống tạo nhóm trùng |
+| `npm run test:call` | `server/test/webrtc-call.test.js` | **31** | WebRTC 1-1 Signaling, Call Offer/Answer/ICE, Busy/Offline/Timeout, Audio/Video Stream controls |
+| `npm run test:call-history` | `server/test/webrtc-call-history.test.js` | **58** | Unique index `callInfo.callId`, Server-authoritative duration, chống trùng thẻ lịch sử cuộc gọi |
+| `npm run test:reconcile` | `server/test/reconcile-conversation.test.js` | **15** | Thuật toán dung hòa state hội thoại, bảo toàn preview tin nhắn cuối khi cập nhật thành viên |
+| `npm run test:card-theme` | `server/test/call-message-card-theme.test.js` | **15** | Giao diện Call History Card tương thích Dark/Light Theme, màu sắc tương phản cao |
+| `npm run test:friends` | `server/test/friend-and-message-requests.test.js` | **28** | Hệ thống kết bạn 2 chiều, Tin nhắn chờ (Message Requests), phân quyền gọi WebRTC, trường `friendshipStatus` |
 
 ---
 
-## 5. Hướng Dẫn Thực Thi Kiểm Thử Tự Độc Lập
+## 5. Hướng Dẫn Chạy Kiểm Thử Toàn Diện
 
-### Bước 1: Đảm bảo MongoDB Docker Container đang chạy
 ```bash
-npm run docker:up
-```
+# 1. Kiểm tra cấu hình TypeScript/Linter client
+npm --prefix client run lint
 
-### Bước 2: Chạy riêng bộ kiểm thử Level 3 (Prompt 3B)
-```bash
-npm run test:level3
-```
-Kết quả kỳ vọng:
-```text
-======================================================
-🚀 BẮT ĐẦU CHẠY KIỂM THỬ NÂNG CAO MỨC 3 (PROMPT 3B)
-======================================================
-...
---- TỰ ĐỘNG DỌN DẸP TEST DATA (DATA CLEANUP) ---
-✔ PASS: Xác thực NODE_ENV === "test"
-✔ PASS: Xác thực chính xác Database dọn dẹp là "chatweb_test_db"
-[Test Cleanup] Đã dọn dẹp: 12 messages, 2 conversations, 3 users từ chatweb_test_db
-✔ PASS: Tự động dọn dẹp test data thành công 100%
+# 2. Kiểm tra đóng gói Frontend Production
+npm --prefix client run build
 
-======================================================
-🎉 KẾT QUẢ TEST LEVEL 3 (PROMPT 3B): 44 PASS | 0 FAIL
-======================================================
+# 3. Chạy toàn bộ các bộ test Backend
+npm --prefix server run test
+npm --prefix server run test:socket
+npm --prefix server run test:advanced
+npm --prefix server run test:level3
+npm --prefix server run test:call-history
+npm --prefix server run test:call
+npm --prefix server run test:friends
+npm --prefix server run test:reconcile
+npm --prefix server run test:card-theme
 ```
-
-### Bước 3: Chạy toàn bộ 127 bài kiểm thử (Full Regression Suite)
-```bash
-npm run test:all
-```
-Mỗi suite tự khởi động HTTP/Socket server trên port độc lập (`5005`, `5006`, `5007`, `5008`), tự động ngắt kết nối và đóng server sau khi hoàn thành.

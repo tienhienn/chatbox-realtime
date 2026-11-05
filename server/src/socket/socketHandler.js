@@ -364,7 +364,31 @@ export function setupSocketIO(io) {
           return socket.emit('message:error', err);
         }
 
-        // 1.1 Kiểm tra chặn (Block rules) đối với hội thoại 1-1
+        // 2. Chống lưu trùng khi client retry bằng clientTempId (Idempotency)
+        // Ưu tiên kiểm tra trước để trả về tin nhắn đã gửi thành công nếu client gửi lại (retry)
+        if (clientTempId && typeof clientTempId === 'string' && clientTempId.trim().length > 0) {
+          const existingMessage = await Message.findOne({
+            conversationId,
+            senderId: socket.user._id,
+            clientTempId: clientTempId.trim(),
+          })
+            .populate('senderId', 'username displayName avatarUrl')
+            .populate({
+              path: 'replyTo',
+              select: 'content senderId type attachments createdAt deletedForEveryoneAt',
+              populate: { path: 'senderId', select: 'username displayName avatarUrl' },
+            })
+            .populate('reactions.userId', 'username displayName avatarUrl');
+
+          if (existingMessage) {
+            if (typeof callback === 'function') {
+              callback({ success: true, data: existingMessage, duplicate: true });
+            }
+            return;
+          }
+        }
+
+        // 3. Kiểm tra chặn (Block rules) đối với hội thoại 1-1
         if (conversation.type === 'private') {
           const otherMemberId = conversation.members.find(
             (m) => m.toString() !== socket.user._id.toString()
@@ -455,30 +479,7 @@ export function setupSocketIO(io) {
           }
         }
 
-        // 2. Chống lưu trùng khi client retry bằng clientTempId (Idempotency)
-        if (clientTempId && typeof clientTempId === 'string' && clientTempId.trim().length > 0) {
-          const existingMessage = await Message.findOne({
-            conversationId,
-            senderId: socket.user._id,
-            clientTempId: clientTempId.trim(),
-          })
-            .populate('senderId', 'username displayName avatarUrl')
-            .populate({
-              path: 'replyTo',
-              select: 'content senderId type attachments createdAt deletedForEveryoneAt',
-              populate: { path: 'senderId', select: 'username displayName avatarUrl' },
-            })
-            .populate('reactions.userId', 'username displayName avatarUrl');
-
-          if (existingMessage) {
-            if (typeof callback === 'function') {
-              callback({ success: true, data: existingMessage, duplicate: true });
-            }
-            return;
-          }
-        }
-
-        // 3. Validation dữ liệu tin nhắn
+        // 4. Validation dữ liệu tin nhắn
         if (type === 'text' && (!content || typeof content !== 'string' || content.trim().length === 0)) {
           const err = { success: false, error: 'Nội dung tin nhắn không được để trống' };
           if (typeof callback === 'function') callback(err);
