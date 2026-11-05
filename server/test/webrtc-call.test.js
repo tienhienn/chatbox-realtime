@@ -82,6 +82,7 @@ async function run() {
       type: 'private',
       members: [userA._id, userB._id],
       createdBy: userA._id,
+      messageRequest: { status: 'accepted' },
     });
 
     const groupConv = await Conversation.create({
@@ -219,6 +220,7 @@ async function run() {
       type: 'private',
       members: [userA._id, userC._id],
       createdBy: userC._id,
+      messageRequest: { status: 'accepted' },
     });
 
     const busyCallRes = await new Promise((resolve) => {

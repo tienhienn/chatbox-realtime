@@ -1,5 +1,6 @@
 import { Message } from '../models/Message.js';
 import { Conversation } from '../models/Conversation.js';
+import { areFriends } from '../models/Friendship.js';
 import { isValidObjectId } from '../middleware/validate.js';
 import { checkBlockBetweenUsers } from './user.controller.js';
 
@@ -115,7 +116,7 @@ export const createMessage = async (req, res, next) => {
       });
     }
 
-    // 1.1 Kiểm tra trạng thái chặn (Blocking) đối với cuộc trò chuyện 1-1
+    // 1.1 Kiểm tra trạng thái chặn (Blocking) & Phân quyền liên lạc đối với cuộc trò chuyện 1-1
     if (conversation.type === 'private') {
       const otherMemberId = conversation.members.find(
         (m) => m.toString() !== req.user._id.toString()
@@ -135,6 +136,67 @@ export const createMessage = async (req, res, next) => {
             code: 'BLOCKED_BY_OTHER',
             message: 'Bạn không thể gửi tin nhắn cho người dùng này do cài đặt chặn.',
           });
+        }
+
+        // 1.2 Phân quyền liên lạc: Bạn bè hoặc Yêu cầu tin nhắn (Message Request)
+        const isFriend = await areFriends(req.user._id, otherMemberId);
+        const reqStatus = conversation.messageRequest?.status || 'none';
+        const isLegacyAccepted = reqStatus === 'none' && Boolean(conversation.lastMessageId);
+
+        if (isFriend || reqStatus === 'accepted' || isLegacyAccepted) {
+          if (reqStatus === 'none') {
+            conversation.messageRequest = {
+              status: 'accepted',
+              acceptedAt: new Date(),
+            };
+            await conversation.save();
+          }
+        } else if (reqStatus === 'rejected') {
+          return res.status(403).json({
+            success: false,
+            code: 'MESSAGE_REQUEST_REJECTED',
+            message: 'Yêu cầu tin nhắn đã bị từ chối.',
+          });
+        } else if (reqStatus === 'pending') {
+          const isRequester =
+            conversation.messageRequest.requesterId?.toString() === req.user._id.toString();
+          if (isRequester) {
+            // Chống spam: người gửi chỉ được gửi 1 tin nhắn ban đầu trong lúc chờ duyệt
+            const msgCount = await Message.countDocuments({
+              conversationId,
+              senderId: req.user._id,
+              deletedForEveryoneAt: null,
+            });
+            if (msgCount >= 1) {
+              return res.status(403).json({
+                success: false,
+                code: 'MESSAGE_REQUEST_PENDING',
+                message: 'Tin nhắn đang chờ đối phương chấp nhận. Bạn không thể gửi thêm tin nhắn trước khi được duyệt.',
+              });
+            }
+          } else {
+            // Người nhận gửi tin nhắn -> tự động chấp nhận yêu cầu tin nhắn!
+            conversation.messageRequest.status = 'accepted';
+            conversation.messageRequest.acceptedAt = new Date();
+            await conversation.save();
+          }
+        } else {
+          // reqStatus === 'none' và chưa từng nhắn tin -> Khởi tạo Message Request!
+          conversation.messageRequest = {
+            status: 'pending',
+            requesterId: req.user._id,
+            recipientId: otherMemberId,
+            createdAt: new Date(),
+          };
+          await conversation.save();
+
+          const io = req.app?.get('io');
+          if (io) {
+            io.to(`user:${otherMemberId.toString()}`).emit('message:request-received', {
+              conversationId,
+              requesterId: req.user._id,
+            });
+          }
         }
       }
     }

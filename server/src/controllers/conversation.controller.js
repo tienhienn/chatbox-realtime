@@ -1,6 +1,8 @@
 import { Conversation } from '../models/Conversation.js';
 import { User } from '../models/User.js';
 import { Message } from '../models/Message.js';
+import { Friendship, areFriends } from '../models/Friendship.js';
+import { FriendRequest } from '../models/FriendRequest.js';
 import { isValidObjectId } from '../middleware/validate.js';
 import { checkBlockBetweenUsers } from './user.controller.js';
 
@@ -78,11 +80,19 @@ export const createPrivateConversation = async (req, res, next) => {
     }
 
     // Tạo mới nếu chưa tồn tại
+    const isFriend = await areFriends(req.user._id, recipientId);
+
     conversation = await Conversation.create({
       type: 'private',
       members: [req.user._id, recipientId],
       createdBy: req.user._id,
       privateKey,
+      messageRequest: {
+        status: isFriend ? 'accepted' : 'none',
+        requesterId: req.user._id,
+        recipientId,
+        acceptedAt: isFriend ? new Date() : null,
+      },
     });
 
     conversation = await Conversation.findById(conversation._id).populate(
@@ -98,9 +108,9 @@ export const createPrivateConversation = async (req, res, next) => {
       isBlocked: blockInfo.isBlocked,
     };
 
-    // Gửi thông báo real-time tới người nhận nếu đang online
+    // Gửi thông báo real-time tới người nhận nếu là bạn bè và đang online
     const io = req.app.get('io');
-    if (io) {
+    if (io && isFriend) {
       io.to(`user:${recipientId}`).emit('conversation:new', convObj);
     }
 
@@ -256,13 +266,53 @@ export const createGroupConversation = async (req, res, next) => {
 
 export const getConversations = async (req, res, next) => {
   try {
-    const currentUser = await User.findById(req.user._id).select('blockedUsers').lean();
+    const myIdStr = req.user._id.toString();
+
+    const [currentUser, myFriendships, myFriendRequests] = await Promise.all([
+      User.findById(req.user._id).select('blockedUsers').lean(),
+      Friendship.find({ users: req.user._id }).lean(),
+      FriendRequest.find({
+        $or: [{ requesterId: req.user._id }, { recipientId: req.user._id }],
+        status: 'pending',
+      }).lean(),
+    ]);
+
     const myBlockedSet = new Set(
       (currentUser?.blockedUsers || []).map((id) => id.toString())
     );
 
+    const friendIdSet = new Set(
+      myFriendships
+        .flatMap((f) => (f.users || []).map((id) => id.toString()))
+        .filter((id) => id !== myIdStr)
+    );
+
+    const outgoingReqSet = new Set(
+      myFriendRequests
+        .filter((r) => r.requesterId.toString() === myIdStr)
+        .map((r) => r.recipientId.toString())
+    );
+    const incomingReqSet = new Set(
+      myFriendRequests
+        .filter((r) => r.recipientId.toString() === myIdStr)
+        .map((r) => r.requesterId.toString())
+    );
+
+    // Loại bỏ các hội thoại 1-1 mà người dùng hiện tại là người nhận và đang ở trạng thái pending (thuộc Tin nhắn chờ)
+    // hoặc bị rejected
     const conversations = await Conversation.find({
       members: req.user._id,
+      $nor: [
+        {
+          type: 'private',
+          'messageRequest.status': 'pending',
+          'messageRequest.recipientId': req.user._id,
+        },
+        {
+          type: 'private',
+          'messageRequest.status': 'rejected',
+        },
+      ],
     })
       .sort({ lastMessageAt: -1, updatedAt: -1 })
       .populate('members', 'username displayName avatarUrl lastSeen bio blockedUsers')
@@ -301,8 +351,6 @@ export const getConversations = async (req, res, next) => {
       unreadMap[item._id.toString()] = item.count;
     });
 
-    const myIdStr = req.user._id.toString();
-
     const conversationsWithUnread = conversations.map((conv) => {
       const convObj = conv.toObject();
       convObj.unreadCount = unreadMap[conv._id.toString()] || 0;
@@ -323,6 +371,18 @@ export const getConversations = async (req, res, next) => {
           isBlockedByOther,
           isBlocked: isBlockedByMe || isBlockedByOther,
         };
+        convObj.isFriend = otherIdStr ? friendIdSet.has(otherIdStr) : false;
+        if (convObj.blockStatus.isBlocked) {
+          convObj.friendshipStatus = 'blocked';
+        } else if (convObj.isFriend) {
+          convObj.friendshipStatus = 'friends';
+        } else if (otherIdStr && outgoingReqSet.has(otherIdStr)) {
+          convObj.friendshipStatus = 'outgoing_pending';
+        } else if (otherIdStr && incomingReqSet.has(otherIdStr)) {
+          convObj.friendshipStatus = 'incoming_pending';
+        } else {
+          convObj.friendshipStatus = 'none';
+        }
       }
 
       // Không trả mảng blockedUsers của thành viên khác về client
@@ -398,6 +458,28 @@ export const getConversationById = async (req, res, next) => {
           isBlockedByOther: blockInfo.isBlockedByB,
           isBlocked: blockInfo.isBlocked,
         };
+        convObj.isFriend = await areFriends(req.user._id, otherMember._id);
+        if (convObj.blockStatus.isBlocked) {
+          convObj.friendshipStatus = 'blocked';
+        } else if (convObj.isFriend) {
+          convObj.friendshipStatus = 'friends';
+        } else {
+          const outgoing = await FriendRequest.findOne({
+            requesterId: req.user._id,
+            recipientId: otherMember._id,
+            status: 'pending',
+          }).lean();
+          if (outgoing) {
+            convObj.friendshipStatus = 'outgoing_pending';
+          } else {
+            const incoming = await FriendRequest.findOne({
+              requesterId: otherMember._id,
+              recipientId: req.user._id,
+              status: 'pending',
+            }).lean();
+            convObj.friendshipStatus = incoming ? 'incoming_pending' : 'none';
+          }
+        }
       }
     }
 
@@ -916,6 +998,204 @@ export const getConversationAttachments = async (req, res, next) => {
       limit,
       hasMore,
       items: paginatedItems,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Lấy danh sách các cuộc trò chuyện đang là "Tin nhắn chờ" (Message Requests) gửi tới người dùng
+ * GET /api/conversations/requests
+ */
+export const getMessageRequests = async (req, res, next) => {
+  try {
+    const myId = req.user._id;
+    const myIdStr = myId.toString();
+
+    const currentUser = await User.findById(myId).select('blockedUsers').lean();
+    const myBlockedSet = new Set((currentUser?.blockedUsers || []).map((id) => id.toString()));
+
+    const requests = await Conversation.find({
+      type: 'private',
+      members: myId,
+      'messageRequest.status': 'pending',
+      'messageRequest.recipientId': myId,
+    })
+      .sort({ lastMessageAt: -1, updatedAt: -1 })
+      .populate('members', 'username displayName avatarUrl lastSeen bio')
+      .populate({
+        path: 'lastMessageId',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+        populate: {
+          path: 'senderId',
+          select: 'username displayName avatarUrl',
+        },
+      });
+
+    const conversationIds = requests.map((c) => c._id);
+    const unreadAgg = await Message.aggregate([
+      {
+        $match: {
+          conversationId: { $in: conversationIds },
+          senderId: { $ne: myId },
+          'readBy.userId': { $ne: myId },
+          deletedForEveryoneAt: null,
+        },
+      },
+      {
+        $group: {
+          _id: '$conversationId',
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+
+    const unreadMap = {};
+    unreadAgg.forEach((item) => {
+      unreadMap[item._id.toString()] = item.count;
+    });
+
+    const result = requests.map((conv) => {
+      const convObj = conv.toObject();
+      convObj.unreadCount = unreadMap[conv._id.toString()] || 0;
+      convObj.isMuted = (conv.mutedBy || []).some((id) => id.toString() === myIdStr);
+
+      const otherMember = (convObj.members || []).find((m) => (m._id || m).toString() !== myIdStr);
+      const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+      convObj.blockStatus = {
+        isBlockedByMe: otherIdStr ? myBlockedSet.has(otherIdStr) : false,
+        isBlockedByOther: false,
+        isBlocked: otherIdStr ? myBlockedSet.has(otherIdStr) : false,
+      };
+      convObj.isFriend = false;
+      convObj.friendshipStatus = convObj.blockStatus.isBlocked ? 'blocked' : 'none';
+      return convObj;
+    });
+
+    res.status(200).json({
+      success: true,
+      count: result.length,
+      requests: result,
+      conversations: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Chấp nhận yêu cầu tin nhắn chờ
+ * POST /api/conversations/:id/accept-request
+ */
+export const acceptMessageRequest = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: 'ID cuộc trò chuyện không hợp lệ.' });
+    }
+
+    const conversation = await Conversation.findById(id);
+    if (!conversation) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy cuộc trò chuyện.' });
+    }
+
+    if (conversation.type !== 'private') {
+      return res.status(400).json({ success: false, message: 'Chỉ áp dụng cho cuộc trò chuyện 1-1.' });
+    }
+
+    const myIdStr = req.user._id.toString();
+    const isMember = conversation.members.some((m) => m.toString() === myIdStr);
+    if (!isMember) {
+      return res.status(403).json({ success: false, message: 'Bạn không phải là thành viên của cuộc trò chuyện này.' });
+    }
+
+    conversation.messageRequest = conversation.messageRequest || {};
+    conversation.messageRequest.status = 'accepted';
+    conversation.messageRequest.acceptedAt = new Date();
+    await conversation.save();
+
+    const updated = await Conversation.findById(id)
+      .populate('members', 'username displayName avatarUrl lastSeen bio')
+      .populate('admins', 'username displayName avatarUrl')
+      .populate({
+        path: 'lastMessageId',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+        populate: { path: 'senderId', select: 'username displayName avatarUrl' },
+      });
+
+    const convObj = updated.toObject();
+    convObj.unreadCount = 0;
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`conversation:${id}`).emit('message:request-accepted', {
+        conversationId: id,
+        conversation: convObj,
+      });
+      (updated.members || []).forEach((m) => {
+        io.to(`user:${(m._id || m).toString()}`).emit('message:request-accepted', {
+          conversationId: id,
+          conversation: convObj,
+        });
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã chấp nhận yêu cầu tin nhắn.',
+      conversation: convObj,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Từ chối yêu cầu tin nhắn chờ
+ * POST /api/conversations/:id/reject-request
+ */
+export const rejectMessageRequest = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: 'ID cuộc trò chuyện không hợp lệ.' });
+    }
+
+    const conversation = await Conversation.findById(id);
+    if (!conversation || conversation.type !== 'private') {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy cuộc trò chuyện.' });
+    }
+
+    const myIdStr = req.user._id.toString();
+    const isMember = conversation.members.some((m) => m.toString() === myIdStr);
+    if (!isMember) {
+      return res.status(403).json({ success: false, message: 'Bạn không phải là thành viên.' });
+    }
+
+    conversation.messageRequest = conversation.messageRequest || {};
+    conversation.messageRequest.status = 'rejected';
+    conversation.messageRequest.rejectedAt = new Date();
+    await conversation.save();
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`conversation:${id}`).emit('message:request-rejected', {
+        conversationId: id,
+        rejectedBy: myIdStr,
+      });
+      conversation.members.forEach((mId) => {
+        io.to(`user:${mId.toString()}`).emit('message:request-rejected', {
+          conversationId: id,
+          rejectedBy: myIdStr,
+        });
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã từ chối yêu cầu tin nhắn.',
+      conversationId: id,
     });
   } catch (error) {
     next(error);

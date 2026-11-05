@@ -335,3 +335,126 @@ Cơ chế 2 bước này bảo đảm danh sách reactions luôn nhất quán v�
   - Sử dụng toán tử `$addToSet: { deletedForUsers: req.user._id }`.
   - Document tin nhắn **không bị xóa hay thay đổi nội dung** trong MongoDB, do đó các thành viên khác vẫn xem đầy đủ.
   - Khi tải tin nhắn (`getMessages`) hoặc tìm kiếm (`searchMessages`), query luôn thêm điều kiện `deletedForUsers: { $ne: req.user._id }`.
+
+---
+
+## 6. FriendRequest Model & Collection
+
+### Schema Definition
+```javascript
+const friendRequestSchema = new mongoose.Schema(
+  {
+    requesterId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
+    recipientId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
+    status: {
+      type: String,
+      enum: ['pending', 'accepted', 'rejected', 'cancelled'],
+      default: 'pending',
+      index: true,
+    },
+    createdAt: {
+      type: Date,
+      default: Date.now,
+    },
+    respondedAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  { timestamps: true }
+);
+
+// Chỉ cho phép 1 lời mời pending duy nhất giữa 2 người dùng theo chiều A -> B
+friendRequestSchema.index(
+  { requesterId: 1, recipientId: 1 },
+  { unique: true, partialFilterExpression: { status: 'pending' } }
+);
+```
+
+---
+
+## 7. Friendship Model & Collection
+
+### Schema Definition
+```javascript
+const friendshipSchema = new mongoose.Schema(
+  {
+    userA: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    userB: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    users: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: true,
+      },
+    ],
+    pairKey: {
+      type: String,
+      required: true,
+      unique: true,
+      index: true,
+    },
+    establishedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { timestamps: true }
+);
+
+friendshipSchema.index({ users: 1 });
+```
+
+---
+
+## 8. Conversation `messageRequest` Subdocument
+
+```javascript
+messageRequest: {
+  status: {
+    type: String,
+    enum: ['none', 'pending', 'accepted', 'rejected'],
+    default: 'none',
+    index: true,
+  },
+  requesterId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true,
+  },
+  recipientId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true,
+  },
+  acceptedAt: {
+    type: Date,
+    default: null,
+  },
+  rejectedAt: {
+    type: Date,
+    default: null,
+  },
+}
+```
+

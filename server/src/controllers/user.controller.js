@@ -1,4 +1,6 @@
 import { User } from '../models/User.js';
+import { Friendship } from '../models/Friendship.js';
+import { FriendRequest } from '../models/FriendRequest.js';
 import { isValidObjectId } from '../middleware/validate.js';
 
 /**
@@ -47,10 +49,43 @@ export const searchUsers = async (req, res, next) => {
       .limit(20)
       .select('username displayName avatarUrl bio lastSeen');
 
+    const userIds = users.map((u) => u._id);
+    const myId = req.user._id;
+    const myIdStr = myId.toString();
+
+    const [friendships, outgoingReqs, incomingReqs, currentUserDoc] = await Promise.all([
+      Friendship.find({ users: myId }).lean(),
+      FriendRequest.find({ requesterId: myId, recipientId: { $in: userIds }, status: 'pending' }).lean(),
+      FriendRequest.find({ requesterId: { $in: userIds }, recipientId: myId, status: 'pending' }).lean(),
+      User.findById(myId).select('blockedUsers').lean(),
+    ]);
+
+    const friendIdSet = new Set(
+      friendships
+        .flatMap((f) => (f.users || []).map((id) => id.toString()))
+        .filter((id) => id !== myIdStr)
+    );
+    const outgoingSet = new Set(outgoingReqs.map((r) => r.recipientId.toString()));
+    const incomingSet = new Set(incomingReqs.map((r) => r.requesterId.toString()));
+    const blockedSet = new Set((currentUserDoc?.blockedUsers || []).map((id) => id.toString()));
+
+    const usersWithStatus = users.map((u) => {
+      const uId = u._id.toString();
+      let status = 'none';
+      if (blockedSet.has(uId)) status = 'blocked';
+      else if (friendIdSet.has(uId)) status = 'friends';
+      else if (outgoingSet.has(uId)) status = 'outgoing_pending';
+      else if (incomingSet.has(uId)) status = 'incoming_pending';
+
+      const uObj = u.toObject ? u.toObject() : { ...u };
+      uObj.friendshipStatus = status;
+      return uObj;
+    });
+
     res.status(200).json({
       success: true,
-      count: users.length,
-      users,
+      count: usersWithStatus.length,
+      users: usersWithStatus,
     });
   } catch (error) {
     next(error);

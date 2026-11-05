@@ -15,7 +15,8 @@
     "test:call": "node test/webrtc-call.test.js",
     "test:call-history": "node test/webrtc-call-history.test.js",
     "test:reconcile": "node test/reconcile-conversation.test.js",
-    "test:card-theme": "node test/call-message-card-theme.test.js"
+    "test:card-theme": "node test/call-message-card-theme.test.js",
+    "test:friends": "node test/friend-and-message-requests.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

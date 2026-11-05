@@ -91,6 +91,7 @@ async function run() {
       privateKey,
       members: [userA._id, userB._id],
       createdBy: userA._id,
+      messageRequest: { status: 'accepted' },
     });
 
     const socketA = createClientSocket(tokenA);

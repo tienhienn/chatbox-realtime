@@ -70,6 +70,33 @@ const conversationSchema = new mongoose.Schema(
         partialFilterExpression: { type: 'private', privateKey: { $type: 'string' } },
       },
     },
+    // Trạng thái yêu cầu tin nhắn ("Tin nhắn chờ" - Message Request) cho hội thoại 1-1
+    messageRequest: {
+      status: {
+        type: String,
+        enum: ['none', 'pending', 'accepted', 'rejected'],
+        default: 'none',
+        index: true,
+      },
+      requesterId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        default: null,
+      },
+      recipientId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        default: null,
+      },
+      acceptedAt: {
+        type: Date,
+        default: null,
+      },
+      rejectedAt: {
+        type: Date,
+        default: null,
+      },
+    },
   },
   {
     timestamps: true,
