@@ -454,3 +454,42 @@ Số lượng thành viên: 2 sinh viên
     - Bộ kiểm thử tự động thuộc tính theme thẻ cuộc gọi (`server/test/call-message-card-theme.test.js`): **PASS 100% (15/15 assertions)**.
     - Bộ kiểm thử lịch sử cuộc gọi WebRTC (`server/test/webrtc-call-history.test.js`): **PASS 100% (58/58 assertions)**.
     - Cơ sở dữ liệu chính `chatweb_db` bảo toàn nguyên vẹn 100%. Nhánh Git: `feature/group-management-and-calls`.
+
+---
+
+# GIAI ĐOẠN: FRIEND SYSTEM & MESSAGE REQUESTS ("TIN NHẮN CHỜ")
+- **Nhánh làm việc:** `feature/friends-message-requests`
+- **Trạng thái:** Hoàn thành 100% | 13/13 Test Cases Pass | Zero Build Errors.
+
+### 1. Kiến trúc Mô hình Dữ liệu (Backend)
+1. **`FriendRequest`:**
+   - Trường: `requesterId`, `recipientId`, `status` (`pending`, `accepted`, `rejected`, `cancelled`), `respondedAt`.
+   - Index riêng biệt có điều kiện (partial filter expression): `{ requesterId: 1, recipientId: 1 }` với `status: 'pending'` giúp chống spam duplicate request hiệu quả và an toàn.
+2. **`Friendship`:**
+   - Trường: `userA`, `userB`, `users: [idA, idB]`, `pairKey: "min:max"`, `establishedAt`.
+   - Lưu trữ khóa định danh đối xứng `pairKey` đảm bảo mỗi cặp người dùng chỉ tồn tại duy nhất 1 quan hệ bạn bè, truy vấn O(1).
+3. **`Conversation.messageRequest`:**
+   - Trường: `status` (`none`, `pending`, `accepted`, `rejected`), `requesterId`, `recipientId`, `acceptedAt`, `rejectedAt`.
+   - Quản lý vòng đời tin nhắn chờ trực tiếp trên cuộc trò chuyện 1-1 mà không cần tạo thêm collection dư thừa.
+
+### 2. Các Luồng Nghiệp vụ Hoàn thiện
+1. **Hệ thống Bạn bè:**
+   - Gửi lời mời, tự động ngăn chặn tự gửi cho chính mình, ngăn chặn gửi trùng lặp.
+   - Xử lý kịch bản gửi chéo đồng thời (Crossed Simultaneous Request): tự động đồng ý và thiết lập Friendship.
+   - Hủy lời mời gửi đi, từ chối lời mời nhận được, hủy kết bạn (xóa Friendship).
+   - Kiểm tra trạng thái quan hệ: `none`, `outgoing_pending`, `incoming_pending`, `friends`, `blocked`.
+2. **Tin nhắn chờ (Message Requests):**
+   - Người lạ nhắn tin: tạo conversation với `messageRequest.status = 'none'`. Tin nhắn đầu tiên kích hoạt chuyển trạng thái sang `pending`.
+   - Phân loại hộp thư: tin nhắn pending chỉ hiển thị trong tab "Tin nhắn chờ" (`GET /api/conversations/requests`), không xuất hiện ở danh sách hội thoại chính của người nhận.
+   - Chống spam: người gửi bị từ chối gửi tin nhắn thứ 2 trở đi (`MESSAGE_REQUEST_PENDING`) cho đến khi người nhận duyệt.
+   - Chấp nhận tin nhắn chờ: người nhận duyệt -> chuyển cuộc trò chuyện sang danh sách chính, mở khóa nhắn tin 2 chiều. Chấp nhận tin nhắn KHÔNG tự động biến họ thành bạn bè.
+   - Từ chối tin nhắn chờ: khóa gửi tin nhắn, ẩn khỏi danh sách.
+3. **Phân quyền Cuộc gọi WebRTC:**
+   - Chỉ cho phép bạn bè chính thức hoặc người đã được chấp nhận yêu cầu tin nhắn gọi thoại/video.
+4. **Giao diện Người dùng (Frontend):**
+   - Cột điều hướng trái: thêm nút "Bạn bè" với badge đếm số lời mời kết bạn nhận được; mở modal `FriendsModal` gồm 3 tab: "Bạn bè", "Lời mời kết bạn", "Đã gửi".
+   - Bộ lọc thanh bên: bổ sung tab "Tin nhắn chờ" có hiển thị số lượng badge.
+   - Khung trò chuyện: hiển thị banner cảnh báo và nút "Chấp nhận", "Từ chối", "Chặn" cho người nhận; thông báo chờ đối phương duyệt cho người gửi.
+   - Tìm kiếm người dùng: hiển thị badge trạng thái quan hệ và các nút hành động tương ứng ("Kết bạn", "Hủy lời mời", "Chấp nhận", "Từ chối", "Nhắn tin").
+   - Socket.IO thời gian thực: đồng bộ tức thì các sự kiện lời mời kết bạn và tin nhắn chờ.
+

@@ -3,6 +3,7 @@ import { env } from '../config/env.js';
 import { User } from '../models/User.js';
 import { Conversation } from '../models/Conversation.js';
 import { Message } from '../models/Message.js';
+import { areFriends } from '../models/Friendship.js';
 import { isValidObjectId } from '../middleware/validate.js';
 import { checkBlockBetweenUsers } from '../controllers/user.controller.js';
 
@@ -387,6 +388,69 @@ export function setupSocketIO(io) {
               };
               if (typeof callback === 'function') callback(err);
               return socket.emit('message:error', err);
+            }
+
+            // 1.2 Phân quyền liên lạc: Bạn bè hoặc Yêu cầu tin nhắn (Message Request)
+            const isFriend = await areFriends(socket.user._id, otherMemberId);
+            const reqStatus = conversation.messageRequest?.status || 'none';
+            const isLegacyAccepted = reqStatus === 'none' && Boolean(conversation.lastMessageId);
+
+            if (isFriend || reqStatus === 'accepted' || isLegacyAccepted) {
+              if (reqStatus === 'none') {
+                conversation.messageRequest = {
+                  status: 'accepted',
+                  acceptedAt: new Date(),
+                };
+                await conversation.save();
+              }
+            } else if (reqStatus === 'rejected') {
+              const err = {
+                success: false,
+                code: 'MESSAGE_REQUEST_REJECTED',
+                error: 'Yêu cầu tin nhắn đã bị từ chối.',
+              };
+              if (typeof callback === 'function') callback(err);
+              return socket.emit('message:error', err);
+            } else if (reqStatus === 'pending') {
+              const isRequester =
+                conversation.messageRequest.requesterId?.toString() === socket.user._id.toString();
+              if (isRequester) {
+                // Chống spam: người gửi chỉ được gửi 1 tin nhắn ban đầu trong lúc chờ duyệt
+                const msgCount = await Message.countDocuments({
+                  conversationId,
+                  senderId: socket.user._id,
+                  deletedForEveryoneAt: null,
+                });
+                if (msgCount >= 1) {
+                  const err = {
+                    success: false,
+                    code: 'MESSAGE_REQUEST_PENDING',
+                    error:
+                      'Tin nhắn đang chờ đối phương chấp nhận. Bạn không thể gửi thêm tin nhắn trước khi được duyệt.',
+                  };
+                  if (typeof callback === 'function') callback(err);
+                  return socket.emit('message:error', err);
+                }
+              } else {
+                // Người nhận nhắn lại -> tự động chấp nhận yêu cầu tin nhắn!
+                conversation.messageRequest.status = 'accepted';
+                conversation.messageRequest.acceptedAt = new Date();
+                await conversation.save();
+              }
+            } else {
+              // reqStatus === 'none' -> Khởi tạo Message Request
+              conversation.messageRequest = {
+                status: 'pending',
+                requesterId: socket.user._id,
+                recipientId: otherMemberId,
+                createdAt: new Date(),
+              };
+              await conversation.save();
+
+              io.to(`user:${otherMemberId.toString()}`).emit('message:request-received', {
+                conversationId,
+                requesterId: socket.user._id,
+              });
             }
           }
         }
@@ -912,6 +976,24 @@ export function setupSocketIO(io) {
             error: blockStatus.isBlockedByA
               ? 'Bạn đã chặn người dùng này. Hãy bỏ chặn để thực hiện cuộc gọi.'
               : 'Không thể thực hiện cuộc gọi do cài đặt chặn người dùng.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        // Kiểm tra phân quyền gọi điện: Bạn bè hoặc Yêu cầu tin nhắn đã được chấp nhận
+        const isFriend = await areFriends(callerIdStr, calleeIdStr);
+        const reqStatus = conversation.messageRequest?.status || 'none';
+        const isLegacyAccepted = reqStatus === 'none' && Boolean(conversation.lastMessageId);
+
+        if (!isFriend && reqStatus !== 'accepted' && !isLegacyAccepted) {
+          const err = {
+            success: false,
+            code: 'CALL_NOT_ALLOWED',
+            error:
+              reqStatus === 'pending'
+                ? 'Không thể gọi điện khi tin nhắn chờ chưa được đối phương chấp nhận.'
+                : 'Bạn chỉ có thể gọi điện cho bạn bè hoặc người đã chấp nhận tin nhắn.',
           };
           if (typeof callback === 'function') callback(err);
           return;

@@ -12,6 +12,22 @@ export const chatService = {
     return res.data;
   },
 
+  // Tin nhắn chờ (Message Requests)
+  async getMessageRequests() {
+    const res = await api.get('/conversations/requests');
+    return res.data;
+  },
+
+  async acceptMessageRequest(id) {
+    const res = await api.post(`/conversations/${id}/accept-request`);
+    return res.data;
+  },
+
+  async rejectMessageRequest(id) {
+    const res = await api.post(`/conversations/${id}/reject-request`);
+    return res.data;
+  },
+
   async createPrivateConversation(recipientId) {
     const res = await api.post('/conversations/private', { recipientId });
     return res.data;

@@ -10,6 +10,9 @@ import {
   markConversationAsRead,
   setConversationMute,
   getConversationAttachments,
+  getMessageRequests,
+  acceptMessageRequest,
+  rejectMessageRequest,
 } from '../controllers/conversation.controller.js';
 import { getMessages, createMessage, searchMessages } from '../controllers/message.controller.js';
 import { protect } from '../middleware/auth.js';
@@ -22,6 +25,9 @@ router.use(protect); // Tất cả các thao tác conversation đều cần đă
 router.post('/private', createPrivateConversation);
 router.post('/group', createGroupConversation);
 router.get('/', getConversations);
+router.get('/requests', getMessageRequests);
+router.post('/:id/accept-request', acceptMessageRequest);
+router.post('/:id/reject-request', rejectMessageRequest);
 router.get('/:id', getConversationById);
 router.patch('/:id', updateConversation);
 router.post('/:id/read', markConversationAsRead);
