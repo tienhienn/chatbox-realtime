@@ -203,3 +203,254 @@ Số lượng thành viên: 2 sinh viên
     - `server/test/socket.test.js`: **24/24 PASS**
     - `server/test/advanced-chat.test.js`: **26/26 PASS**
     - `server/test/level3-messaging.test.js`: **48/48 PASS** (bao gồm kiểm thử chặn ảnh giả mạo Magic Bytes và phân quyền truy cập tệp đính kèm riêng tư).
+
+---
+
+## Giai đoạn 8: Quản lý nhóm, Khắc phục lỗi & Cuộc gọi WebRTC (Branch `feature/group-management-and-calls`)
+
+- [x] **Trạng thái phục hồi sau phiên làm việc bị ngắt quãng (Interrupted Session Recovery)**:
+  - Kiểm tra toàn vẹn Git branch `feature/group-management-and-calls`, bảo toàn 100% dữ liệu `chatweb_db`.
+  - Kiểm tra cú pháp và khả năng đóng gói Frontend: `npm --prefix client run build` **PASS** (`1.00s`, `0 errors`).
+  - Kiểm tra toàn bộ 4 bộ test tự động Backend: **131/131 PASS** (API: 33, Socket: 24, Level 2: 26, Level 3: 48).
+- [x] **Các thành phần Backend & Database đã hoàn thiện**:
+  - `User.js` & `user.controller.js`: Bổ sung `blockedUsers` schema, endpoint `GET /api/users/blocked`, `POST /api/users/:id/block`, `DELETE /api/users/:id/block`, hàm `checkBlockBetweenUsers` kiểm tra chặn hai chiều và sự kiện Socket `user:block-updated`.
+  - `Conversation.js` & `conversation.controller.js`:
+    - Bổ sung `mutedBy` và `clientRequestId` (Idempotency key) kèm index `{ createdBy: 1, clientRequestId: 1 }` chống tạo trùng nhóm khi double-click hoặc retry.
+    - Endpoints `POST /api/conversations/:id/mute` và `DELETE /api/conversations/:id/mute`.
+    - Endpoint `GET /api/conversations/:id/attachments?type=image|file&page=1&limit=12` phục vụ xem lại kho ảnh/tệp tin đã chia sẻ theo phân trang.
+    - Cập nhật đổi tên nhóm và ảnh đại diện nhóm kèm broadcast tức thì.
+  - `message.controller.js` & `socketHandler.js`:
+    - Ngăn chặn gửi tin nhắn giữa các người dùng bị block trong hội thoại 1-1 (403 `BLOCKED_BY_ME` / `BLOCKED_BY_OTHER`).
+    - Hoàn tất Socket.IO Signaling cho WebRTC 1-1: `call:start`, `call:accept`, `call:reject`, `call:ice-candidate`, `call:media-toggle`, `call:end` kèm cơ chế timeout (35s) và dọn dẹp phiên khi ngắt kết nối.
+- [x] **Các component Frontend đã xây dựng**:
+  - `client/src/components/GroupDetailsSidebar.jsx`: Thanh bên phải trượt ra hiển thị thông tin nhóm, quản lý thành viên (admin/member), đổi tên & avatar từ file máy tính, gallery ảnh với lightbox/download, danh sách tệp đính kèm và cài đặt thông báo/chặn.
+  - `client/src/components/CallOverlay.jsx`: Giao diện cuộc gọi thoại/video WebRTC (popup cuộc gọi đến, toàn màn hình, cửa sổ thu nhỏ nổi, thời gian cuộc gọi, bật/tắt micro/camera, ngắt máy).
+  - `chat.service.js` & `auth.service.js`: Bổ sung các hàm API cho mute, attachments, block/unblock, `clientRequestId`.
+- [x] **Các hạng mục đã tích hợp hoàn tất vào `ChatApp.jsx`**:
+  - **Checkpoint A: Khắc phục triệt để lỗi tạo nhóm trùng (Duplicate Group Creation)**:
+    - Cơ chế Idempotency 3 lớp: Tạo `groupRequestIdRef.current` cho mỗi phiên mở modal, truyền `clientRequestId` sang REST API, backend kiểm tra và upsert/trả về nhóm hiện hữu nhờ unique index `{ createdBy: 1, clientRequestId: 1 }`.
+    - Bảo vệ UI Form Submit: Chặn double-click với `if (creatingGroup) return;`, disable nút "Tạo nhóm" và hiển thị trạng thái đang xử lý.
+    - Chống xung đột Race Condition: Lọc trùng `_id` trước khi chèn vào `setConversations` ở cả REST handler và Socket event `conversation:new`.
+  - **Checkpoint B: Tinh chỉnh bố cục Thanh tiêu đề hội thoại (Chat Header Layout)**:
+    - Bố cục flex 2 hàng/cột với `min-width: 0`, `truncate` tên nhóm/người dùng và `whitespace-nowrap` trạng thái online/offline, loại bỏ hoàn toàn tình trạng vỡ layout hoặc tràn màn hình trên mobile.
+    - Nút bấm công cụ linh hoạt: Thu gọn văn bản trên màn hình nhỏ (`hidden sm:inline`), hiển thị huy hiệu `BellOff` khi cuộc trò chuyện bị tắt thông báo.
+    - Hỗ trợ click vào avatar/tên hoặc nút "Thông tin" để mở bảng chi tiết cuộc trò chuyện.
+  - **Checkpoint C: Tích hợp hoàn thiện Bảng chi tiết cuộc trò chuyện (`GroupDetailsSidebar.jsx`)**:
+    - Hiển thị linh hoạt: Drawer trượt phủ mờ trên di động và Sidebar cố định cạnh phải (`lg:static lg:w-80 xl:w-96`) trên máy tính.
+    - Đổi tên nhóm và thay đổi ảnh đại diện nhóm trực tiếp từ tệp máy tính (xem trước trước khi lưu).
+    - Quản lý thành viên (chỉ định Admin, thêm bạn bè, xóa thành viên, rời khỏi nhóm).
+    - Kho phương tiện & tệp tin đã chia sẻ: Xem ảnh thumbnail sắc nét, phóng to/thu nhỏ với Lightbox, tải xuống an toàn, phân trang tự động.
+    - Bật/tắt thông báo cuộc trò chuyện (`conversation:mute-updated`).
+    - Chặn/Bỏ chặn người dùng trong hội thoại 1-1 (`user:block-updated`), hiển thị banner cảnh báo và khóa khung soạn thảo khi bị chặn.
+  - **Kiểm thử tự động hồi quy & tính năng mới**:
+    - Frontend build: `npm --prefix client run build` **PASS** (`811ms`, `0 errors`).
+    - Backend tests: **147/147 PASS (100%)**:
+      - `api.test.js`: 33/33 PASS
+      - `socket.test.js`: 24/24 PASS
+      - `advanced-chat.test.js`: 26/26 PASS
+      - `level3-messaging.test.js`: 48/48 PASS
+      - `group-management.test.js`: 16/16 PASS (kiểm thử chống tạo nhóm trùng, mute/unmute, block/unblock, phân quyền và attachments).
+    - Dữ liệu thực tế trên `chatweb_db`: 3 users, 5 conversations, 26 messages bảo toàn nguyên vẹn.
+- [ ] **Hạng mục tiếp theo (Giai đoạn tiếp theo)**:
+  - Tích hợp cuộc gọi thoại & video WebRTC 1-1 vào `ChatApp.jsx` kết nối với `CallOverlay.jsx`.
+
+- [x] **Giai đoạn 9: Tích hợp hoàn thiện Cuộc gọi thoại WebRTC 1-1 (Prompt B)**:
+  - **Checkpoint A: Hoàn thiện Signaling Plane trên Socket.IO (`socketHandler.js`)**:
+    - Bổ sung sự kiện trao đổi độc lập `call:offer` và `call:answer` bên cạnh `call:start` và `call:accept`.
+    - Bảo vệ và xác thực chặt chẽ: Chỉ cho phép gọi 1-1 cá nhân, xác minh quyền thành viên, kiểm tra trạng thái Online, kiểm tra chặn hai chiều (Blocking rules), phát hiện bận (`BUSY` / `ALREADY_IN_CALL`).
+    - Quản lý vòng đời phiên: Sinh `callId` duy nhất, hẹn giờ đổ chuông (35 giây), tự động giải phóng phiên khi ngắt kết nối (`disconnect`).
+  - **Checkpoint B & C: Tích hợp WebRTC Client & Giao diện Gọi thoại (`ChatApp.jsx` + `CallOverlay.jsx`)**:
+    - Máy trạng thái cuộc gọi hoàn chỉnh: `idle`, `ringing`, `connecting`, `connected`, `ended`.
+    - Quản lý luồng âm thanh qua `getUserMedia({ audio: true, video: false })`, bắt lỗi từ chối quyền micro hoặc thiết bị không hỗ trợ.
+    - Quản lý `RTCPeerConnection` với cấu hình máy chủ STUN mặc định (`stun.l.google.com:19302`) và cấu hình TURN an toàn qua biến môi trường `VITE_TURN_URL`.
+    - Cơ chế hàng đợi ứng viên ICE Candidate (`iceCandidateQueueRef`) đảm bảo candidate không bị thất lạc khi đến trước `setRemoteDescription`.
+    - Gắn `remoteStream` vào phần tử audio ẩn (`<audio autoPlay playsInline />`) kèm cơ chế xử lý lỗi chính sách Autoplay (`play().catch(...)`).
+    - Nút "Gọi thoại" trên thanh tiêu đề hội thoại 1-1 và trong `GroupDetailsSidebar`.
+    - Giao diện `CallOverlay`: Popup đổ chuông cuộc gọi đến, toàn màn hình và widget nổi thu nhỏ (`minimized`) ở góc màn hình khi di chuyển giữa các cuộc trò chuyện.
+    - Bật/tắt micro (`call:media-toggle`), đồng hồ đếm thời gian cuộc gọi, hiển thị trạng thái đối phương tắt micro và kết thúc cuộc gọi sạch sẽ (dừng mọi media tracks, đóng peer connection).
+  - **Checkpoint D: Kiểm thử tự động hồi quy & tính năng WebRTC**:
+    - Frontend build: `npm --prefix client run build` **PASS** (`843ms`, `0 errors`).
+    - Bộ kiểm thử tự động WebRTC: `npm --prefix server run test:call` **PASS (31/31)**:
+      - Chặn gọi nhóm, chặn gọi người offline, chặn gọi khi bị block.
+      - Quy trình đổ chuông, từ chối cuộc gọi, chấp nhận cuộc gọi.
+      - Trao đổi SDP Offer, Answer, ICE Candidate hai chiều.
+      - Bật/tắt micro trong cuộc gọi thời gian thực.
+      - Chặn gọi đè khi một trong hai bên đang bận (`BUSY`).
+      - Dọn dẹp phiên tự động khi một bên ngắt kết nối đột ngột.
+    - Toàn bộ các bộ kiểm thử tự động: **178/178 PASS (100%)**:
+      - `api.test.js`: 33/33 PASS
+      - `socket.test.js`: 24/24 PASS
+      - `advanced-chat.test.js`: 26/26 PASS
+      - `level3-messaging.test.js`: 48/48 PASS
+      - `group-management.test.js`: 16/16 PASS
+      - `webrtc-call.test.js`: 31/31 PASS
+    - Bảo toàn toàn vẹn cơ sở dữ liệu `chatweb_db`: 3 users, 5 conversations, 26 messages.
+
+- [x] **Giai đoạn 10: Call History, Duration & Call Again (Đã Hoàn Thành)**:
+  - **Lưu trữ Lịch sử Cuộc gọi trong MongoDB (`Message` collection)**:
+    - Bổ sung schema `callMetadataSchema` chứa các trường: `callId`, `callerId`, `receiverId`, `callType` (`audio`/`video`), `status` (`completed`/`missed`/`rejected`/`cancelled`/`failed`), `startedAt`, `answeredAt`, `endedAt`, `durationSeconds`.
+    - Cập nhật enum loại tin nhắn: `['text', 'image', 'file', 'call']` và nhúng trường `callInfo`.
+    - Tạo partial unique index `{ 'callInfo.callId': 1 }` với `{ unique: true, partialFilterExpression: { 'callInfo.callId': { $type: 'string' } } }` ngăn chặn triệt để bản ghi trùng lặp ở tầng MongoDB.
+  - **Cơ chế tính thời lượng phía máy chủ & Chống trùng lặp (Server Authoritative & Idempotency)**:
+    - Máy chủ tính toán chính xác thời lượng `durationSeconds` dựa trên chênh lệch giữa `endedAt` và `answeredAt`/`connectedAt`. Các trạng thái không kết nối (nhỡ, từ chối, hủy) có thời lượng là 0.
+    - Bộ đệm `finalizedCalls = new Set()` phía Node.js cùng xử lý bắt lỗi trùng lặp `11000` của MongoDB đảm bảo mỗi phiên gọi chỉ tạo DUY NHẤT một tin nhắn lịch sử kể cả khi nhận tín hiệu kết thúc hoặc mất kết nối đồng thời.
+  - **Tự động ghi nhận cho tất cả trạng thái kết thúc (Terminal States)**:
+    - `completed`: Cuộc gọi được chấp nhận và kết thúc bình thường hoặc ngắt kết nối khi đang đàm thoại.
+    - `missed`: Hết thời gian chờ đổ chuông (35 giây) mà người nhận không nghe máy.
+    - `rejected`: Người nhận chủ động từ chối khi đang đổ chuông.
+    - `cancelled`: Người gọi chủ động dập máy/hủy cuộc gọi trước khi đối phương trả lời.
+  - **Đồng bộ thời gian thực & Cập nhật Hội thoại**:
+    - Khi cuộc gọi kết thúc, máy chủ tự động phát sự kiện `message:new` và `conversation:updated` tới phòng trò chuyện cũng như các socket cá nhân của hai bên.
+    - Cập nhật `lastMessageId` và `lastMessageAt` của `Conversation`.
+    - Hiển thị preview trên thanh bên: `📞 Cuộc gọi thoại` hoặc `📞 Cuộc gọi nhỡ`.
+  - **Giao diện thẻ lịch sử cuộc gọi `CallMessageCard`**:
+    - Thẻ tin nhắn hiển thị biểu tượng điện thoại đổi màu theo trạng thái (xanh lá cây cho cuộc gọi thành công, đỏ/hồng cho cuộc gọi nhỡ/từ chối).
+    - Hiển thị rõ ràng hướng cuộc gọi ("Cuộc gọi đi" / "Cuộc gọi đến"), trạng thái, thời lượng tiếng Việt và mốc thời gian.
+    - Nút "Gọi lại" (Call again) tích hợp sẵn, khởi tạo cuộc gọi thoại mới tức thì khi bấm, tự động vô hiệu hóa khi đang có cuộc gọi khác hoặc đang bị chặn.
+  - **Kiểm thử tự động & Tính toàn vẹn**:
+    - Frontend build: `npm --prefix client run build` **PASS** (`710ms`, `0 errors`).
+    - Bộ kiểm thử mới: `npm --prefix server run test:call-history` **PASS (32/32)**.
+    - Toàn bộ các bộ kiểm thử backend: **210/210 PASS (100%)**:
+      - `api.test.js`: 33/33 PASS
+      - `socket.test.js`: 24/24 PASS
+      - `advanced-chat.test.js`: 26/26 PASS
+      - `level3-messaging.test.js`: 48/48 PASS
+      - `group-management.test.js`: 19/19 PASS
+      - `webrtc-call.test.js`: 31/31 PASS
+      - `webrtc-call-history.test.js`: 32/32 PASS
+    - Bảo toàn toàn vẹn cơ sở dữ liệu chính `chatweb_db`.
+
+- [x] **Giai đoạn 11: Tích hợp hoàn thiện Cuộc gọi Video WebRTC 1-1 (Prompt C — Đã Hoàn Thành)**:
+  - **Tái sử dụng Kiến trúc WebRTC & Signaling hiện có**:
+    - Hợp nhất luồng khởi tạo cuộc gọi `handleStartCall(callType)` hỗ trợ cả `voice` và `video` trên cùng một hạ tầng `RTCPeerConnection` và Socket.IO.
+    - Yêu cầu quyền truy cập cả Camera và Micro (`getUserMedia({ audio: true, video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } })`) cho cuộc gọi video, xử lý thông báo lỗi tiếng Việt rõ ràng khi người dùng từ chối quyền hoặc thiếu thiết bị.
+    - Lắng nghe sự kiện `track.onended` trên cả video và audio tracks để tự động cập nhật trạng thái nếu thiết bị phần cứng bị ngắt kết nối giữa chừng.
+    - Đồng bộ độc lập trạng thái bật/tắt Micro (`isAudioMuted`) và bật/tắt Camera (`isVideoOff`) qua sự kiện `call:media-toggle`.
+  - **Nâng cấp Giao diện Video Call (`CallOverlay.jsx`)**:
+    - Khung hình video của đối phương hiển thị làm màn hình chính (`playsInline`, `autoPlay`), tự động chuyển sang giao diện dự phòng với Avatar và nhãn `"Người dùng đã tắt camera"` khi đối phương tắt camera.
+    - Khung hình camera bản thân dạng Picture-in-Picture (PiP) tắt tiếng (`muted` chống vọng âm), hỗ trợ kéo thả tự do bằng chuột/cảm ứng (`Pointer Events`) hoặc bấm nút chuyển nhanh qua 4 góc màn hình.
+    - Hiển thị chỉ báo trạng thái kết nối thực tế (`Đang kết nối...`, `Kết nối ổn định`, `Đang khôi phục kết nối...`) dựa trên `iceConnectionState`.
+    - Hỗ trợ thu nhỏ thành widget nổi có video mini khi người dùng chuyển sang xem tin nhắn văn bản.
+  - **Lịch sử Cuộc gọi Video & Gọi lại (`CallMessageCard.jsx`)**:
+    - Lưu lịch sử cuộc gọi video với `callInfo.callType: 'video'`, hiển thị `"Cuộc gọi video"` hoặc `"Cuộc gọi video nhỡ"`, xem trước ở thanh bên với biểu tượng `📹`.
+    - Nút **"Gọi lại"** trên thẻ cuộc gọi video tự động khởi tạo một **cuộc gọi video mới**, trong khi nút **"Gọi lại"** trên thẻ cuộc gọi thoại vẫn khởi tạo cuộc gọi thoại.
+  - **Kiểm thử tự động & Build**:
+    - Frontend build: `npm --prefix client run build` **PASS** (`649ms`, `0 errors`).
+    - Bộ kiểm thử lịch sử cuộc gọi & video call: `npm --prefix server run test:call-history` **PASS (42/42)**.
+    - Tổng số kiểm thử tự động toàn hệ thống: **220/220 PASS (100%)**.
+
+- [x] **Giai đoạn 12: Khắc phục triệt để Lỗi Trùng lặp Lịch sử Cuộc gọi & Sai Trạng thái (Critical Fix — Đã Hoàn Thành)**:
+  - **Xác định 4 nguyên nhân gốc rễ (Root Causes)**:
+    1. **Lỗi so sánh `null === null` trong `handleNewMessage` (`client/src/pages/ChatApp.jsx`)**: Biểu thức `m.clientTempId === message.clientTempId || m._id === message._id` không kiểm tra `Boolean(message.clientTempId)`. Vì tin nhắn cuộc gọi (và tin nhắn tải từ DB) có `clientTempId: null`, phép so sánh `null === null` trả về `true` cho mọi phần tử trong `messages`, khiến sự kiện `message:new` thứ hai ghi đè toàn bộ các thẻ tin nhắn/cuộc gọi trước đó trong React state thành bản sao của cuộc gọi mới nhất (hoặc biến cuộc gọi `completed` trước đó thành `rejected` khi có cuộc gọi bị từ chối sau đó).
+    2. **Phát sự kiện `message:new` 3 lần riêng biệt trong `recordCallHistoryMessage` (`server/src/socket/socketHandler.js`)**: Gọi rời rạc `io.to('conversation:...').emit(...)`, `io.to('user:callerId').emit(...)` và `io.to('user:calleeId').emit(...)` khiến mỗi người dùng đang mở cuộc trò chuyện nhận 2 sự kiện `message:new` liên tiếp cho cùng 1 bản ghi. Đã gộp thành chuỗi `io.to(...).to(...).to(...).emit('message:new', ...)` để Socket.IO tự động khử trùng lặp trên từng socket.
+    3. **Khóa phần cứng Webcam khi thử nghiệm 2 trình duyệt trên cùng 1 máy tính (`client/src/pages/ChatApp.jsx`)**: Khi trình duyệt A giữ webcam, trình duyệt B bấm "Chấp nhận" gọi `getUserMedia({ audio: true, video: ... })` bị lỗi `NotReadableError` và tự động bắn `call:reject`, làm cuộc gọi video bị ghi nhận là `rejected`. Đã bổ sung cơ chế tự động chuyển tiếp (fallback) sang `{ audio: true, video: false }` kèm `isVideoOff: true` khi camera bận hoặc không khả dụng.
+    4. **Đua sự kiện (Race Condition) khi cúp máy và tính bất biến của trạng thái kết thúc**: Bổ sung sự kiện `call:connected`, khóa `isEndingCallRef` ở client, và sử dụng truy vấn nguyên tử `Message.findOneAndUpdate({ 'callInfo.callId': session.callId }, { $setOnInsert: ... }, { upsert: true })` ở server để đảm bảo trạng thái cuối (`completed`, `rejected`, `missed`, `cancelled`, `failed`) chỉ được ghi 1 lần duy nhất và không bao giờ bị ghi đè.
+  - **Kiểm thử tự động & Build**:
+    - Frontend build: `npm --prefix client run build` **PASS** (`605ms`, `0 errors`).
+    - Bộ kiểm thử lịch sử cuộc gọi mở rộng (11 kịch bản): `npm --prefix server run test:call-history` **PASS (58/58)**.
+    - Toàn bộ 7 bộ kiểm thử tự động Backend: **239/239 PASS (100%)**.
+    - Bảo toàn nguyên vẹn 100% dữ liệu lịch sử trong `chatweb_db` (không tự ý xóa hoặc sửa bất kỳ bản ghi nào).
+
+- [x] **Giai đoạn 13: Refactor Header Actions sang Thanh Icon Điều Hướng Bên Trái (Left Navigation Rail)**:
+  - **Cấu trúc bố cục 4 cột hiện đại trên Desktop (`ChatApp.jsx`)**:
+    1. **Cột 1 — Thanh icon điều hướng dọc mép trái (`nav`, `md:w-16`)**: Chứa Avatar người dùng kèm chấm trạng thái kết nối, nút **Tin nhắn** (kèm badge tổng số tin chưa đọc), **Kết nối bạn bè** (`UserPlus`), **Nhóm trò chuyện** (`Users`), **Đổi giao diện Sáng/Tối** (`ThemeSwitcher` mở menu sang bên phải `placement="right-end"`), **Hồ sơ cá nhân** (`UserIcon`), **Trạng thái hệ thống** (`Activity`), và **Đăng xuất** (`LogOut`).
+    2. **Cột 2 — Danh sách cuộc trò chuyện (`aside`, `md:w-80 lg:w-[340px] xl:w-96`)**:
+       - Phần header người dùng được tinh gọn tối đa với `min-w-0 flex-1` và `truncate` ưu tiên không gian hiển thị rõ tên người dùng, `@username` và trạng thái hoạt động.
+       - Chỉ giữ lại duy nhất nút **"Tạo nhóm"** (`handleOpenNewGroupModal`) bên cạnh tên người dùng; toàn bộ các icon phụ (Theme, Kết nối, Hồ sơ, Hoạt động, Đăng xuất) đã được chuyển sang thanh icon dọc bên trái.
+       - Ô tìm kiếm cuộc trò chuyện được mở rộng toàn chiều ngang (`w-full`).
+       - Trên màn hình di động (`md:hidden`), bổ sung thanh điều hướng đáy (Bottom Navigation Bar) gọn gàng để người dùng mobile vẫn truy cập đầy đủ các chức năng.
+    3. **Cột 3 — Khung trò chuyện chính (`main`, `flex-1 min-w-0`)**: Phần tiêu đề cuộc trò chuyện ưu tiên không gian hiển thị tên cuộc trò chuyện/tên nhóm (`min-w-0 flex-1`, `truncate`), thu gọn nhãn chữ của các nút công cụ ở màn hình nhỏ/trung bình (`hidden xl:inline`) để tên không bao giờ bị chèn ép.
+    4. **Cột 4 — Bảng thông tin chi tiết cuộc trò chuyện (`GroupDetailsSidebar`)**.
+  - **Kiểm thử & Đóng gói**:
+    - Frontend build (`npm --prefix client run build`): **PASS** (`672ms`, `0 errors`).
+
+- [x] **Giai đoạn 14: Kiểm toán Cấu hình Môi trường & Bảo mật Toàn Dự án (Full Project Configuration & Security Audit)**:
+  - **Phase A & B — Quét toàn diện Repository & Lập báo cáo `docs/ENV_AUDIT.md`**:
+    - Phát hiện và lập danh mục đầy đủ 26 vị trí cấu hình môi trường bị hardcode hoặc dùng biểu thức fallback rủi ro trên toàn bộ `server/src/`, `server/scripts/`, `server/test/`, `client/src/`, `client/vite.config.js`, `compose.yaml` và `.gitignore`.
+  - **Phase C & D — Tập trung hóa Cấu hình & Tách biệt 3 Môi trường (`Development` / `Testing` / `Production`)**:
+    - **Backend (`server/src/config/env.js`)**: Kiểm tra nghiêm ngặt `MONGODB_URI`, `MONGODB_TEST_URI`, `PORT`, `CLIENT_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `UPLOAD_DIR`, `CALL_RING_TIMEOUT_MS`. Loại bỏ hoàn toàn fallback URI sang database chính và fallback `JWT_SECRET` yếu. Tự động ẩn mật khẩu (`maskMongoUri`) khi in log. Chặn sử dụng `localhost` hoặc `JWT_SECRET` yếu (< 32 ký tự) khi `NODE_ENV=production`.
+    - **Frontend (`client/src/config/env.js`)**: Tập trung `API_BASE_URL`, `SOCKET_URL`, `BACKEND_ORIGIN`, và `getWebRTCIceServers()` (hỗ trợ `VITE_STUN_URLS`, `VITE_TURN_URL`, `VITE_TURN_USERNAME`, `VITE_TURN_CREDENTIAL`), không fallback sang `localhost` trong bản build production.
+    - **Test Environment (`server/test/testEnv.js`)**: Chuẩn hóa toàn bộ 8 file kiểm thử trong `server/test/` sử dụng `ensureTestDatabaseConnected()` và `listenTestServer()` (cổng động `0` hoặc `TEST_PORT`), tuyệt đối từ chối chạy nếu DB đích là `chatweb_db`.
+    - Cập nhật đầy đủ `server/.env.example`, `server/.env.test.example`, `client/.env.example`, `.gitignore`, `client/.gitignore` và `docs/SETUP.md`.
+  - **Phase E — Bảo vệ an toàn cho Sao lưu & Phục hồi (`backup-local.js`, `restore-data.js`)**:
+    - `restore-data.js` bắt buộc sử dụng biến riêng `MONGODB_RESTORE_URI`, mặc định chạy ở chế độ **Dry-Run (chỉ kiểm tra, không ghi dữ liệu)** trừ khi truyền đồng thời `CONFIRM_RESTORE=YES` và `--execute`.
+  - **Phase G — Quét xác minh lần 2 & Chạy toàn bộ các bộ kiểm thử**:
+    - Frontend build (`npm --prefix client run build`): **PASS** (`750ms`, `0 errors`).
+    - Toàn bộ 8 bộ kiểm thử tự động Backend (`api`, `socket`, `advanced-chat`, `level3-messaging`, `group-management`, `webrtc-call`, `webrtc-call-history`, `docker-two-accounts`): **PASS 100%** trên `chatweb_test_db`.
+    - Kiểm thử chế độ Dry-Run của `restore-data.js` và các chốt chặn bảo mật (`Security Guard`): **PASS 100%**.
+
+- [x] **Giai đoạn 15: Khắc phục triệt để Lỗi Mất Preview Tin nhắn Cuối Cùng Sau Khi Thêm/Xóa Thành Viên Nhóm (Real-time State Synchronization Fix — Đã Hoàn Thành)**:
+  - **Phân tích 3 Nguyên nhân gốc rễ (Root Causes)**:
+    1. **Thiếu populate `lastMessageId` ở Backend trong `addMembers` và `removeMember` (`server/src/controllers/conversation.controller.js`)**:
+       - Trong khi các hàm `getConversations`, `getConversationById` và `updateConversation` đều populate `lastMessageId` kèm `senderId` (`content`, `type`, `attachments`, `createdAt`, `readBy`, `callInfo`), thì `addMembers` (dòng 572) và `removeMember` (dòng 656) chỉ populate `members` và `admins`, hoàn toàn bỏ qua `lastMessageId`.
+       - Hệ quả: Payload phản hồi REST API và dữ liệu phát qua sự kiện Socket.IO (`group:member-added`, `group:member-removed`) mang `lastMessageId` dưới dạng raw ID string hoặc unpopulated ObjectId thay vì đối tượng tin nhắn đầy đủ.
+    2. **Ghi đè trắng toàn bộ trạng thái trong React (`client/src/pages/ChatApp.jsx`)**:
+       - Các hàm `handleGroupMemberAdded` và `handleGroupMemberRemoved` nhận payload từ socket và thực thi `prev.map((c) => (c._id === conversationId ? conversation : c))`.
+       - Hàm `handleConversationUpdatedFromSidebar` nhận `res.conversation` và thực thi `{ ...c, ...updatedConv }`.
+       - Cả hai thao tác này ghi đè đối tượng `lastMessageId` đã populate bằng raw string ID từ backend.
+    3. **Thanh bên render preview dựa vào `lastMsg.content` mà không kiểm tra tính chất populated**:
+       - Tại dòng 2710 của `ChatApp.jsx`: `const lastMsg = conv.lastMessageId;`. Khi `lastMsg` là chuỗi ID, chuỗi ID là truthy trong JavaScript nhưng `lastMsg.content` là `undefined` (render ra chuỗi rỗng trong JSX), khiến dòng preview tin nhắn bên dưới tên nhóm biến mất hoàn toàn và chỉ hiện lại sau khi nhấn F5 tải lại danh sách hội thoại từ `getConversations`.
+  - **Giải pháp xử lý triệt để & kiến trúc đồng bộ an toàn**:
+    1. **Backend (`server/src/controllers/conversation.controller.js`)**:
+       - Bổ sung chuỗi populate hoàn chỉnh cho cả `addMembers` và `removeMember`:
+         ```javascript
+         .populate({
+           path: 'lastMessageId',
+           select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+           populate: { path: 'senderId', select: 'username displayName avatarUrl' }
+         })
+         ```
+       - Đảm bảo cả REST response và Socket.IO events (`group:member-added`, `group:member-removed`) luôn cung cấp đối tượng tin nhắn đầy đủ.
+    2. **Frontend State Reconciliation Helper (`client/src/utils/conversationUtils.js`)**:
+       - Hiện thực hàm `reconcileConversation(existingConv, incomingConv)`:
+         - Kiểm tra tính chất populated của `lastMessageId` trên cả state cũ và đối tượng mới.
+         - Nếu `incoming` là unpopulated raw ID hoặc partial object, tự động bảo toàn đối tượng `lastMessageId` đã populated từ state cũ.
+         - Nếu `incoming` mang tin nhắn mới đã populated, cập nhật lên tin nhắn mới.
+         - Bảo toàn toàn vẹn `unreadCount`, `isMuted`, `blockStatus`, và `lastMessageAt`.
+         - Hỗ trợ linh hoạt khi payload incoming sử dụng `conversationId` thay vì `_id`.
+    3. **Tích hợp đồng bộ trong `ChatApp.jsx`**:
+       - Áp dụng `reconcileConversation` trong `handleConversationUpdated`, `handleGroupMemberAdded`, `handleGroupMemberRemoved`, và `handleConversationUpdatedFromSidebar`.
+       - Kiểm tra an toàn `isLastMsgPopulated` tại thanh bên danh sách hội thoại để không bao giờ bị render rỗng hoặc lỗi giao diện.
+  - **Kiểm thử tự động & Đóng gói**:
+    - Frontend build (`npm --prefix client run build`): **PASS** (`616ms`, `0 errors`).
+    - Bộ kiểm thử Group Management mở rộng (`server/test/group-management.test.js`): Thêm kịch bản kiểm tra bảo toàn `lastMessageId` populated sau khi thêm/xóa thành viên: **PASS 100% (26/26)**.
+    - Bộ kiểm thử đơn vị logic đồng bộ (`server/test/reconcile-conversation.test.js`): Kiểm thử toàn diện 7 kịch bản góc cạnh (raw ID, null, populated mới, unreadCount, isMuted, socket payload): **PASS 100% (15/15)**.
+    - Toàn bộ 9 bộ kiểm thử tự động Backend: **PASS 100% (254/254 assertions)** trên cơ sở dữ liệu kiểm thử cách ly.
+    - Cơ sở dữ liệu chính `chatweb_db` được bảo toàn nguyên vẹn 100%.
+
+- [x] **Giai đoạn 16: Chuẩn hóa Giao diện Thẻ Lịch sử Cuộc gọi Thoại/Video theo Light & Dark Mode Design System (Đã Hoàn Thành)**:
+  - **Phân tích vấn đề & Nguyên nhân gốc rễ**:
+    - Trong Tailwind CSS v4, theo mặc định `dark:` kích hoạt dựa trên `@media (prefers-color-scheme: dark)` của hệ điều hành/trình duyệt thay vì class `.dark` hoặc attribute `[data-theme]`, trừ khi được cấu hình rõ ràng. Do đó, khi máy tính của người dùng bật Windows Dark Theme nhưng ứng dụng ChatWeb chuyển sang Light Mode, class `dark:bg-slate-900` vẫn bị kích hoạt, khiến thẻ cuộc gọi bị ép nền xanh navy đen (#0f172a) không ăn khớp với tông màu sáng dịu và trắng của ứng dụng.
+  - **Giải pháp xử lý & Thiết kế hoàn thiện**:
+    1. **Tailwind CSS v4 Strategy (`client/src/index.css`)**:
+       - Bổ sung `@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));`.
+       - Đảm bảo toàn bộ các class `dark:` trong ứng dụng hoàn toàn tuân theo thuộc tính và class do `ThemeContext` điều khiển, không bao giờ bị ép buộc bởi OS media query khi đang ở Light Mode.
+    2. **Tái thiết kế Thẻ Lịch sử Cuộc gọi (`client/src/components/CallMessageCard.jsx`)**:
+       - **Light Mode**:
+         - Nền thẻ: Trắng tinh tế `#FFFFFF` (`bg-white`).
+         - Viền thẻ: Xanh nhạt `#DBEAFE` (`border-[#DBEAFE]`).
+         - Chữ chính: `#172554` (`text-[#172554]`).
+         - Chữ phụ: `#64748B` (`text-[#64748B]`).
+         - Icon cuộc gọi thành công: Xanh lá dịu mắt `bg-emerald-50 text-emerald-600 border border-emerald-100`.
+         - Icon cuộc gọi nhỡ / từ chối: Đỏ/rose nhẹ nhàng `bg-rose-50 text-rose-500 border border-rose-100`, tiêu đề `text-rose-600`.
+         - Icon cuộc gọi hủy: `bg-slate-50 text-slate-500 border border-slate-200/60`.
+         - Nút **"Gọi lại"**: Tone xanh dương sang trọng `bg-blue-50 text-blue-600 border-blue-200/80 hover:bg-blue-100 hover:text-blue-700 hover:border-blue-300`.
+         - Shadow nhẹ: `shadow-[0_2px_8px_-2px_rgba(23,37,84,0.06)] hover:shadow-[0_4px_16px_-2px_rgba(23,37,84,0.12)]`.
+       - **Dark Mode**:
+         - Nền thẻ: Xanh navy sâu `#111C30` (`dark:bg-[#111C30]`).
+         - Viền thẻ: `#334155` (`dark:border-[#334155]`).
+         - Chữ chính: `#F1F5F9` (`dark:text-[#F1F5F9]`).
+         - Chữ phụ: `#94A3B8` (`dark:text-[#94A3B8]`).
+         - Icon cuộc gọi thành công: `dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800/40`.
+         - Icon cuộc gọi nhỡ / từ chối: `dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800/40`, tiêu đề `dark:text-rose-400`.
+         - Nút **"Gọi lại"**: `dark:bg-blue-950/50 dark:text-blue-400 dark:border-blue-800/50 dark:hover:bg-blue-900/60 dark:hover:text-blue-300`.
+         - Shadow: `dark:shadow-[0_4px_16px_rgba(0,0,0,0.3)] dark:hover:border-slate-600`.
+       - **Responsive & Bố cục**:
+         - Khung thẻ `max-w-[310px] sm:max-w-[350px]` co giãn tự nhiên trong bubble tin nhắn.
+         - Tách chiều cuộc gọi (`Cuộc gọi đi` / `Cuộc gọi đến`) xuống hàng footer cùng thời gian và thời lượng, giúp phần tiêu đề và nút Gọi lại có khoảng trống thoáng đãng, không bao giờ bị đè hoặc tràn màn hình mobile.
+  - **Kiểm thử tự động & Đóng gói**:
+    - Frontend build (`npm --prefix client run build`): **PASS** (`592ms`, `0 errors`).
+    - Linter (`npm --prefix client run lint`): **0 errors**.
+    - Bộ kiểm thử tự động thuộc tính theme thẻ cuộc gọi (`server/test/call-message-card-theme.test.js`): **PASS 100% (15/15 assertions)**.
+    - Bộ kiểm thử lịch sử cuộc gọi WebRTC (`server/test/webrtc-call-history.test.js`): **PASS 100% (58/58 assertions)**.
+    - Cơ sở dữ liệu chính `chatweb_db` bảo toàn nguyên vẹn 100%. Nhánh Git: `feature/group-management-and-calls`.

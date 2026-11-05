@@ -17,8 +17,13 @@ export const chatService = {
     return res.data;
   },
 
-  async createGroupConversation(name, memberIds, avatarUrl) {
-    const res = await api.post('/conversations/group', { name, memberIds, avatarUrl });
+  async createGroupConversation(name, memberIds, avatarUrl, clientRequestId) {
+    const res = await api.post('/conversations/group', {
+      name,
+      memberIds,
+      avatarUrl,
+      clientRequestId,
+    });
     return res.data;
   },
 
@@ -39,6 +44,24 @@ export const chatService = {
 
   async markAsRead(id) {
     const res = await api.post(`/conversations/${id}/read`);
+    return res.data;
+  },
+
+  // Bật / Tắt thông báo cho cuộc trò chuyện
+  async setConversationMute(id, muted) {
+    if (muted) {
+      const res = await api.post(`/conversations/${id}/mute`, { muted: true });
+      return res.data;
+    } else {
+      const res = await api.delete(`/conversations/${id}/mute`);
+      return res.data;
+    }
+  },
+
+  // Lấy danh sách phương tiện (image) hoặc tệp đính kèm (file) đã chia sẻ trong cuộc trò chuyện
+  async getConversationAttachments(id, type = 'image', page = 1, limit = 12) {
+    const params = new URLSearchParams({ type, page, limit });
+    const res = await api.get(`/conversations/${id}/attachments?${params.toString()}`);
     return res.data;
   },
 

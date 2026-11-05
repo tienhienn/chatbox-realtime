@@ -1,6 +1,7 @@
 import { Message } from '../models/Message.js';
 import { Conversation } from '../models/Conversation.js';
 import { isValidObjectId } from '../middleware/validate.js';
+import { checkBlockBetweenUsers } from './user.controller.js';
 
 const ALLOWED_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡'];
 
@@ -53,6 +54,8 @@ export const getMessages = async (req, res, next) => {
       .sort({ createdAt: -1 })
       .limit(limit + 1)
       .populate('senderId', 'username displayName avatarUrl')
+      .populate('callInfo.callerId', 'username displayName avatarUrl')
+      .populate('callInfo.receiverId', 'username displayName avatarUrl')
       .populate({
         path: 'replyTo',
         select: 'content senderId type attachments createdAt deletedForEveryoneAt',
@@ -110,6 +113,30 @@ export const createMessage = async (req, res, next) => {
         success: false,
         message: 'Bạn không có quyền gửi tin nhắn vào cuộc trò chuyện này.',
       });
+    }
+
+    // 1.1 Kiểm tra trạng thái chặn (Blocking) đối với cuộc trò chuyện 1-1
+    if (conversation.type === 'private') {
+      const otherMemberId = conversation.members.find(
+        (m) => m.toString() !== req.user._id.toString()
+      );
+      if (otherMemberId) {
+        const blockStatus = await checkBlockBetweenUsers(req.user._id, otherMemberId);
+        if (blockStatus.isBlockedByA) {
+          return res.status(403).json({
+            success: false,
+            code: 'BLOCKED_BY_ME',
+            message: 'Bạn đã chặn người dùng này. Hãy bỏ chặn để tiếp tục nhắn tin.',
+          });
+        }
+        if (blockStatus.isBlockedByB) {
+          return res.status(403).json({
+            success: false,
+            code: 'BLOCKED_BY_OTHER',
+            message: 'Bạn không thể gửi tin nhắn cho người dùng này do cài đặt chặn.',
+          });
+        }
+      }
     }
 
     // 2. Cơ chế chống lưu trùng khi client retry (Idempotency check qua clientTempId)
@@ -640,11 +667,6 @@ export const searchMessages = async (req, res, next) => {
     // Escape regex an toàn chống injection
     const escapedQuery = q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-    // Điều kiện tìm kiếm:
-    // - Thuộc cùng conversation
-    // - Không bị thu hồi đối với mọi người
-    // - Không bị người dùng hiện tại xóa ở phía họ
-    // - Khớp từ khóa (không phân biệt chữ hoa thường)
     const filter = {
       conversationId,
       deletedForEveryoneAt: null,
@@ -658,6 +680,8 @@ export const searchMessages = async (req, res, next) => {
       .skip((page - 1) * limit)
       .limit(limit)
       .populate('senderId', 'username displayName avatarUrl')
+      .populate('callInfo.callerId', 'username displayName avatarUrl')
+      .populate('callInfo.receiverId', 'username displayName avatarUrl')
       .populate({
         path: 'replyTo',
         select: 'content senderId type attachments createdAt deletedForEveryoneAt',

@@ -7,6 +7,10 @@ import { socket } from '../services/socket';
 import Avatar from '../components/Avatar';
 import ThemeSwitcher from '../components/ThemeSwitcher';
 import ConfirmDialog from '../components/ConfirmDialog';
+import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
+import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
+import CallMessageCard from '../components/CallMessageCard';
+import { reconcileConversation } from '../utils/conversationUtils';
 import {
   resolveMediaUrl,
   isImageAttachment,
@@ -15,6 +19,7 @@ import {
   formatSidebarTimeVN,
   formatDateSeparatorVN,
   formatLastSeenVN,
+  formatCallDurationVN,
   isSameCalendarDay,
 } from '../utils/formatters';
 import {
@@ -51,6 +56,11 @@ import {
   CornerDownRight,
   CheckCircle2,
   AlertCircle,
+  BellOff,
+  Ban,
+  Phone,
+  PhoneOff,
+  Video,
 } from 'lucide-react';
 
 const COMMON_EMOJIS = [
@@ -65,6 +75,44 @@ function getFileExtensionBadge(filename = '') {
   const idx = filename.lastIndexOf('.');
   if (idx === -1) return 'FILE';
   return filename.slice(idx + 1).toUpperCase().slice(0, 5) || 'FILE';
+}
+
+/**
+ * Khử trùng lặp danh sách tin nhắn theo _id, callInfo.callId (cho tin nhắn cuộc gọi),
+ * và clientTempId (chỉ khi clientTempId là chuỗi hợp lệ khác rỗng), đồng thời sắp xếp tăng dần theo createdAt.
+ */
+function deduplicateAndSortMessages(messageList = []) {
+  const seenIds = new Set();
+  const seenCallIds = new Set();
+  const seenTempIds = new Set();
+  const result = [];
+
+  for (const msg of messageList) {
+    if (!msg) continue;
+    const idStr = msg._id ? String(msg._id) : '';
+    const callIdStr =
+      msg.type === 'call' && msg.callInfo?.callId ? String(msg.callInfo.callId) : '';
+    const tempIdStr =
+      typeof msg.clientTempId === 'string' && msg.clientTempId.trim().length > 0
+        ? msg.clientTempId.trim()
+        : '';
+
+    if (idStr && seenIds.has(idStr)) continue;
+    if (callIdStr && seenCallIds.has(callIdStr)) continue;
+    if (tempIdStr && seenTempIds.has(tempIdStr)) continue;
+
+    if (idStr) seenIds.add(idStr);
+    if (callIdStr) seenCallIds.add(callIdStr);
+    if (tempIdStr) seenTempIds.add(tempIdStr);
+
+    result.push(msg);
+  }
+
+  return result.sort((a, b) => {
+    const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return timeA - timeB;
+  });
 }
 
 export default function ChatApp() {
@@ -146,12 +194,40 @@ export default function ChatApp() {
   const [groupName, setGroupName] = useState('');
   const [selectedMembers, setSelectedMembers] = useState([]);
   const [creatingGroup, setCreatingGroup] = useState(false);
+  const groupRequestIdRef = useRef(null);
 
-  // Quản lý thành viên nhóm
+  const handleOpenNewGroupModal = () => {
+    groupRequestIdRef.current = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    setShowNewGroupModal(true);
+  };
+
+  const handleCloseNewGroupModal = () => {
+    setShowNewGroupModal(false);
+    groupRequestIdRef.current = null;
+  };
+
+  // Quản lý thành viên & Bảng chi tiết cuộc trò chuyện (Right Sidebar)
   const [showGroupModal, setShowGroupModal] = useState(false);
+  const [showDetailsSidebar, setShowDetailsSidebar] = useState(false);
+  const [sidebarRefreshTrigger, setSidebarRefreshTrigger] = useState(0);
   const [groupSearchQuery, setGroupSearchQuery] = useState('');
   const [groupSearchResults, setGroupSearchResults] = useState([]);
   const [isAddingMember, setIsAddingMember] = useState(false);
+
+  // Cuộc gọi thoại WebRTC 1-1
+  const [callState, setCallState] = useState(null);
+  const [localStream, setLocalStream] = useState(null);
+  const [remoteStream, setRemoteStream] = useState(null);
+
+  const pcRef = useRef(null);
+  const localStreamRef = useRef(null);
+  const remoteStreamRef = useRef(null);
+  const currentCallIdRef = useRef(null);
+  const callStateRef = useRef(null);
+  callStateRef.current = callState;
+  const iceCandidateQueueRef = useRef([]);
+  const isEndingCallRef = useRef(false);
+  const callConnectedEmittedRef = useRef(false);
 
   // Thông báo nổi (Toasts)
   const [toasts, setToasts] = useState([]);
@@ -205,6 +281,7 @@ export default function ChatApp() {
         if (showEmojiPicker) setShowEmojiPicker(false);
         if (showSearchMessagesModal) setShowSearchMessagesModal(false);
         if (showGroupModal) setShowGroupModal(false);
+        if (showDetailsSidebar) setShowDetailsSidebar(false);
         if (showSearchModal) setShowSearchModal(false);
         if (showNewGroupModal) setShowNewGroupModal(false);
       }
@@ -218,6 +295,7 @@ export default function ChatApp() {
     showEmojiPicker,
     showSearchMessagesModal,
     showGroupModal,
+    showDetailsSidebar,
     showSearchModal,
     showNewGroupModal,
   ]);
@@ -233,7 +311,9 @@ export default function ChatApp() {
         socket.emit('conversation:join', { conversationId: currentConv._id });
         chatService.getMessages(currentConv._id, { limit: 30 }).then((res) => {
           if (res.success) {
-            setMessages(res.messages.map((m) => ({ ...m, status: 'sent' })));
+            setMessages(
+              deduplicateAndSortMessages(res.messages.map((m) => ({ ...m, status: 'sent' })))
+            );
             setHasMoreMessages(res.hasMore);
             setNextCursor(res.nextCursor);
           }
@@ -241,7 +321,13 @@ export default function ChatApp() {
       }
     };
 
-    const handleDisconnect = () => setSocketStatus('disconnected');
+    const handleDisconnect = () => {
+      setSocketStatus('disconnected');
+      if (callStateRef.current) {
+        cleanupCallSessionState();
+        showToast('Cuộc gọi kết thúc do mất kết nối mạng.', 'warning');
+      }
+    };
     const handleConnectError = () => setSocketStatus('disconnected');
 
     socket.on('connect', handleConnect);
@@ -312,24 +398,71 @@ export default function ChatApp() {
 
       if (currentConv && currentConv._id === conversationId) {
         setMessages((prev) => {
-          const isExist = prev.some(
-            (m) =>
-              (m._id && m._id === message._id) ||
-              (message.clientTempId && m.clientTempId === message.clientTempId)
-          );
+          const msgTempId =
+            typeof message.clientTempId === 'string' && message.clientTempId.trim().length > 0
+              ? message.clientTempId.trim()
+              : null;
+          const msgId = message._id ? String(message._id) : null;
+          const msgCallId =
+            message.type === 'call' && message.callInfo?.callId
+              ? String(message.callInfo.callId)
+              : null;
+
+          const isExist = prev.some((m) => {
+            if (msgId && m._id && String(m._id) === msgId) return true;
+            if (
+              msgTempId &&
+              typeof m.clientTempId === 'string' &&
+              m.clientTempId.trim() === msgTempId
+            ) {
+              return true;
+            }
+            if (
+              msgCallId &&
+              m.type === 'call' &&
+              m.callInfo?.callId &&
+              String(m.callInfo.callId) === msgCallId
+            ) {
+              return true;
+            }
+            return false;
+          });
+
           if (isExist) {
-            return prev.map((m) =>
-              m.clientTempId === message.clientTempId || m._id === message._id
-                ? { ...message, status: 'sent' }
-                : m
+            return deduplicateAndSortMessages(
+              prev.map((m) => {
+                const matchById = msgId && m._id && String(m._id) === msgId;
+                const matchByTempId =
+                  msgTempId &&
+                  typeof m.clientTempId === 'string' &&
+                  m.clientTempId.trim() === msgTempId;
+                const matchByCallId =
+                  msgCallId &&
+                  m.type === 'call' &&
+                  m.callInfo?.callId &&
+                  String(m.callInfo.callId) === msgCallId;
+
+                if (matchById || matchByTempId || matchByCallId) {
+                  // Với bản ghi lịch sử cuộc gọi đã ở trạng thái cuối, bảo toàn trạng thái bất biến
+                  if (m.type === 'call' && m.callInfo?.status) {
+                    return m;
+                  }
+                  return { ...message, status: 'sent' };
+                }
+                return m;
+              })
             );
           }
-          return [...prev, { ...message, status: 'sent' }];
+          return deduplicateAndSortMessages([...prev, { ...message, status: 'sent' }]);
         });
 
         if (message.senderId?._id !== user?._id && message.senderId !== user?._id) {
           socket.emit('message:read', { conversationId });
-          chatService.markAsRead(conversationId).catch(() => {});
+          chatService.markAsRead(conversationId).catch(() => { });
+        }
+
+        if (message.attachments && message.attachments.length > 0) {
+          setSidebarRefreshTrigger((v) => v + 1);
         }
 
         setTimeout(() => scrollToBottom(true), 60);
@@ -395,11 +528,11 @@ export default function ChatApp() {
           prev.map((m) =>
             m._id === messageId
               ? {
-                  ...m,
-                  content: 'Tin nhắn đã được thu hồi',
-                  deletedForEveryoneAt,
-                  attachments: [],
-                }
+                ...m,
+                content: 'Tin nhắn đã được thu hồi',
+                deletedForEveryoneAt,
+                attachments: [],
+              }
               : m
           )
         );
@@ -408,14 +541,14 @@ export default function ChatApp() {
         prev.map((c) =>
           c.lastMessageId && (c.lastMessageId._id || c.lastMessageId) === messageId
             ? {
-                ...c,
-                lastMessageId: {
-                  ...c.lastMessageId,
-                  content: 'Tin nhắn đã được thu hồi',
-                  deletedForEveryoneAt,
-                  attachments: [],
-                },
-              }
+              ...c,
+              lastMessageId: {
+                ...c.lastMessageId,
+                content: 'Tin nhắn đã được thu hồi',
+                deletedForEveryoneAt,
+                attachments: [],
+              },
+            }
             : c
         )
       );
@@ -444,34 +577,42 @@ export default function ChatApp() {
     };
 
     const handleConversationUpdated = (updatedConv) => {
+      const convId = updatedConv.conversationId || updatedConv._id;
       setConversations((prev) =>
         prev.map((c) =>
-          c._id === updatedConv.conversationId || c._id === updatedConv._id
-            ? { ...c, ...updatedConv }
+          c._id === convId
+            ? reconcileConversation(c, updatedConv)
             : c
         )
       );
-      if (activeConversationRef.current?._id === updatedConv._id) {
-        setActiveConversation((prev) => ({ ...prev, ...updatedConv }));
+      if (
+        activeConversationRef.current?._id === updatedConv._id ||
+        activeConversationRef.current?._id === updatedConv.conversationId
+      ) {
+        setActiveConversation((prev) => reconcileConversation(prev, updatedConv));
       }
     };
 
     const handleGroupMemberAdded = ({ conversationId, conversation }) => {
       setConversations((prev) =>
-        prev.map((c) => (c._id === conversationId ? conversation : c))
+        prev.map((c) =>
+          c._id === conversationId ? reconcileConversation(c, conversation) : c
+        )
       );
       if (activeConversationRef.current?._id === conversationId) {
-        setActiveConversation(conversation);
+        setActiveConversation((prev) => reconcileConversation(prev, conversation));
         showToast('Thành viên mới đã được thêm vào nhóm.', 'info');
       }
     };
 
     const handleGroupMemberRemoved = ({ conversationId, conversation }) => {
       setConversations((prev) =>
-        prev.map((c) => (c._id === conversationId ? conversation : c))
+        prev.map((c) =>
+          c._id === conversationId ? reconcileConversation(c, conversation) : c
+        )
       );
       if (activeConversationRef.current?._id === conversationId) {
-        setActiveConversation(conversation);
+        setActiveConversation((prev) => reconcileConversation(prev, conversation));
       }
     };
 
@@ -510,13 +651,13 @@ export default function ChatApp() {
         prev.map((msg) =>
           (msg.senderId?._id || msg.senderId)?.toString() === userId.toString()
             ? {
-                ...msg,
-                senderId: {
-                  ...msg.senderId,
-                  displayName,
-                  avatarUrl,
-                },
-              }
+              ...msg,
+              senderId: {
+                ...msg.senderId,
+                displayName,
+                avatarUrl,
+              },
+            }
             : msg
         )
       );
@@ -547,6 +688,53 @@ export default function ChatApp() {
       });
     };
 
+    const handleConversationMuteUpdated = ({ conversationId, isMuted }) => {
+      setConversations((prev) =>
+        prev.map((c) => (c._id === conversationId ? { ...c, isMuted } : c))
+      );
+      if (activeConversationRef.current?._id === conversationId) {
+        setActiveConversation((prev) => ({ ...prev, isMuted }));
+      }
+    };
+
+    const handleUserBlockUpdated = ({ targetUserId, isBlocked, blockedByMe }) => {
+      const currentConv = activeConversationRef.current;
+      if (currentConv && currentConv.type === 'private') {
+        const otherMember = currentConv.members?.find(
+          (m) => (m._id || m).toString() === targetUserId.toString()
+        );
+        if (otherMember) {
+          setActiveConversation((prev) => ({
+            ...prev,
+            blockStatus: {
+              isBlocked,
+              isBlockedByMe: blockedByMe,
+              isBlockedByOther: !blockedByMe && isBlocked,
+              reason: isBlocked ? (blockedByMe ? 'BLOCKED_BY_ME' : 'BLOCKED_BY_OTHER') : null,
+            },
+          }));
+        }
+      }
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.type !== 'private') return c;
+          const other = c.members?.find(
+            (m) => (m._id || m).toString() === targetUserId.toString()
+          );
+          if (!other) return c;
+          return {
+            ...c,
+            blockStatus: {
+              isBlocked,
+              isBlockedByMe: blockedByMe,
+              isBlockedByOther: !blockedByMe && isBlocked,
+              reason: isBlocked ? (blockedByMe ? 'BLOCKED_BY_ME' : 'BLOCKED_BY_OTHER') : null,
+            },
+          };
+        })
+      );
+    };
+
     socket.on('users:online', handleUsersOnline);
     socket.on('user:status', handleUserStatus);
     socket.on('message:new', handleNewMessage);
@@ -558,6 +746,8 @@ export default function ChatApp() {
     socket.on('message:updated', handleMessageUpdated);
     socket.on('conversation:new', handleConversationNew);
     socket.on('conversation:updated', handleConversationUpdated);
+    socket.on('conversation:mute-updated', handleConversationMuteUpdated);
+    socket.on('user:block-updated', handleUserBlockUpdated);
     socket.on('group:member-added', handleGroupMemberAdded);
     socket.on('group:member-removed', handleGroupMemberRemoved);
     socket.on('group:removed-you', handleGroupRemovedYou);
@@ -576,6 +766,8 @@ export default function ChatApp() {
       socket.off('message:updated', handleMessageUpdated);
       socket.off('conversation:new', handleConversationNew);
       socket.off('conversation:updated', handleConversationUpdated);
+      socket.off('conversation:mute-updated', handleConversationMuteUpdated);
+      socket.off('user:block-updated', handleUserBlockUpdated);
       socket.off('group:member-added', handleGroupMemberAdded);
       socket.off('group:member-removed', handleGroupMemberRemoved);
       socket.off('group:removed-you', handleGroupRemovedYou);
@@ -650,8 +842,858 @@ export default function ChatApp() {
       prev.map((c) => (c._id === conv._id ? { ...c, unreadCount: 0 } : c))
     );
     socket.emit('message:read', { conversationId: conv._id });
-    chatService.markAsRead(conv._id).catch(() => {});
+    chatService.markAsRead(conv._id).catch(() => { });
   };
+
+  const handleLeaveGroupSuccess = (conversationId) => {
+    setConversations((prev) => prev.filter((c) => c._id !== conversationId));
+    if (activeConversation?._id === conversationId) {
+      setActiveConversation(null);
+      setShowMobileChat(false);
+      setShowDetailsSidebar(false);
+    }
+    showToast('Bạn đã rời khỏi nhóm trò chuyện.', 'info');
+  };
+
+  const handleConversationUpdatedFromSidebar = (updatedConv) => {
+    const convId = updatedConv._id || updatedConv.conversationId;
+    setActiveConversation((prev) => reconcileConversation(prev, updatedConv));
+    setConversations((prev) =>
+      prev.map((c) =>
+        c._id === convId
+          ? reconcileConversation(c, updatedConv)
+          : c
+      )
+    );
+  };
+
+  const handleToggleBlockUser = async (targetUserParam, isCurrentlyBlocked) => {
+    const target =
+      targetUserParam ||
+      (activeConversation?.members || []).find(
+        (m) => (m._id || m).toString() !== user?._id?.toString()
+      );
+    if (!target) return;
+    const targetId = (target._id || target).toString();
+    const isBlocked =
+      typeof isCurrentlyBlocked === 'boolean'
+        ? isCurrentlyBlocked
+        : Boolean(activeConversation?.blockStatus?.isBlockedByMe);
+
+    if (isBlocked) {
+      try {
+        const res = await authService.unblockUser(targetId);
+        if (res.success) {
+          showToast(`Đã bỏ chặn ${target.displayName || 'người dùng'}.`, 'success');
+          setActiveConversation((prev) =>
+            prev
+              ? {
+                ...prev,
+                blockStatus: {
+                  isBlocked: false,
+                  isBlockedByMe: false,
+                  isBlockedByOther: false,
+                  reason: null,
+                },
+              }
+              : null
+          );
+          setConversations((prev) =>
+            prev.map((c) =>
+              c._id === activeConversation?._id
+                ? {
+                  ...c,
+                  blockStatus: {
+                    isBlocked: false,
+                    isBlockedByMe: false,
+                    isBlockedByOther: false,
+                    reason: null,
+                  },
+                }
+                : c
+            )
+          );
+        }
+      } catch (err) {
+        showToast(err.response?.data?.message || 'Không thể bỏ chặn người dùng.', 'error');
+      }
+    } else {
+      setConfirmDialog({
+        open: true,
+        title: `Chặn ${target.displayName || 'người dùng'}?`,
+        description:
+          'Bạn và người này sẽ không thể gửi tin nhắn cho nhau cho đến khi được bỏ chặn.',
+        confirmText: 'Chặn người dùng',
+        variant: 'danger',
+        onConfirm: async () => {
+          setConfirmDialog((prev) => ({ ...prev, open: false }));
+          try {
+            const res = await authService.blockUser(targetId);
+            if (res.success) {
+              showToast(`Đã chặn ${target.displayName || 'người dùng'}.`, 'info');
+              setActiveConversation((prev) =>
+                prev
+                  ? {
+                    ...prev,
+                    blockStatus: {
+                      isBlocked: true,
+                      isBlockedByMe: true,
+                      isBlockedByOther: false,
+                      reason: 'BLOCKED_BY_ME',
+                    },
+                  }
+                  : null
+              );
+              setConversations((prev) =>
+                prev.map((c) =>
+                  c._id === activeConversation?._id
+                    ? {
+                      ...c,
+                      blockStatus: {
+                        isBlocked: true,
+                        isBlockedByMe: true,
+                        isBlockedByOther: false,
+                        reason: 'BLOCKED_BY_ME',
+                      },
+                    }
+                    : c
+                )
+              );
+            }
+          } catch (err) {
+            showToast(err.response?.data?.message || 'Không thể chặn người dùng.', 'error');
+          }
+        },
+      });
+    }
+  };
+
+  // -------------------------------------------------------------
+  // WebRTC 1-1 Audio Call Handlers & Lifecycle
+  // -------------------------------------------------------------
+  const cleanupCallSessionState = useCallback(() => {
+    if (localStreamRef.current) {
+      try {
+        localStreamRef.current.getTracks().forEach((track) => track.stop());
+      } catch (_) { }
+      localStreamRef.current = null;
+    }
+    setLocalStream(null);
+
+    remoteStreamRef.current = null;
+    setRemoteStream(null);
+
+    if (pcRef.current) {
+      try {
+        pcRef.current.onicecandidate = null;
+        pcRef.current.ontrack = null;
+        pcRef.current.onconnectionstatechange = null;
+        pcRef.current.oniceconnectionstatechange = null;
+        pcRef.current.close();
+      } catch (_) { }
+      pcRef.current = null;
+    }
+
+    iceCandidateQueueRef.current = [];
+    currentCallIdRef.current = null;
+    isEndingCallRef.current = false;
+    callConnectedEmittedRef.current = false;
+    setCallState(null);
+  }, []);
+
+  const drainIceCandidateQueue = useCallback(async (pc) => {
+    if (!pc || !pc.remoteDescription) return;
+    while (iceCandidateQueueRef.current.length > 0) {
+      const candidate = iceCandidateQueueRef.current.shift();
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (err) {
+        console.warn('[WebRTC] Error adding queued ICE candidate:', err);
+      }
+    }
+  }, []);
+
+  const handleEndCall = useCallback(
+    (reason = 'Cuộc gọi đã kết thúc.', isFailure = false) => {
+      if (isEndingCallRef.current) return;
+      isEndingCallRef.current = true;
+      const callId = currentCallIdRef.current || callStateRef.current?.callId;
+      if (callId) {
+        socket.emit('call:end', { callId, reason, failed: Boolean(isFailure) });
+      }
+      cleanupCallSessionState();
+    },
+    [cleanupCallSessionState]
+  );
+
+  const createPeerConnection = useCallback(
+    (callId) => {
+      if (pcRef.current) {
+        try {
+          pcRef.current.close();
+        } catch (_) { }
+        pcRef.current = null;
+      }
+
+      const pc = new RTCPeerConnection({
+        iceServers: getWebRTCIceServers(),
+      });
+
+      pc.onicecandidate = (event) => {
+        const activeId = currentCallIdRef.current || callId;
+        if (event.candidate && activeId) {
+          socket.emit('call:ice-candidate', {
+            callId: activeId,
+            candidate: event.candidate,
+          });
+        }
+      };
+
+      pc.ontrack = (event) => {
+        if (event.streams && event.streams[0]) {
+          remoteStreamRef.current = event.streams[0];
+          setRemoteStream(event.streams[0]);
+        } else if (event.track) {
+          const stream = remoteStreamRef.current || new MediaStream();
+          stream.addTrack(event.track);
+          remoteStreamRef.current = stream;
+          setRemoteStream(stream);
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        const state = pc.connectionState;
+        if (state === 'connected') {
+          const activeId = currentCallIdRef.current || callId;
+          if (activeId && !callConnectedEmittedRef.current) {
+            callConnectedEmittedRef.current = true;
+            socket.emit('call:connected', { callId: activeId });
+          }
+          setCallState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'connected',
+                  connectedAt: prev.connectedAt || Date.now(),
+                  iceConnectionState: 'connected',
+                }
+              : null
+          );
+        } else if (state === 'failed') {
+          showToast('Kết nối cuộc gọi thất bại do lỗi mạng.', 'error');
+          handleEndCall('Kết nối WebRTC thất bại.', true);
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        const iceState = pc.iceConnectionState;
+        if (iceState === 'connected' || iceState === 'completed') {
+          const activeId = currentCallIdRef.current || callId;
+          if (activeId && !callConnectedEmittedRef.current) {
+            callConnectedEmittedRef.current = true;
+            socket.emit('call:connected', { callId: activeId });
+          }
+          setCallState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'connected',
+                  connectedAt: prev.connectedAt || Date.now(),
+                  iceConnectionState: iceState,
+                }
+              : null
+          );
+        } else if (iceState === 'disconnected' || iceState === 'checking') {
+          setCallState((prev) =>
+            prev ? { ...prev, iceConnectionState: iceState } : null
+          );
+        } else if (iceState === 'failed') {
+          showToast('Không thể kết nối ICE tới đối phương.', 'error');
+          handleEndCall('Kết nối ICE thất bại.', true);
+        }
+      };
+
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((track) => {
+          pc.addTrack(track, localStreamRef.current);
+        });
+      }
+
+      pcRef.current = pc;
+      return pc;
+    },
+    [handleEndCall, showToast]
+  );
+
+  // Gắn sự kiện lắng nghe khi thiết bị phần cứng (camera/micro) bị ngắt đột ngột
+  const attachTrackEndedListeners = useCallback((stream) => {
+    if (!stream) return;
+    stream.getVideoTracks().forEach((track) => {
+      track.onended = () => {
+        setCallState((prev) => (prev ? { ...prev, isVideoOff: true } : null));
+        const activeId = currentCallIdRef.current || callStateRef.current?.callId;
+        if (activeId) {
+          socket.emit('call:media-toggle', { callId: activeId, isVideoOff: true });
+        }
+      };
+    });
+    stream.getAudioTracks().forEach((track) => {
+      track.onended = () => {
+        setCallState((prev) => (prev ? { ...prev, isAudioMuted: true } : null));
+        const activeId = currentCallIdRef.current || callStateRef.current?.callId;
+        if (activeId) {
+          socket.emit('call:media-toggle', { callId: activeId, isAudioMuted: true });
+        }
+      };
+    });
+  }, []);
+
+  const handleStartCall = useCallback(
+    async (requestedType = 'voice') => {
+      const isVideo = requestedType === 'video';
+      const validType = isVideo ? 'video' : 'voice';
+
+      if (callStateRef.current) {
+        showToast('Bạn đang trong một cuộc gọi khác.', 'warning');
+        return;
+      }
+
+      if (!activeConversation || activeConversation.type !== 'private') {
+        showToast(
+          isVideo
+            ? 'Gọi video chỉ khả dụng trong cuộc trò chuyện 1-1.'
+            : 'Cuộc gọi thoại chỉ khả dụng trong cuộc trò chuyện 1-1.',
+          'warning'
+        );
+        return;
+      }
+
+      const isBlockedActive =
+        activeConversation.blockStatus?.isBlockedByMe ||
+        activeConversation.blockStatus?.isBlockedByOther;
+      if (isBlockedActive) {
+        showToast(
+          activeConversation.blockStatus?.isBlockedByMe
+            ? 'Bạn đã chặn người dùng này. Bỏ chặn để gọi điện.'
+            : 'Không thể gọi điện do cài đặt chặn người dùng.',
+          'error'
+        );
+        return;
+      }
+
+      const otherUser = (activeConversation.members || []).find(
+        (m) => (m._id || m).toString() !== user?._id?.toString()
+      );
+      if (!otherUser) {
+        showToast('Không tìm thấy thông tin đối phương để gọi.', 'error');
+        return;
+      }
+
+      const otherUserId = (otherUser._id || otherUser).toString();
+      if (!onlineUserIds.has(otherUserId)) {
+        showToast('Đối phương hiện đang ngoại tuyến.', 'warning');
+        return;
+      }
+
+      if (!navigator?.mediaDevices?.getUserMedia) {
+        showToast(
+          isVideo
+            ? 'Trình duyệt không hỗ trợ truy cập camera và micro.'
+            : 'Trình duyệt không hỗ trợ truy cập thiết bị âm thanh.',
+          'error'
+        );
+        return;
+      }
+
+      let stream = null;
+      let cameraFallbackOff = false;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(
+          isVideo
+            ? {
+                audio: true,
+                video: {
+                  width: { ideal: 1280 },
+                  height: { ideal: 720 },
+                  facingMode: 'user',
+                },
+              }
+            : { audio: true, video: false }
+        );
+      } catch (mediaErr) {
+        console.error('[WebRTC] Media access error:', mediaErr);
+        const errName = mediaErr?.name || '';
+        if (
+          isVideo &&
+          (errName === 'NotReadableError' ||
+            errName === 'TrackStartError' ||
+            errName === 'NotFoundError' ||
+            errName === 'DevicesNotFoundError' ||
+            errName === 'OverconstrainedError')
+        ) {
+          // Camera đang bị khóa bởi trình duyệt khác trên cùng máy hoặc không có camera -> tự động chuyển về micro + tắt camera để cuộc gọi video vẫn kết nối
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            cameraFallbackOff = true;
+            showToast(
+              'Camera đang bận hoặc không khả dụng. Tiếp tục cuộc gọi video ở chế độ tắt camera.',
+              'warning'
+            );
+          } catch (audioErr) {
+            showToast(
+              'Không thể truy cập camera hoặc micro. Vui lòng kiểm tra thiết bị.',
+              'error'
+            );
+            return;
+          }
+        } else if (isVideo) {
+          if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+            showToast(
+              'Không thể truy cập camera. Vui lòng cấp quyền camera và micro để gọi video.',
+              'error'
+            );
+          } else {
+            showToast('Không thể truy cập camera hoặc micro.', 'error');
+          }
+          return;
+        } else {
+          showToast('Không thể truy cập micro. Vui lòng cấp quyền micro để gọi thoại.', 'error');
+          return;
+        }
+      }
+
+      attachTrackEndedListeners(stream);
+      localStreamRef.current = stream;
+      setLocalStream(stream);
+
+      const pc = createPeerConnection();
+
+      setCallState({
+        callId: null,
+        conversationId: activeConversation._id,
+        direction: 'outgoing',
+        status: 'ringing',
+        callType: validType,
+        peerUser: otherUser,
+        isAudioMuted: false,
+        isVideoOff: !isVideo || cameraFallbackOff,
+        remoteAudioMuted: false,
+        remoteVideoOff: !isVideo,
+        iceConnectionState: 'new',
+      });
+
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+
+        socket.emit(
+          'call:start',
+          {
+            conversationId: activeConversation._id,
+            targetUserId: otherUserId,
+            callType: validType,
+            offer: pc.localDescription,
+          },
+          (ack) => {
+            if (!ack?.success) {
+              showToast(ack?.error || 'Không thể bắt đầu cuộc gọi.', 'error');
+              cleanupCallSessionState();
+            } else {
+              currentCallIdRef.current = ack.callId;
+              setCallState((prev) => (prev ? { ...prev, callId: ack.callId } : null));
+              if (cameraFallbackOff) {
+                socket.emit('call:media-toggle', { callId: ack.callId, isVideoOff: true });
+              }
+            }
+          }
+        );
+      } catch (err) {
+        console.error('[WebRTC] createOffer error:', err);
+        showToast('Lỗi khởi tạo phiên gọi WebRTC.', 'error');
+        cleanupCallSessionState();
+      }
+    },
+    [
+      activeConversation,
+      user?._id,
+      onlineUserIds,
+      attachTrackEndedListeners,
+      createPeerConnection,
+      cleanupCallSessionState,
+      showToast,
+    ]
+  );
+
+  const handleStartVoiceCall = useCallback(() => {
+    handleStartCall('voice');
+  }, [handleStartCall]);
+
+  const handleStartVideoCall = useCallback(() => {
+    handleStartCall('video');
+  }, [handleStartCall]);
+
+  const handleAcceptCall = useCallback(async () => {
+    const currentCall = callStateRef.current;
+    if (!currentCall || currentCall.direction !== 'incoming' || !currentCall.callId) return;
+
+    const isVideo = currentCall.callType === 'video';
+
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      showToast(
+        isVideo
+          ? 'Trình duyệt không hỗ trợ camera và micro.'
+          : 'Trình duyệt không hỗ trợ thiết bị âm thanh.',
+        'error'
+      );
+      socket.emit('call:reject', {
+        callId: currentCall.callId,
+        reason: 'Trình duyệt không hỗ trợ thiết bị nghe gọi.',
+      });
+      cleanupCallSessionState();
+      return;
+    }
+
+    let stream = null;
+    let cameraFallbackOff = false;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(
+        isVideo
+          ? {
+              audio: true,
+              video: {
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+                facingMode: 'user',
+              },
+            }
+          : { audio: true, video: false }
+      );
+    } catch (mediaErr) {
+      console.error('[WebRTC] Media error on accept:', mediaErr);
+      const errName = mediaErr?.name || '';
+      if (
+        isVideo &&
+        (errName === 'NotReadableError' ||
+          errName === 'TrackStartError' ||
+          errName === 'NotFoundError' ||
+          errName === 'DevicesNotFoundError' ||
+          errName === 'OverconstrainedError')
+      ) {
+        // Camera bị trình duyệt khác chiếm dụng trên cùng máy tính hoặc không tìm thấy camera -> fallback sang âm thanh + tắt camera
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          cameraFallbackOff = true;
+          showToast(
+            'Camera đang bận hoặc không khả dụng. Nhận cuộc gọi video ở chế độ tắt camera.',
+            'warning'
+          );
+        } catch (audioErr) {
+          showToast('Không thể truy cập camera hoặc micro. Không thể nhận cuộc gọi video.', 'error');
+          socket.emit('call:reject', {
+            callId: currentCall.callId,
+            reason: 'Không thể truy cập camera hoặc micro.',
+          });
+          cleanupCallSessionState();
+          return;
+        }
+      } else {
+        showToast(
+          isVideo
+            ? 'Không thể truy cập camera hoặc micro. Không thể nhận cuộc gọi video.'
+            : 'Không thể truy cập micro. Không thể nhận cuộc gọi.',
+          'error'
+        );
+        socket.emit('call:reject', {
+          callId: currentCall.callId,
+          reason: isVideo
+            ? 'Không thể truy cập camera hoặc micro.'
+            : 'Không có quyền truy cập micro.',
+        });
+        cleanupCallSessionState();
+        return;
+      }
+    }
+
+    attachTrackEndedListeners(stream);
+    localStreamRef.current = stream;
+    setLocalStream(stream);
+
+    const pc = createPeerConnection(currentCall.callId);
+
+    setCallState((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: 'connecting',
+            isVideoOff: !isVideo || cameraFallbackOff,
+          }
+        : null
+    );
+
+    try {
+      if (currentCall.offer) {
+        await pc.setRemoteDescription(new RTCSessionDescription(currentCall.offer));
+        await drainIceCandidateQueue(pc);
+      }
+
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+
+      socket.emit(
+        'call:accept',
+        {
+          callId: currentCall.callId,
+          answer: pc.localDescription,
+        },
+        (ack) => {
+          if (!ack?.success) {
+            showToast(ack?.error || 'Không thể chấp nhận cuộc gọi.', 'error');
+            cleanupCallSessionState();
+          } else if (cameraFallbackOff) {
+            socket.emit('call:media-toggle', {
+              callId: currentCall.callId,
+              isVideoOff: true,
+            });
+          }
+        }
+      );
+    } catch (err) {
+      console.error('[WebRTC] Answer error:', err);
+      showToast('Lỗi thiết lập cuộc gọi.', 'error');
+      cleanupCallSessionState();
+    }
+  }, [
+    attachTrackEndedListeners,
+    createPeerConnection,
+    drainIceCandidateQueue,
+    cleanupCallSessionState,
+    showToast,
+  ]);
+
+  const handleRejectCall = useCallback(() => {
+    const currentCall = callStateRef.current;
+    if (currentCall?.callId) {
+      socket.emit('call:reject', { callId: currentCall.callId });
+    }
+    cleanupCallSessionState();
+  }, [cleanupCallSessionState]);
+
+  const handleToggleAudio = useCallback(() => {
+    if (!localStreamRef.current) return;
+    const audioTracks = localStreamRef.current.getAudioTracks();
+    if (audioTracks.length === 0) return;
+
+    const nextEnabled = !audioTracks[0].enabled;
+    audioTracks.forEach((track) => {
+      track.enabled = nextEnabled;
+    });
+
+    const isMuted = !nextEnabled;
+    setCallState((prev) => (prev ? { ...prev, isAudioMuted: isMuted } : null));
+
+    const callId = currentCallIdRef.current || callStateRef.current?.callId;
+    if (callId) {
+      socket.emit('call:media-toggle', {
+        callId,
+        isAudioMuted: isMuted,
+        isVideoOff: Boolean(callStateRef.current?.isVideoOff),
+      });
+    }
+  }, []);
+
+  const handleToggleVideo = useCallback(() => {
+    if (!localStreamRef.current) return;
+    const videoTracks = localStreamRef.current.getVideoTracks();
+    if (videoTracks.length === 0) {
+      showToast('Không thể truy cập camera.', 'warning');
+      return;
+    }
+
+    const nextEnabled = !videoTracks[0].enabled;
+    videoTracks.forEach((track) => {
+      track.enabled = nextEnabled;
+    });
+
+    const isVideoOff = !nextEnabled;
+    setCallState((prev) => (prev ? { ...prev, isVideoOff } : null));
+
+    const callId = currentCallIdRef.current || callStateRef.current?.callId;
+    if (callId) {
+      socket.emit('call:media-toggle', {
+        callId,
+        isAudioMuted: Boolean(callStateRef.current?.isAudioMuted),
+        isVideoOff,
+      });
+    }
+  }, [showToast]);
+
+  // Lắng nghe các sự kiện thời gian thực cho cuộc gọi WebRTC qua Socket.IO
+  useEffect(() => {
+    const handleCallIncoming = ({
+      callId,
+      conversationId,
+      callType,
+      caller,
+      offer,
+    }) => {
+      if (callStateRef.current) {
+        socket.emit('call:reject', {
+          callId,
+          reason: 'Người dùng đang bận trong một cuộc gọi khác.',
+        });
+        return;
+      }
+
+      const incomingType = callType === 'video' ? 'video' : 'voice';
+      currentCallIdRef.current = callId;
+      setCallState({
+        callId,
+        conversationId,
+        direction: 'incoming',
+        status: 'ringing',
+        callType: incomingType,
+        peerUser: caller,
+        isAudioMuted: false,
+        isVideoOff: incomingType !== 'video',
+        remoteAudioMuted: false,
+        remoteVideoOff: incomingType !== 'video',
+        iceConnectionState: 'new',
+        offer: offer || null,
+      });
+    };
+
+    const handleCallAccepted = async ({ callId, answer }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+
+      setCallState((prev) =>
+        prev
+          ? {
+            ...prev,
+            status: 'connecting',
+            connectedAt: prev.connectedAt || Date.now(),
+          }
+          : null
+      );
+
+      if (answer && pcRef.current) {
+        try {
+          if (!pcRef.current.currentRemoteDescription) {
+            await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer));
+            await drainIceCandidateQueue(pcRef.current);
+          }
+        } catch (err) {
+          console.error('[WebRTC] Error setting remote description from call:accepted:', err);
+        }
+      }
+    };
+
+    const handleCallOffer = async ({ callId, offer }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      if (pcRef.current) {
+        try {
+          await pcRef.current.setRemoteDescription(new RTCSessionDescription(offer));
+          await drainIceCandidateQueue(pcRef.current);
+          const answer = await pcRef.current.createAnswer();
+          await pcRef.current.setLocalDescription(answer);
+          socket.emit('call:answer', { callId, answer: pcRef.current.localDescription });
+        } catch (err) {
+          console.error('[WebRTC] Error handling separate call:offer:', err);
+        }
+      } else {
+        setCallState((prev) => (prev ? { ...prev, offer } : null));
+      }
+    };
+
+    const handleCallAnswer = async ({ callId, answer }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      if (pcRef.current && !pcRef.current.currentRemoteDescription) {
+        try {
+          await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer));
+          await drainIceCandidateQueue(pcRef.current);
+        } catch (err) {
+          console.error('[WebRTC] Error setting remote description from call:answer:', err);
+        }
+      }
+    };
+
+    const handleCallIceCandidate = async ({ callId, candidate }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId || !candidate) return;
+
+      if (
+        pcRef.current &&
+        pcRef.current.remoteDescription &&
+        pcRef.current.remoteDescription.type
+      ) {
+        try {
+          await pcRef.current.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch (err) {
+          console.warn('[WebRTC] Failed to add ICE candidate:', err);
+        }
+      } else {
+        iceCandidateQueueRef.current.push(candidate);
+      }
+    };
+
+    const handleCallMediaToggle = ({ callId, isAudioMuted, isVideoOff }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      setCallState((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(typeof isAudioMuted === 'boolean' ? { remoteAudioMuted: isAudioMuted } : {}),
+              ...(typeof isVideoOff === 'boolean' ? { remoteVideoOff: isVideoOff } : {}),
+            }
+          : null
+      );
+    };
+
+    const handleCallRejected = ({ callId, reason }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      showToast(reason || 'Cuộc gọi đã bị từ chối.', 'info');
+      cleanupCallSessionState();
+    };
+
+    const handleCallEnded = ({ callId, reason }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      showToast(reason || 'Cuộc gọi đã kết thúc.', 'info');
+      cleanupCallSessionState();
+    };
+
+    const handleCallTimeout = ({ callId, reason }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      showToast(reason || 'Cuộc gọi nhỡ hoặc không có phản hồi.', 'warning');
+      cleanupCallSessionState();
+    };
+
+    const handleCallAnsweredElsewhere = ({ callId }) => {
+      if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      cleanupCallSessionState();
+    };
+
+    socket.on('call:incoming', handleCallIncoming);
+    socket.on('call:accepted', handleCallAccepted);
+    socket.on('call:offer', handleCallOffer);
+    socket.on('call:answer', handleCallAnswer);
+    socket.on('call:ice-candidate', handleCallIceCandidate);
+    socket.on('call:media-toggle', handleCallMediaToggle);
+    socket.on('call:rejected', handleCallRejected);
+    socket.on('call:ended', handleCallEnded);
+    socket.on('call:timeout', handleCallTimeout);
+    socket.on('call:answered-elsewhere', handleCallAnsweredElsewhere);
+
+    return () => {
+      socket.off('call:incoming', handleCallIncoming);
+      socket.off('call:accepted', handleCallAccepted);
+      socket.off('call:offer', handleCallOffer);
+      socket.off('call:answer', handleCallAnswer);
+      socket.off('call:ice-candidate', handleCallIceCandidate);
+      socket.off('call:media-toggle', handleCallMediaToggle);
+      socket.off('call:rejected', handleCallRejected);
+      socket.off('call:ended', handleCallEnded);
+      socket.off('call:timeout', handleCallTimeout);
+      socket.off('call:answered-elsewhere', handleCallAnsweredElsewhere);
+    };
+  }, [cleanupCallSessionState, drainIceCandidateQueue, showToast]);
 
   useEffect(() => {
     if (!activeConversation) return;
@@ -667,7 +1709,9 @@ export default function ChatApp() {
       .getMessages(activeConversation._id, { limit: 30 })
       .then((data) => {
         if (isMounted && data.success) {
-          setMessages(data.messages.map((m) => ({ ...m, status: 'sent' })));
+          setMessages(
+            deduplicateAndSortMessages(data.messages.map((m) => ({ ...m, status: 'sent' })))
+          );
           setHasMoreMessages(data.hasMore);
           setNextCursor(data.nextCursor);
           setTimeout(() => scrollToBottom(false), 50);
@@ -697,10 +1741,12 @@ export default function ChatApp() {
         cursor: nextCursor,
       });
       if (data.success) {
-        setMessages((prev) => [
-          ...data.messages.map((m) => ({ ...m, status: 'sent' })),
-          ...prev,
-        ]);
+        setMessages((prev) =>
+          deduplicateAndSortMessages([
+            ...data.messages.map((m) => ({ ...m, status: 'sent' })),
+            ...prev,
+          ])
+        );
         setHasMoreMessages(data.hasMore);
         setNextCursor(data.nextCursor);
       }
@@ -819,6 +1865,16 @@ export default function ChatApp() {
   const handleSendMessage = async (e) => {
     if (e) e.preventDefault();
     if ((!inputText.trim() && !selectedImageFile && !selectedDocFile) || !activeConversation || sending) {
+      return;
+    }
+
+    if (activeConversation.type === 'private' && activeConversation.blockStatus?.isBlocked) {
+      showToast(
+        activeConversation.blockStatus.isBlockedByMe
+          ? 'Bạn đã chặn người dùng này. Vui lòng bỏ chặn để gửi tin nhắn.'
+          : 'Bạn đã bị người dùng này chặn. Hiện không thể gửi tin nhắn.',
+        'error'
+      );
       return;
     }
 
@@ -1084,17 +2140,17 @@ export default function ChatApp() {
       if (socket.connected) {
         socket.emit('message:reaction', { messageId, emoji: null });
       } else {
-        chatService.removeReaction(messageId).catch(() => {});
+        chatService.removeReaction(messageId).catch(() => { });
       }
       setMessages((prev) =>
         prev.map((m) =>
           m._id === messageId
             ? {
-                ...m,
-                reactions: (m.reactions || []).filter(
-                  (r) => (r.userId?._id || r.userId).toString() !== user._id.toString()
-                ),
-              }
+              ...m,
+              reactions: (m.reactions || []).filter(
+                (r) => (r.userId?._id || r.userId).toString() !== user._id.toString()
+              ),
+            }
             : m
         )
       );
@@ -1102,7 +2158,7 @@ export default function ChatApp() {
       if (socket.connected) {
         socket.emit('message:reaction', { messageId, emoji });
       } else {
-        chatService.addOrUpdateReaction(messageId, emoji).catch(() => {});
+        chatService.addOrUpdateReaction(messageId, emoji).catch(() => { });
       }
       setMessages((prev) =>
         prev.map((m) => {
@@ -1138,11 +2194,11 @@ export default function ChatApp() {
             prev.map((m) =>
               m._id === messageId
                 ? {
-                    ...m,
-                    content: 'Tin nhắn đã được thu hồi',
-                    deletedForEveryoneAt: new Date().toISOString(),
-                    attachments: [],
-                  }
+                  ...m,
+                  content: 'Tin nhắn đã được thu hồi',
+                  deletedForEveryoneAt: new Date().toISOString(),
+                  attachments: [],
+                }
                 : m
             )
           );
@@ -1327,6 +2383,14 @@ export default function ChatApp() {
   const typingNames = Object.values(typingUsers).map((u) => u.displayName);
   const activeMeta = getConversationMeta(activeConversation);
 
+  const isBlockedByMe =
+    activeConversation?.type === 'private' &&
+    Boolean(activeConversation?.blockStatus?.isBlockedByMe);
+  const isBlockedByOther =
+    activeConversation?.type === 'private' &&
+    Boolean(activeConversation?.blockStatus?.isBlockedByOther);
+  const isBlocked = isBlockedByMe || isBlockedByOther;
+
   return (
     <div className="h-screen w-screen cw-bg-app cw-text-main flex overflow-hidden selection:bg-blue-500 selection:text-white">
       {/* Hộp thoại xác nhận dùng chung */}
@@ -1348,13 +2412,12 @@ export default function ChatApp() {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`pointer-events-auto px-4 py-3 rounded-2xl text-xs font-medium cw-popover-shadow border flex items-center gap-2.5 transition-all duration-200 ${
-              t.type === 'error'
+            className={`pointer-events-auto px-4 py-3 rounded-2xl text-xs font-medium cw-popover-shadow border flex items-center gap-2.5 transition-all duration-200 ${t.type === 'error'
                 ? 'bg-rose-50 dark:bg-rose-950/90 text-rose-700 dark:text-rose-200 border-rose-200 dark:border-rose-800'
                 : t.type === 'success'
-                ? 'bg-emerald-50 dark:bg-emerald-950/90 text-emerald-700 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
-                : 'cw-surface cw-text-main cw-border'
-            }`}
+                  ? 'bg-emerald-50 dark:bg-emerald-950/90 text-emerald-700 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
+                  : 'cw-surface cw-text-main cw-border'
+              }`}
           >
             {t.type === 'error' ? (
               <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
@@ -1367,20 +2430,20 @@ export default function ChatApp() {
       </div>
 
       {/* ============================================================== */}
-      {/* SIDEBAR: Danh sách cuộc trò chuyện & điều hướng                */}
+      {/* CỘT 1: THANH ICON ĐIỀU HƯỚNG BÊN TRÁI (LEFT NAVIGATION RAIL)   */}
       {/* ============================================================== */}
-      <aside
-        className={`w-full md:w-80 lg:w-96 cw-surface border-r cw-border flex flex-col shrink-0 transition-all duration-200 ${
-          showMobileChat ? 'hidden md:flex' : 'flex'
-        }`}
+      <nav
+        aria-label="Thanh điều hướng chức năng"
+        className="hidden md:flex md:w-16 cw-surface border-r cw-border flex-col items-center justify-between py-4 shrink-0 z-20 select-none"
       >
-        {/* Thanh thông tin cá nhân trên cùng */}
-        <div className="p-4 border-b cw-border flex items-center justify-between gap-2">
+        {/* Nhóm trên: Avatar cá nhân & Các chức năng trò chuyện chính */}
+        <div className="flex flex-col items-center gap-2.5 w-full px-2">
           <button
             type="button"
             onClick={() => navigate('/profile')}
-            className="flex items-center gap-3 text-left group p-1.5 -m-1.5 rounded-2xl hover:bg-blue-500/10 transition min-w-0"
-            title="Mở hồ sơ cá nhân"
+            aria-label="Mở hồ sơ cá nhân"
+            title={`${user?.displayName || user?.username || 'Hồ sơ cá nhân'} (@${user?.username || ''})`}
+            className="relative p-1 rounded-2xl hover:bg-blue-500/10 transition group focus:outline-none focus:ring-2 focus:ring-blue-500/40"
           >
             <Avatar
               src={user?.avatarUrl}
@@ -1389,19 +2452,150 @@ export default function ChatApp() {
               showStatus
               statusColor={socketStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-500'}
             />
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold cw-text-main group-hover:cw-text-primary truncate transition">
-                {user?.displayName}
+          </button>
+
+          <div className="w-8 h-px cw-border border-t my-0.5" />
+
+          {/* Danh sách tin nhắn (Tất cả) */}
+          <button
+            type="button"
+            onClick={() => {
+              setSidebarFilter('all');
+              setShowMobileChat(false);
+            }}
+            aria-label="Danh sách cuộc trò chuyện"
+            title="Tin nhắn"
+            className={`relative w-11 h-11 rounded-2xl flex items-center justify-center transition ${
+              sidebarFilter === 'all' && !showSearchModal && !showNewGroupModal
+                ? 'cw-soft-blue cw-text-primary shadow-2xs font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <MessageSquare className="w-5 h-5" />
+            {totalUnreadCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-blue-500 text-white text-[10px] font-bold flex items-center justify-center shadow-2xs">
+                {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+              </span>
+            )}
+          </button>
+
+          {/* Kết nối / Tìm bạn bè */}
+          <button
+            type="button"
+            onClick={() => setShowSearchModal(true)}
+            aria-label="Tìm kiếm và kết nối bạn bè"
+            title="Kết nối bạn bè"
+            className={`w-11 h-11 rounded-2xl flex items-center justify-center transition ${
+              showSearchModal
+                ? 'cw-soft-blue cw-text-primary shadow-2xs font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <UserPlus className="w-5 h-5" />
+          </button>
+
+          {/* Lọc nhanh Nhóm trò chuyện */}
+          <button
+            type="button"
+            onClick={() => {
+              setSidebarFilter((prev) => (prev === 'group' ? 'all' : 'group'));
+              setShowMobileChat(false);
+            }}
+            aria-label="Nhóm trò chuyện"
+            title="Nhóm trò chuyện"
+            className={`w-11 h-11 rounded-2xl flex items-center justify-center transition ${
+              sidebarFilter === 'group'
+                ? 'cw-soft-blue cw-text-primary shadow-2xs font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <Users className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Nhóm dưới: Giao diện Sáng/Tối, Hồ sơ, Trạng thái hệ thống, Đăng xuất */}
+        <div className="flex flex-col items-center gap-2 w-full px-2">
+          <ThemeSwitcher
+            placement="right-end"
+            buttonClassName="w-11 h-11 rounded-2xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
+            iconClassName="w-5 h-5"
+          />
+
+          <button
+            type="button"
+            onClick={() => navigate('/profile')}
+            aria-label="Hồ sơ cá nhân"
+            title="Hồ sơ cá nhân"
+            className="w-11 h-11 rounded-2xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
+          >
+            <UserIcon className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/status')}
+            aria-label="Trạng thái hoạt động hệ thống"
+            title="Trạng thái hệ thống"
+            className="w-11 h-11 rounded-2xl cw-text-secondary hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-blue-500/10 transition flex items-center justify-center relative"
+          >
+            <Activity className="w-5 h-5" />
+            <span
+              className={`w-2 h-2 rounded-full absolute top-2.5 right-2.5 ${
+                socketStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-500'
+              }`}
+            />
+          </button>
+
+          <div className="w-8 h-px cw-border border-t my-0.5" />
+
+          <button
+            type="button"
+            onClick={logout}
+            aria-label="Đăng xuất"
+            title="Đăng xuất"
+            className="w-11 h-11 rounded-2xl cw-text-secondary hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition flex items-center justify-center"
+          >
+            <LogOut className="w-5 h-5" />
+          </button>
+        </div>
+      </nav>
+
+      {/* ============================================================== */}
+      {/* CỘT 2: DANH SÁCH CUỘC TRÒ CHUYỆN (CONVERSATION LIST SIDEBAR)    */}
+      {/* ============================================================== */}
+      <aside
+        className={`w-full md:w-80 lg:w-[340px] xl:w-96 cw-surface border-r cw-border flex flex-col shrink-0 transition-all duration-200 ${
+          showMobileChat ? 'hidden md:flex' : 'flex'
+        }`}
+      >
+        {/* Header người dùng: Ưu tiên tối đa không gian cho tên hiển thị + duy nhất nút Tạo nhóm mới */}
+        <div className="px-4 py-3.5 border-b cw-border flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/profile')}
+            className="flex items-center gap-3 text-left group p-1.5 -m-1.5 rounded-2xl hover:bg-blue-500/10 transition min-w-0 flex-1"
+            title={`${user?.displayName || user?.username || ''} (@${user?.username || ''}) — Nhấn để mở hồ sơ cá nhân`}
+          >
+            <Avatar
+              src={user?.avatarUrl}
+              name={user?.displayName || user?.username}
+              size="md"
+              showStatus
+              statusColor={socketStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-500'}
+            />
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-bold cw-text-main group-hover:cw-text-primary truncate transition">
+                {user?.displayName || user?.username}
               </h2>
-              <div className="flex items-center gap-1.5 text-[11px] cw-text-secondary">
+              <div className="flex items-center gap-1.5 text-[11px] cw-text-secondary min-w-0">
                 <span className="truncate">@{user?.username}</span>
-                <span>•</span>
+                <span className="shrink-0">•</span>
                 <span
-                  className={
+                  className={`truncate font-medium ${
                     socketStatus === 'connected'
-                      ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                      ? 'text-emerald-600 dark:text-emerald-400'
                       : 'text-amber-600 dark:text-amber-400'
-                  }
+                  }`}
                 >
                   {socketStatus === 'connected' ? 'Đang hoạt động' : 'Đang kết nối lại...'}
                 </span>
@@ -1409,81 +2603,41 @@ export default function ChatApp() {
             </div>
           </button>
 
-          <div className="flex items-center gap-0.5 shrink-0">
-            <ThemeSwitcher />
-            <button
-              type="button"
-              onClick={() => setShowNewGroupModal(true)}
-              aria-label="Tạo nhóm trò chuyện mới"
-              title="Tạo nhóm mới"
-              className="p-2 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition"
-            >
-              <Users className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/profile')}
-              aria-label="Hồ sơ cá nhân"
-              title="Hồ sơ cá nhân"
-              className="p-2 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition"
-            >
-              <UserIcon className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/status')}
-              aria-label="Trạng thái hệ thống"
-              title="Trạng thái hệ thống"
-              className="p-2 rounded-xl cw-text-secondary hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-blue-500/10 transition"
-            >
-              <Activity className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={logout}
-              aria-label="Đăng xuất"
-              title="Đăng xuất"
-              className="p-2 rounded-xl cw-text-secondary hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
+          {/* Chỉ giữ lại duy nhất nút Tạo nhóm mới bên cạnh tên người dùng */}
+          <button
+            type="button"
+            onClick={handleOpenNewGroupModal}
+            aria-label="Tạo nhóm trò chuyện mới"
+            title="Tạo nhóm mới"
+            className="px-3 py-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition shrink-0 shadow-2xs"
+          >
+            <Users className="w-4 h-4 shrink-0" />
+            <span>Tạo nhóm</span>
+          </button>
         </div>
 
-        {/* Thanh tìm kiếm & nút tìm bạn bè */}
+        {/* Thanh tìm kiếm cuộc trò chuyện */}
         <div className="p-3 pb-2 space-y-2.5 border-b cw-border">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Tìm cuộc trò chuyện..."
-                value={sidebarSearch}
-                onChange={(e) => setSidebarSearch(e.target.value)}
-                aria-label="Tìm cuộc trò chuyện"
-                className="w-full cw-input rounded-xl py-2 pl-9 pr-8 text-xs"
-              />
-              {sidebarSearch && (
-                <button
-                  type="button"
-                  onClick={() => setSidebarSearch('')}
-                  aria-label="Xóa từ khóa lọc"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 cw-text-secondary hover:cw-text-main"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowSearchModal(true)}
-              aria-label="Tìm kiếm và kết nối bạn bè"
-              title="Tìm bạn bè mới"
-              className="px-3 py-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition shrink-0"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span className="hidden sm:inline">Kết nối</span>
-            </button>
+          <div className="relative">
+            <Search className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              placeholder="Tìm cuộc trò chuyện..."
+              value={sidebarSearch}
+              onChange={(e) => setSidebarSearch(e.target.value)}
+              aria-label="Tìm cuộc trò chuyện"
+              className="w-full cw-input rounded-xl py-2 pl-9 pr-8 text-xs"
+            />
+            {sidebarSearch && (
+              <button
+                type="button"
+                onClick={() => setSidebarSearch('')}
+                aria-label="Xóa từ khóa lọc"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 cw-text-secondary hover:cw-text-main"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           {/* Bộ lọc nhanh danh sách hội thoại */}
@@ -1545,15 +2699,32 @@ export default function ChatApp() {
                 <p className="text-xs cw-text-secondary">
                   {sidebarSearch || sidebarFilter !== 'all'
                     ? 'Hãy thử từ khóa khác hoặc chuyển về mục Tất cả.'
-                    : 'Nhấn nút Kết nối để tìm bạn bè và bắt đầu trò chuyện.'}
+                    : 'Nhấn biểu tượng Kết nối ở thanh bên trái hoặc nút bên dưới để tìm bạn bè.'}
                 </p>
               </div>
+              {!sidebarSearch && sidebarFilter === 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setShowSearchModal(true)}
+                  className="px-3.5 py-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Kết nối bạn bè</span>
+                </button>
+              )}
             </div>
           ) : (
             filteredConversations.map((conv) => {
               const meta = getConversationMeta(conv);
               const isActive = activeConversation?._id === conv._id;
-              const lastMsg = conv.lastMessageId;
+              const rawLastMsg = conv.lastMessageId;
+              const isLastMsgPopulated =
+                rawLastMsg &&
+                typeof rawLastMsg === 'object' &&
+                (rawLastMsg.content !== undefined ||
+                  rawLastMsg.type !== undefined ||
+                  rawLastMsg.deletedForEveryoneAt !== undefined);
+              const lastMsg = isLastMsgPopulated ? rawLastMsg : null;
               const unread = conv.unreadCount || 0;
 
               return (
@@ -1561,11 +2732,10 @@ export default function ChatApp() {
                   key={conv._id}
                   type="button"
                   onClick={() => selectConversation(conv)}
-                  className={`w-full text-left p-3 rounded-2xl flex items-center gap-3 transition relative ${
-                    isActive
+                  className={`w-full text-left p-3 rounded-2xl flex items-center gap-3 transition relative ${isActive
                       ? 'cw-soft-blue border border-blue-500/20 shadow-2xs'
                       : 'hover:bg-blue-500/5 border border-transparent'
-                  }`}
+                    }`}
                 >
                   {isActive && (
                     <span className="w-1 h-8 rounded-full bg-blue-500 absolute left-1 top-1/2 -translate-y-1/2" />
@@ -1581,36 +2751,38 @@ export default function ChatApp() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <h3
-                        className={`text-sm truncate ${
-                          isActive
+                        className={`text-sm truncate ${isActive
                             ? 'font-bold cw-text-primary'
                             : unread > 0
-                            ? 'font-bold cw-text-main'
-                            : 'font-semibold cw-text-main'
-                        }`}
+                              ? 'font-bold cw-text-main'
+                              : 'font-semibold cw-text-main'
+                          }`}
                       >
                         {meta.name}
                       </h3>
-                      {conv.lastMessageAt && (
-                        <span
-                          className={`text-[11px] shrink-0 ${
-                            unread > 0
-                              ? 'cw-text-primary font-semibold'
-                              : 'cw-text-secondary'
-                          }`}
-                        >
-                          {formatSidebarTimeVN(conv.lastMessageAt)}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {conv.isMuted && (
+                          <BellOff className="w-3.5 h-3.5 text-slate-400" title="Đã tắt thông báo" />
+                        )}
+                        {conv.lastMessageAt && (
+                          <span
+                            className={`text-[11px] ${unread > 0
+                                ? 'cw-text-primary font-semibold'
+                                : 'cw-text-secondary'
+                              }`}
+                          >
+                            {formatSidebarTimeVN(conv.lastMessageAt)}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
                       <p
-                        className={`text-xs truncate ${
-                          unread > 0
+                        className={`text-xs truncate ${unread > 0
                             ? 'cw-text-main font-semibold'
                             : 'cw-text-secondary'
-                        }`}
+                          }`}
                       >
                         {lastMsg ? (
                           lastMsg.deletedForEveryoneAt ? (
@@ -1623,11 +2795,18 @@ export default function ChatApp() {
                                 ? 'Bạn: '
                                 : ''}
                               {lastMsg.type === 'image' ||
-                              isImageAttachment(lastMsg.attachments?.[0], lastMsg.type)
+                                isImageAttachment(lastMsg.attachments?.[0], lastMsg.type)
                                 ? '📷 Hình ảnh'
                                 : lastMsg.type === 'file'
-                                ? `📎 ${lastMsg.attachments?.[0]?.name || 'Tệp đính kèm'}`
-                                : lastMsg.content}
+                                  ? `📎 ${lastMsg.attachments?.[0]?.name || 'Tệp đính kèm'}`
+                                  : lastMsg.type === 'call'
+                                    ? `${lastMsg.callInfo?.callType === 'video' ? '📹' : '📞'} ${
+                                        lastMsg.content ||
+                                        (lastMsg.callInfo?.callType === 'video'
+                                          ? 'Cuộc gọi video'
+                                          : 'Cuộc gọi thoại')
+                                      }`
+                                    : lastMsg.content}
                             </>
                           )
                         ) : (
@@ -1652,96 +2831,229 @@ export default function ChatApp() {
             })
           )}
         </div>
+
+        {/* Thanh điều hướng chức năng thu gọn dưới đáy dành riêng cho màn hình Mobile */}
+        <div
+          aria-label="Thanh điều hướng di động"
+          className="md:hidden border-t cw-border px-3 py-2 flex items-center justify-around cw-surface shrink-0"
+        >
+          <button
+            type="button"
+            onClick={() => setSidebarFilter('all')}
+            aria-label="Danh sách tin nhắn"
+            title="Tin nhắn"
+            className={`relative p-2.5 rounded-xl transition flex items-center justify-center ${
+              sidebarFilter === 'all' && !showSearchModal
+                ? 'cw-soft-blue cw-text-primary font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <MessageSquare className="w-5 h-5" />
+            {totalUnreadCount > 0 && (
+              <span className="absolute top-1 right-1 min-w-4 h-4 px-1 rounded-full bg-blue-500 text-white text-[10px] font-bold flex items-center justify-center">
+                {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSearchModal(true)}
+            aria-label="Kết nối bạn bè"
+            title="Kết nối bạn bè"
+            className={`p-2.5 rounded-xl transition flex items-center justify-center ${
+              showSearchModal
+                ? 'cw-soft-blue cw-text-primary font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <UserPlus className="w-5 h-5" />
+          </button>
+
+          <ThemeSwitcher
+            placement="top-center"
+            buttonClassName="p-2.5 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
+            iconClassName="w-5 h-5"
+          />
+
+          <button
+            type="button"
+            onClick={() => navigate('/profile')}
+            aria-label="Hồ sơ cá nhân"
+            title="Hồ sơ cá nhân"
+            className="p-2.5 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
+          >
+            <UserIcon className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/status')}
+            aria-label="Trạng thái hệ thống"
+            title="Trạng thái hệ thống"
+            className="p-2.5 rounded-xl cw-text-secondary hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-blue-500/10 transition flex items-center justify-center"
+          >
+            <Activity className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={logout}
+            aria-label="Đăng xuất"
+            title="Đăng xuất"
+            className="p-2.5 rounded-xl cw-text-secondary hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition flex items-center justify-center"
+          >
+            <LogOut className="w-5 h-5" />
+          </button>
+        </div>
       </aside>
 
       {/* ============================================================== */}
-      {/* KHUNG TRÒ CHUYỆN CHÍNH: Tiêu đề, Danh sách tin nhắn, Khung nhập */}
+      {/* CỘT 3: KHUNG TRÒ CHUYỆN CHÍNH (MAIN CHAT PANEL)                 */}
       {/* ============================================================== */}
       <main
-        className={`flex-1 flex-col cw-bg-app min-w-0 relative ${
-          showMobileChat ? 'flex' : 'hidden md:flex'
-        }`}
+        className={`flex-1 flex-col cw-bg-app min-w-0 relative ${showMobileChat ? 'flex' : 'hidden md:flex'
+          }`}
       >
         {activeConversation ? (
           <>
             {/* Thanh tiêu đề cuộc trò chuyện */}
-            <header className="h-16 border-b cw-border px-4 sm:px-6 flex items-center justify-between cw-surface z-10 shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
+            <header className="h-16 border-b cw-border px-4 sm:px-6 flex items-center justify-between cw-surface z-10 shrink-0 gap-3">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
                 <button
                   type="button"
                   onClick={() => setShowMobileChat(false)}
                   aria-label="Quay lại danh sách cuộc trò chuyện"
                   title="Quay lại cuộc trò chuyện"
-                  className="md:hidden p-2 -ml-1.5 cw-text-secondary hover:cw-text-main rounded-xl hover:bg-blue-500/10 transition"
+                  className="md:hidden p-2 -ml-1.5 cw-text-secondary hover:cw-text-main rounded-xl hover:bg-blue-500/10 transition shrink-0"
                 >
                   <ArrowLeft className="w-5 h-5" />
                 </button>
 
-                <Avatar
-                  src={activeMeta.avatar}
-                  name={activeMeta.name}
-                  size="md"
-                  isOnline={activeMeta.isOnline}
-                />
+                <div
+                  className="flex items-center gap-3 min-w-0 cursor-pointer flex-1"
+                  onClick={() => setShowDetailsSidebar((prev) => !prev)}
+                  title={`${activeMeta.name} — Bấm để xem thông tin cuộc trò chuyện`}
+                >
+                  <Avatar
+                    src={activeMeta.avatar}
+                    name={activeMeta.name}
+                    size="md"
+                    isOnline={activeMeta.isOnline}
+                  />
 
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-bold cw-text-main truncate">
-                      {activeMeta.name}
-                    </h2>
-                    {activeConversation.type === 'group' && (
-                      <span className="px-2 py-0.5 text-[11px] rounded-full cw-soft-blue cw-text-primary font-semibold shrink-0">
-                        Nhóm
-                      </span>
-                    )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h2 className="text-sm sm:text-base font-bold cw-text-main truncate">
+                        {activeMeta.name}
+                      </h2>
+                      {activeConversation.type === 'group' && (
+                        <span className="px-2 py-0.5 text-[11px] rounded-full cw-soft-blue cw-text-primary font-semibold shrink-0">
+                          Nhóm
+                        </span>
+                      )}
+                      {activeConversation.isMuted && (
+                        <span title="Đã tắt thông báo" className="cw-text-secondary shrink-0">
+                          <BellOff className="w-3.5 h-3.5 text-slate-400" />
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className={`text-xs truncate flex items-center gap-1.5 ${activeMeta.isOnline
+                          ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                          : 'cw-text-secondary'
+                        }`}
+                    >
+                      {activeMeta.isOnline && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block shrink-0" />
+                      )}
+                      <span className="truncate whitespace-nowrap">{activeMeta.status}</span>
+                    </p>
                   </div>
-                  <p
-                    className={`text-xs truncate flex items-center gap-1.5 ${
-                      activeMeta.isOnline
-                        ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                        : 'cw-text-secondary'
-                    }`}
-                  >
-                    {activeMeta.isOnline && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
-                    )}
-                    {activeMeta.status}
-                  </p>
                 </div>
               </div>
 
-              {/* Các nút công cụ trên thanh tiêu đề */}
-              <div className="flex items-center gap-2 shrink-0">
+              {/* Các nút công cụ gọn nhẹ trên thanh tiêu đề */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {activeConversation.type === 'private' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleStartVoiceCall}
+                      disabled={callState !== null || isBlocked}
+                      aria-label="Gọi thoại"
+                      title={
+                        isBlocked
+                          ? 'Không thể gọi thoại do cài đặt chặn'
+                          : callState !== null
+                            ? 'Đang có cuộc gọi'
+                            : 'Gọi thoại (WebRTC)'
+                      }
+                      className="inline-flex items-center gap-1.5 p-2.5 lg:px-3 lg:py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                    >
+                      <Phone className="w-4 h-4 cw-text-primary shrink-0" />
+                      <span className="hidden xl:inline">Gọi thoại</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleStartVideoCall}
+                      disabled={callState !== null || isBlocked}
+                      aria-label="Gọi video"
+                      title={
+                        isBlocked
+                          ? 'Không thể gọi video do cài đặt chặn'
+                          : callState !== null
+                            ? 'Đang có cuộc gọi'
+                            : 'Gọi video (WebRTC)'
+                      }
+                      className="inline-flex items-center gap-1.5 p-2.5 lg:px-3 lg:py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                    >
+                      <Video className="w-4 h-4 cw-text-primary shrink-0" />
+                      <span className="hidden xl:inline">Gọi video</span>
+                    </button>
+                  </>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setShowSearchMessagesModal(true)}
                   aria-label="Tìm kiếm tin nhắn"
-                  title="Tìm kiếm tin nhắn"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition"
+                  title="Tìm kiếm tin nhắn trong cuộc trò chuyện"
+                  className="inline-flex items-center justify-center p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0"
                 >
-                  <Search className="w-4 h-4 cw-text-primary" />
-                  <span className="hidden sm:inline">Tìm kiếm tin nhắn</span>
+                  <Search className="w-4 h-4 cw-text-primary shrink-0" />
                 </button>
 
-                {activeConversation.type === 'group' && (
-                  <button
-                    type="button"
-                    onClick={() => setShowGroupModal(true)}
-                    aria-label="Quản lý thành viên nhóm"
-                    title="Thành viên nhóm"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition"
-                  >
-                    <Info className="w-4 h-4 cw-text-primary" />
-                    <span className="hidden sm:inline">
-                      Thành viên ({activeConversation.members?.length || 0})
-                    </span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setShowDetailsSidebar((prev) => !prev)}
+                  aria-label={
+                    activeConversation.type === 'group'
+                      ? 'Thông tin nhóm'
+                      : 'Thông tin cuộc trò chuyện'
+                  }
+                  title={
+                    activeConversation.type === 'group'
+                      ? `Xem thông tin nhóm (${activeConversation.members?.length || 0} thành viên)`
+                      : 'Xem thông tin cuộc trò chuyện'
+                  }
+                  className={`inline-flex items-center gap-1.5 p-2.5 lg:px-3 lg:py-2 rounded-xl border text-xs font-medium transition shrink-0 ${showDetailsSidebar
+                      ? 'cw-soft-blue cw-text-primary border-blue-500/30 font-semibold'
+                      : 'cw-surface-secondary hover:bg-blue-500/10 cw-text-main cw-border'
+                    }`}
+                >
+                  <Info className="w-4 h-4 cw-text-primary shrink-0" />
+                  <span className="hidden xl:inline">Thông tin</span>
+                </button>
 
                 {socketStatus !== 'connected' && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-                    <WifiOff className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Đang kết nối lại...</span>
+                  <span
+                    title="Đang kết nối lại máy chủ..."
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 shrink-0"
+                  >
+                    <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden lg:inline">Kết nối lại...</span>
                   </span>
                 )}
               </div>
@@ -1780,17 +3092,15 @@ export default function ChatApp() {
                   {[1, 2, 3, 4].map((i) => (
                     <div
                       key={i}
-                      className={`flex gap-3 animate-pulse ${
-                        i % 2 === 0 ? 'justify-end' : 'justify-start'
-                      }`}
+                      className={`flex gap-3 animate-pulse ${i % 2 === 0 ? 'justify-end' : 'justify-start'
+                        }`}
                     >
                       {i % 2 !== 0 && (
                         <div className="w-8 h-8 rounded-full cw-surface-secondary" />
                       )}
                       <div
-                        className={`h-12 rounded-2xl cw-surface-secondary ${
-                          i % 2 === 0 ? 'w-48' : 'w-64'
-                        }`}
+                        className={`h-12 rounded-2xl cw-surface-secondary ${i % 2 === 0 ? 'w-48' : 'w-64'
+                          }`}
                       />
                     </div>
                   ))}
@@ -1857,8 +3167,13 @@ export default function ChatApp() {
                     (r) => (r.userId?._id || r.userId).toString() === user?._id?.toString()
                   )?.emoji;
 
+                  const msgKey =
+                    msg.type === 'call' && msg.callInfo?.callId
+                      ? `call-${msg.callInfo.callId}`
+                      : String(msg._id || msg.clientTempId);
+
                   return (
-                    <React.Fragment key={msg._id || msg.clientTempId}>
+                    <React.Fragment key={msgKey}>
                       {/* Nhãn phân cách ngày */}
                       {showDateSeparator && (
                         <div className="flex items-center justify-center my-4">
@@ -1870,11 +3185,9 @@ export default function ChatApp() {
 
                       <div
                         id={`msg-${msg._id}`}
-                        className={`flex flex-col ${
-                          isMine ? 'items-end' : 'items-start'
-                        } group transition-colors duration-300 px-1 ${
-                          isSameGroupAsPrev ? 'mt-0.5' : 'mt-3'
-                        }`}
+                        className={`flex flex-col ${isMine ? 'items-end' : 'items-start'
+                          } group transition-colors duration-300 px-1 ${isSameGroupAsPrev ? 'mt-0.5' : 'mt-3'
+                          }`}
                       >
                         {/* Hiển thị tên người gửi ở tin đầu tiên của cụm trong nhóm chat */}
                         {!isMine &&
@@ -1886,9 +3199,8 @@ export default function ChatApp() {
                           )}
 
                         <div
-                          className={`flex items-end gap-2 max-w-[86%] sm:max-w-[72%] ${
-                            isMine ? 'flex-row-reverse' : 'flex-row'
-                          }`}
+                          className={`flex items-end gap-2 max-w-[86%] sm:max-w-[72%] ${isMine ? 'flex-row-reverse' : 'flex-row'
+                            }`}
                         >
                           {/* Ảnh đại diện của người gửi (chỉ hiện ở tin cuối cùng của cụm) */}
                           {!isMine && (
@@ -1904,371 +3216,372 @@ export default function ChatApp() {
                           )}
 
                           <div className="relative">
-                            {/* Bong bóng tin nhắn */}
-                            <div
-                              className={`rounded-2xl px-4 py-2.5 text-sm transition ${
-                                isMine
-                                  ? `cw-bubble-own ${
-                                      !isSameGroupAsNext ? 'rounded-br-xs' : ''
-                                    }`
-                                  : `cw-bubble-other ${
-                                      !isSameGroupAsNext ? 'rounded-bl-xs' : ''
-                                    }`
-                              } ${isRecalled ? 'opacity-75 italic' : ''} ${
-                                isFailed ? 'ring-2 ring-rose-500' : ''
-                              }`}
-                            >
-                              {/* Trích dẫn tin nhắn được trả lời */}
-                              {msg.replyTo && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    scrollToMessage(msg.replyTo._id || msg.replyTo)
+                              {msg.type === 'call' ? (
+                                <CallMessageCard
+                                  message={msg}
+                                  currentUserId={user?._id}
+                                  onCallAgain={(callType) =>
+                                    callType === 'video'
+                                      ? handleStartVideoCall()
+                                      : handleStartVoiceCall()
                                   }
-                                  className={`w-full text-left mb-2 p-2.5 rounded-xl text-xs border-l-3 transition block ${
-                                    isMine
-                                      ? 'bg-black/15 hover:bg-black/25 border-white/80 text-white'
-                                      : 'cw-soft-blue-subtle hover:cw-soft-blue border-blue-500 cw-text-main'
-                                  }`}
-                                  title="Nhấn để xem tin nhắn gốc"
+                                  isCallActive={callState !== null}
+                                  isBlocked={isBlocked}
+                                />
+                              ) : (
+                                /* Bong bóng tin nhắn */
+                                <div
+                                  className={`rounded-2xl px-4 py-2.5 text-sm transition ${isMine
+                                      ? `cw-bubble-own ${!isSameGroupAsNext ? 'rounded-br-xs' : ''
+                                      }`
+                                      : `cw-bubble-other ${!isSameGroupAsNext ? 'rounded-bl-xs' : ''
+                                      }`
+                                    } ${isRecalled ? 'opacity-75 italic' : ''} ${isFailed ? 'ring-2 ring-rose-500' : ''
+                                    }`}
                                 >
-                                  <span className="font-semibold flex items-center gap-1">
-                                    <CornerDownRight className="w-3 h-3 shrink-0" />
-                                    {(msg.replyTo.senderId?._id || msg.replyTo.senderId) ===
-                                    user?._id
-                                      ? 'Bạn'
-                                      : msg.replyTo.senderId?.displayName || 'Tin nhắn'}
-                                  </span>
-                                  <span className="truncate block opacity-90 mt-0.5">
-                                    {msg.replyTo.deletedForEveryoneAt
-                                      ? 'Tin nhắn đã được thu hồi'
-                                      : msg.replyTo.type === 'image' ||
-                                        isImageAttachment(
-                                          msg.replyTo.attachments?.[0],
-                                          msg.replyTo.type
-                                        )
-                                      ? '📷 Hình ảnh'
-                                      : msg.replyTo.type === 'file'
-                                      ? '📎 Tệp đính kèm'
-                                      : msg.replyTo.content}
-                                  </span>
-                                </button>
-                              )}
-
-                              {/* Danh sách đính kèm (Tự động phân biệt Hình ảnh thumbnail và Tệp tài liệu) */}
-                              {msg.attachments?.length > 0 && !isRecalled && (
-                                <div className="mb-2 space-y-2">
-                                  {msg.attachments.map((att, attIdx) => {
-                                    const mediaUrl = resolveMediaUrl(att.url);
-                                    const downloadUrl = mediaUrl.includes('?')
-                                      ? `${mediaUrl}&download=1`
-                                      : `${mediaUrl}?download=1`;
-                                    const isImg = isImageAttachment(att, msg.type);
-                                    const imgKey = `${msg._id}-${attIdx}`;
-
-                                    if (isImg) {
-                                      return (
-                                        <div
-                                          key={attIdx}
-                                          className="relative group/img overflow-hidden rounded-xl border border-black/10 dark:border-white/10 bg-black/5"
-                                        >
-                                          {!brokenImages[imgKey] ? (
-                                            <>
-                                              <img
-                                                src={mediaUrl}
-                                                alt={att.name || 'Hình ảnh đính kèm'}
-                                                loading="lazy"
-                                                onError={() =>
-                                                  setBrokenImages((prev) => ({
-                                                    ...prev,
-                                                    [imgKey]: true,
-                                                  }))
-                                                }
-                                                onClick={() => {
-                                                  setLightboxMedia({
-                                                    url: mediaUrl,
-                                                    downloadUrl,
-                                                    name: att.name || 'Hình ảnh',
-                                                  });
-                                                  setLightboxZoom(1);
-                                                }}
-                                                className="max-h-72 w-auto max-w-full object-contain rounded-xl cursor-zoom-in transition duration-200 group-hover/img:scale-[1.01]"
-                                              />
-                                              <div className="absolute top-2 right-2 opacity-0 group-hover/img:opacity-100 transition flex items-center gap-1.5">
-                                                <button
-                                                  type="button"
-                                                  onClick={() => {
-                                                    setLightboxMedia({
-                                                      url: mediaUrl,
-                                                      downloadUrl,
-                                                      name: att.name || 'Hình ảnh',
-                                                    });
-                                                    setLightboxZoom(1);
-                                                  }}
-                                                  aria-label="Xem ảnh kích thước đầy đủ"
-                                                  title="Xem ảnh lớn"
-                                                  className="p-1.5 rounded-lg bg-slate-900/75 text-white hover:bg-slate-900 transition shadow-sm"
-                                                >
-                                                  <ZoomIn className="w-4 h-4" />
-                                                </button>
-                                                <a
-                                                  href={downloadUrl}
-                                                  download={att.name || 'image'}
-                                                  target="_blank"
-                                                  rel="noreferrer"
-                                                  aria-label="Tải xuống hình ảnh"
-                                                  title="Tải xuống"
-                                                  className="p-1.5 rounded-lg bg-slate-900/75 text-white hover:bg-slate-900 transition shadow-sm"
-                                                >
-                                                  <Download className="w-4 h-4" />
-                                                </a>
-                                              </div>
-                                            </>
-                                          ) : (
-                                            <div className="p-4 rounded-xl cw-surface-secondary cw-text-secondary text-xs flex items-center gap-2">
-                                              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
-                                              <span>Không thể hiển thị hình ảnh này</span>
-                                            </div>
-                                          )}
-                                        </div>
-                                      );
-                                    }
-
-                                    // Thẻ tệp đính kèm không phải ảnh (PDF, DOCX, ZIP, TXT...)
-                                    return (
-                                      <div
-                                        key={attIdx}
-                                        className={`p-3 rounded-xl flex items-center justify-between gap-3 text-xs border ${
-                                          isMine
-                                            ? 'bg-white/15 border-white/20 text-white'
-                                            : 'cw-surface-secondary cw-border cw-text-main'
+                                  {/* Trích dẫn tin nhắn được trả lời */}
+                                  {msg.replyTo && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        scrollToMessage(msg.replyTo._id || msg.replyTo)
+                                      }
+                                      className={`w-full text-left mb-2 p-2.5 rounded-xl text-xs border-l-3 transition block ${isMine
+                                          ? 'bg-black/15 hover:bg-black/25 border-white/80 text-white'
+                                          : 'cw-soft-blue-subtle hover:cw-soft-blue border-blue-500 cw-text-main'
                                         }`}
-                                      >
-                                        <div className="flex items-center gap-3 min-w-0">
-                                          <div
-                                            className={`w-10 h-10 rounded-xl flex flex-col items-center justify-center font-bold text-[10px] shrink-0 ${
-                                              isMine
-                                                ? 'bg-white/20 text-white'
-                                                : 'cw-soft-blue cw-text-primary'
-                                            }`}
-                                          >
-                                            <FileText className="w-4 h-4 mb-0.5" />
-                                            <span>{getFileExtensionBadge(att.name)}</span>
-                                          </div>
-                                          <div className="min-w-0">
-                                            <p className="font-semibold truncate">
-                                              {att.name || 'Tệp đính kèm'}
-                                            </p>
-                                            <p
-                                              className={`text-[11px] ${
-                                                isMine ? 'text-blue-100' : 'cw-text-secondary'
-                                              }`}
+                                      title="Nhấn để xem tin nhắn gốc"
+                                    >
+                                      <span className="font-semibold flex items-center gap-1">
+                                        <CornerDownRight className="w-3 h-3 shrink-0" />
+                                        {(msg.replyTo.senderId?._id || msg.replyTo.senderId) ===
+                                          user?._id
+                                          ? 'Bạn'
+                                          : msg.replyTo.senderId?.displayName || 'Tin nhắn'}
+                                      </span>
+                                      <span className="truncate block opacity-90 mt-0.5">
+                                        {msg.replyTo.deletedForEveryoneAt
+                                          ? 'Tin nhắn đã được thu hồi'
+                                          : msg.replyTo.type === 'image' ||
+                                            isImageAttachment(
+                                              msg.replyTo.attachments?.[0],
+                                              msg.replyTo.type
+                                            )
+                                            ? '📷 Hình ảnh'
+                                            : msg.replyTo.type === 'file'
+                                              ? '📎 Tệp đính kèm'
+                                              : msg.replyTo.content}
+                                      </span>
+                                    </button>
+                                  )}
+
+                                  {/* Danh sách đính kèm (Tự động phân biệt Hình ảnh thumbnail và Tệp tài liệu) */}
+                                  {msg.attachments?.length > 0 && !isRecalled && (
+                                    <div className="mb-2 space-y-2">
+                                      {msg.attachments.map((att, attIdx) => {
+                                        const mediaUrl = resolveMediaUrl(att.url);
+                                        const downloadUrl = mediaUrl.includes('?')
+                                          ? `${mediaUrl}&download=1`
+                                          : `${mediaUrl}?download=1`;
+                                        const isImg = isImageAttachment(att, msg.type);
+                                        const imgKey = `${msg._id}-${attIdx}`;
+
+                                        if (isImg) {
+                                          return (
+                                            <div
+                                              key={attIdx}
+                                              className="relative group/img overflow-hidden rounded-xl border border-black/10 dark:border-white/10 bg-black/5"
                                             >
-                                              {formatFileSize(att.size)}
-                                            </p>
+                                              {!brokenImages[imgKey] ? (
+                                                <>
+                                                  <img
+                                                    src={mediaUrl}
+                                                    alt={att.name || 'Hình ảnh đính kèm'}
+                                                    loading="lazy"
+                                                    onError={() =>
+                                                      setBrokenImages((prev) => ({
+                                                        ...prev,
+                                                        [imgKey]: true,
+                                                      }))
+                                                    }
+                                                    onClick={() => {
+                                                      setLightboxMedia({
+                                                        url: mediaUrl,
+                                                        downloadUrl,
+                                                        name: att.name || 'Hình ảnh',
+                                                      });
+                                                      setLightboxZoom(1);
+                                                    }}
+                                                    className="max-h-72 w-auto max-w-full object-contain rounded-xl cursor-zoom-in transition duration-200 group-hover/img:scale-[1.01]"
+                                                  />
+                                                  <div className="absolute top-2 right-2 opacity-0 group-hover/img:opacity-100 transition flex items-center gap-1.5">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        setLightboxMedia({
+                                                          url: mediaUrl,
+                                                          downloadUrl,
+                                                          name: att.name || 'Hình ảnh',
+                                                        });
+                                                        setLightboxZoom(1);
+                                                      }}
+                                                      aria-label="Xem ảnh kích thước đầy đủ"
+                                                      title="Xem ảnh lớn"
+                                                      className="p-1.5 rounded-lg bg-slate-900/75 text-white hover:bg-slate-900 transition shadow-sm"
+                                                    >
+                                                      <ZoomIn className="w-4 h-4" />
+                                                    </button>
+                                                    <a
+                                                      href={downloadUrl}
+                                                      download={att.name || 'image'}
+                                                      target="_blank"
+                                                      rel="noreferrer"
+                                                      aria-label="Tải xuống hình ảnh"
+                                                      title="Tải xuống"
+                                                      className="p-1.5 rounded-lg bg-slate-900/75 text-white hover:bg-slate-900 transition shadow-sm"
+                                                    >
+                                                      <Download className="w-4 h-4" />
+                                                    </a>
+                                                  </div>
+                                                </>
+                                              ) : (
+                                                <div className="p-4 rounded-xl cw-surface-secondary cw-text-secondary text-xs flex items-center gap-2">
+                                                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                                                  <span>Không thể hiển thị hình ảnh này</span>
+                                                </div>
+                                              )}
+                                            </div>
+                                          );
+                                        }
+
+                                        // Thẻ tệp đính kèm không phải ảnh (PDF, DOCX, ZIP, TXT...)
+                                        return (
+                                          <div
+                                            key={attIdx}
+                                            className={`p-3 rounded-xl flex items-center justify-between gap-3 text-xs border ${isMine
+                                                ? 'bg-white/15 border-white/20 text-white'
+                                                : 'cw-surface-secondary cw-border cw-text-main'
+                                              }`}
+                                          >
+                                            <div className="flex items-center gap-3 min-w-0">
+                                              <div
+                                                className={`w-10 h-10 rounded-xl flex flex-col items-center justify-center font-bold text-[10px] shrink-0 ${isMine
+                                                    ? 'bg-white/20 text-white'
+                                                    : 'cw-soft-blue cw-text-primary'
+                                                  }`}
+                                              >
+                                                <FileText className="w-4 h-4 mb-0.5" />
+                                                <span>{getFileExtensionBadge(att.name)}</span>
+                                              </div>
+                                              <div className="min-w-0">
+                                                <p className="font-semibold truncate">
+                                                  {att.name || 'Tệp đính kèm'}
+                                                </p>
+                                                <p
+                                                  className={`text-[11px] ${isMine ? 'text-blue-100' : 'cw-text-secondary'
+                                                    }`}
+                                                >
+                                                  {formatFileSize(att.size)}
+                                                </p>
+                                              </div>
+                                            </div>
+                                            <a
+                                              href={downloadUrl}
+                                              download={att.name}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              aria-label={`Tải xuống ${att.name || 'tệp'}`}
+                                              title="Tải xuống"
+                                              className={`px-2.5 py-1.5 rounded-lg font-medium flex items-center gap-1 transition shrink-0 ${isMine
+                                                  ? 'bg-white/20 hover:bg-white/30 text-white'
+                                                  : 'cw-soft-blue hover:bg-blue-600 hover:text-white cw-text-primary'
+                                                }`}
+                                            >
+                                              <Download className="w-3.5 h-3.5" />
+                                              <span className="hidden sm:inline">Tải xuống</span>
+                                            </a>
                                           </div>
-                                        </div>
-                                        <a
-                                          href={downloadUrl}
-                                          download={att.name}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          aria-label={`Tải xuống ${att.name || 'tệp'}`}
-                                          title="Tải xuống"
-                                          className={`px-2.5 py-1.5 rounded-lg font-medium flex items-center gap-1 transition shrink-0 ${
-                                            isMine
-                                              ? 'bg-white/20 hover:bg-white/30 text-white'
-                                              : 'cw-soft-blue hover:bg-blue-600 hover:text-white cw-text-primary'
-                                          }`}
-                                        >
-                                          <Download className="w-3.5 h-3.5" />
-                                          <span className="hidden sm:inline">Tải xuống</span>
-                                        </a>
-                                      </div>
-                                    );
-                                  })}
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+
+                                  {/* Nội dung văn bản */}
+                                  {msg.content && (
+                                    <p className="whitespace-pre-wrap break-words leading-relaxed">
+                                      {msg.content}
+                                    </p>
+                                  )}
+
+                                  {/* Thời gian & trạng thái gửi/đọc */}
+                                  <div
+                                    className={`flex items-center gap-1.5 mt-1 text-[10px] ${isMine ? 'text-blue-100 justify-end' : 'cw-text-secondary'
+                                      }`}
+                                  >
+                                    {msg.editedAt && !isRecalled && <span>(đã chỉnh sửa)</span>}
+                                    <span>{formatTimeVN(msg.createdAt)}</span>
+
+                                    {isMine && !isRecalled && (
+                                      <span
+                                        className="inline-flex items-center gap-0.5"
+                                        title={
+                                          isSending
+                                            ? 'Đang gửi...'
+                                            : isFailed
+                                              ? 'Gửi thất bại'
+                                              : isReadByOthers
+                                                ? 'Đã xem'
+                                                : 'Đã gửi'
+                                        }
+                                      >
+                                        {isSending ? (
+                                          <>
+                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                            <span>Đang gửi...</span>
+                                          </>
+                                        ) : isFailed ? (
+                                          <span className="text-rose-200 font-semibold flex items-center gap-0.5">
+                                            <AlertTriangle className="w-3 h-3" />
+                                            Gửi thất bại
+                                          </span>
+                                        ) : isReadByOthers ? (
+                                          <CheckCheck className="w-3.5 h-3.5 text-white" />
+                                        ) : (
+                                          <Check className="w-3.5 h-3.5 text-blue-100" />
+                                        )}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               )}
 
-                              {/* Nội dung văn bản */}
-                              {msg.content && (
-                                <p className="whitespace-pre-wrap break-words leading-relaxed">
-                                  {msg.content}
-                                </p>
-                              )}
+                              {/* Huy hiệu biểu cảm (Reactions) dưới bong bóng */}
+                                {
+                                  Object.keys(groupedReactions).length > 0 && !isRecalled && msg.type !== 'call' && (
+                                    <div
+                                      className={`flex flex-wrap items-center gap-1 mt-1 ${isMine ? 'justify-end' : 'justify-start'
+                                        }`}
+                                    >
+                                      {Object.entries(groupedReactions).map(([emoji, userList]) => {
+                                        const isMyReact = emoji === myReaction;
+                                        return (
+                                          <button
+                                            key={emoji}
+                                            type="button"
+                                            onClick={() => handleToggleReaction(msg._id, emoji)}
+                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition shadow-2xs ${isMyReact
+                                                ? 'cw-soft-blue border-blue-500 cw-text-primary font-semibold'
+                                                : 'cw-surface cw-border cw-text-main hover:bg-blue-500/10'
+                                              }`}
+                                            title={`${userList.length} người đã bày tỏ ${emoji}`}
+                                          >
+                                            <span>{emoji}</span>
+                                            <span className="text-[10px]">{userList.length}</span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )
+                                }
 
-                              {/* Thời gian & trạng thái gửi/đọc */}
-                              <div
-                                className={`flex items-center gap-1.5 mt-1 text-[10px] ${
-                                  isMine ? 'text-blue-100 justify-end' : 'cw-text-secondary'
-                                }`}
-                              >
-                                {msg.editedAt && !isRecalled && <span>(đã chỉnh sửa)</span>}
-                                <span>{formatTimeVN(msg.createdAt)}</span>
-
-                                {isMine && !isRecalled && (
-                                  <span
-                                    className="inline-flex items-center gap-0.5"
-                                    title={
-                                      isSending
-                                        ? 'Đang gửi...'
-                                        : isFailed
-                                        ? 'Gửi thất bại'
-                                        : isReadByOthers
-                                        ? 'Đã xem'
-                                        : 'Đã gửi'
-                                    }
-                                  >
-                                    {isSending ? (
-                                      <>
-                                        <Loader2 className="w-3 h-3 animate-spin" />
-                                        <span>Đang gửi...</span>
-                                      </>
-                                    ) : isFailed ? (
-                                      <span className="text-rose-200 font-semibold flex items-center gap-0.5">
-                                        <AlertTriangle className="w-3 h-3" />
-                                        Gửi thất bại
-                                      </span>
-                                    ) : isReadByOthers ? (
-                                      <CheckCheck className="w-3.5 h-3.5 text-white" />
-                                    ) : (
-                                      <Check className="w-3.5 h-3.5 text-blue-100" />
-                                    )}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Huy hiệu biểu cảm (Reactions) dưới bong bóng */}
-                            {Object.keys(groupedReactions).length > 0 && !isRecalled && (
-                              <div
-                                className={`flex flex-wrap items-center gap-1 mt-1 ${
-                                  isMine ? 'justify-end' : 'justify-start'
-                                }`}
-                              >
-                                {Object.entries(groupedReactions).map(([emoji, userList]) => {
-                                  const isMyReact = emoji === myReaction;
-                                  return (
+                            {/* Bảng chọn nhanh biểu cảm */}
+                              {reactionPopoverMsgId === msg._id && !isRecalled && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className={`absolute -top-12 ${isMine ? 'right-0' : 'left-0'
+                                    } z-30 cw-surface border cw-border rounded-full px-2.5 py-1 cw-popover-shadow flex items-center gap-1`}
+                                >
+                                  {QUICK_REACTIONS.map((emoji) => (
                                     <button
                                       key={emoji}
                                       type="button"
                                       onClick={() => handleToggleReaction(msg._id, emoji)}
-                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition shadow-2xs ${
-                                        isMyReact
-                                          ? 'cw-soft-blue border-blue-500 cw-text-primary font-semibold'
-                                          : 'cw-surface cw-border cw-text-main hover:bg-blue-500/10'
-                                      }`}
-                                      title={`${userList.length} người đã bày tỏ ${emoji}`}
+                                      className={`text-lg hover:scale-125 active:scale-95 transition transform p-1 rounded-full ${myReaction === emoji ? 'cw-soft-blue' : ''
+                                        }`}
+                                      aria-label={`Bày tỏ cảm xúc ${emoji}`}
                                     >
-                                      <span>{emoji}</span>
-                                      <span className="text-[10px]">{userList.length}</span>
+                                      {emoji}
                                     </button>
-                                  );
-                                })}
-                              </div>
-                            )}
+                                  ))}
+                                </div>
+                              )}
 
-                            {/* Bảng chọn nhanh biểu cảm */}
-                            {reactionPopoverMsgId === msg._id && !isRecalled && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className={`absolute -top-12 ${
-                                  isMine ? 'right-0' : 'left-0'
-                                } z-30 cw-surface border cw-border rounded-full px-2.5 py-1 cw-popover-shadow flex items-center gap-1`}
-                              >
-                                {QUICK_REACTIONS.map((emoji) => (
-                                  <button
-                                    key={emoji}
-                                    type="button"
-                                    onClick={() => handleToggleReaction(msg._id, emoji)}
-                                    className={`text-lg hover:scale-125 active:scale-95 transition transform p-1 rounded-full ${
-                                      myReaction === emoji ? 'cw-soft-blue' : ''
-                                    }`}
-                                    aria-label={`Bày tỏ cảm xúc ${emoji}`}
-                                  >
-                                    {emoji}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
+                              {/* Menu ngữ cảnh của tin nhắn */}
+                              {activeMenuMsgId === msg._id && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className={`absolute top-0 ${isMine ? 'right-full mr-2' : 'left-full ml-2'
+                                    } z-30 cw-surface border cw-border rounded-2xl p-1.5 cw-popover-shadow w-48 space-y-0.5 text-xs cw-text-main`}
+                                >
+                                  {!isRecalled && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setReplyingTo(msg);
+                                        setActiveMenuMsgId(null);
+                                        composerInputRef.current?.focus();
+                                      }}
+                                      className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-500/10 flex items-center gap-2.5 font-medium transition"
+                                    >
+                                      <Reply className="w-3.5 h-3.5 cw-text-primary" />
+                                      <span>Trả lời</span>
+                                    </button>
+                                  )}
 
-                            {/* Menu ngữ cảnh của tin nhắn */}
-                            {activeMenuMsgId === msg._id && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className={`absolute top-0 ${
-                                  isMine ? 'right-full mr-2' : 'left-full ml-2'
-                                } z-30 cw-surface border cw-border rounded-2xl p-1.5 cw-popover-shadow w-48 space-y-0.5 text-xs cw-text-main`}
-                              >
-                                {!isRecalled && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setReplyingTo(msg);
-                                      setActiveMenuMsgId(null);
-                                      composerInputRef.current?.focus();
-                                    }}
-                                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-500/10 flex items-center gap-2.5 font-medium transition"
-                                  >
-                                    <Reply className="w-3.5 h-3.5 cw-text-primary" />
-                                    <span>Trả lời</span>
-                                  </button>
-                                )}
+                                  {isMine && !isRecalled && msg.type === 'text' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingMessage(msg);
+                                        setInputText(msg.content);
+                                        setActiveMenuMsgId(null);
+                                        composerInputRef.current?.focus();
+                                      }}
+                                      className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-500/10 flex items-center gap-2.5 font-medium transition"
+                                    >
+                                      <Edit2 className="w-3.5 h-3.5 text-amber-500" />
+                                      <span>Chỉnh sửa</span>
+                                    </button>
+                                  )}
 
-                                {isMine && !isRecalled && msg.type === 'text' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingMessage(msg);
-                                      setInputText(msg.content);
-                                      setActiveMenuMsgId(null);
-                                      composerInputRef.current?.focus();
-                                    }}
-                                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-500/10 flex items-center gap-2.5 font-medium transition"
-                                  >
-                                    <Edit2 className="w-3.5 h-3.5 text-amber-500" />
-                                    <span>Chỉnh sửa</span>
-                                  </button>
-                                )}
+                                  {isMine && !isRecalled && (
+                                    <button
+                                      type="button"
+                                      onClick={() => requestRecallMessage(msg._id)}
+                                      className="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center gap-2.5 font-medium transition"
+                                    >
+                                      <RotateCw className="w-3.5 h-3.5" />
+                                      <span>Thu hồi với mọi người</span>
+                                    </button>
+                                  )}
 
-                                {isMine && !isRecalled && (
                                   <button
                                     type="button"
-                                    onClick={() => requestRecallMessage(msg._id)}
+                                    onClick={() => requestDeleteForMe(msg._id)}
                                     className="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center gap-2.5 font-medium transition"
                                   >
-                                    <RotateCw className="w-3.5 h-3.5" />
-                                    <span>Thu hồi với mọi người</span>
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Xóa ở phía tôi</span>
                                   </button>
-                                )}
+                                </div>
+                              )}
+                            </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => requestDeleteForMe(msg._id)}
-                                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center gap-2.5 font-medium transition"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Xóa ở phía tôi</span>
-                                </button>
-                              </div>
+                            {/* Nút thử gửi lại nếu thất bại */}
+                            {isFailed && (
+                              <button
+                                type="button"
+                                onClick={() => handleRetryMessage(msg)}
+                                title="Thử gửi lại"
+                                aria-label="Thử gửi lại tin nhắn"
+                                className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-xl transition"
+                              >
+                                <RotateCw className="w-4 h-4" />
+                              </button>
                             )}
-                          </div>
 
-                          {/* Nút thử gửi lại nếu thất bại */}
-                          {isFailed && (
-                            <button
-                              type="button"
-                              onClick={() => handleRetryMessage(msg)}
-                              title="Thử gửi lại"
-                              aria-label="Thử gửi lại tin nhắn"
-                              className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-xl transition"
-                            >
-                              <RotateCw className="w-4 h-4" />
-                            </button>
-                          )}
-
-                          {/* Thanh nút thao tác nhanh khi di chuột vào tin nhắn */}
-                          {!isRecalled && !isSending && !isFailed && (
+                            {/* Thanh nút thao tác nhanh khi di chuột vào tin nhắn */}
+                              {!isRecalled && !isSending && !isFailed && msg.type !== 'call' && (
                             <div
                               onClick={(e) => e.stopPropagation()}
                               className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition flex items-center gap-0.5 cw-text-secondary"
@@ -2317,8 +3630,8 @@ export default function ChatApp() {
                               </button>
                             </div>
                           )}
+                          </div>
                         </div>
-                      </div>
                     </React.Fragment>
                   );
                 })
@@ -2464,11 +3777,11 @@ export default function ChatApp() {
                       </span>
                       <span className="cw-text-secondary truncate block">
                         {replyingTo.type === 'image' ||
-                        isImageAttachment(replyingTo.attachments?.[0], replyingTo.type)
+                          isImageAttachment(replyingTo.attachments?.[0], replyingTo.type)
                           ? '📷 Hình ảnh'
                           : replyingTo.type === 'file'
-                          ? '📎 Tệp đính kèm'
-                          : replyingTo.content}
+                            ? '📎 Tệp đính kèm'
+                            : replyingTo.content}
                       </span>
                     </div>
                   </div>
@@ -2504,92 +3817,114 @@ export default function ChatApp() {
                 </div>
               )}
 
-              {/* Biểu mẫu nhập tin nhắn */}
-              <form onSubmit={handleSendMessage} className="flex items-end gap-2">
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  onChange={handleImageSelect}
-                  accept="image/jpeg,image/png,image/webp,image/gif"
-                  className="hidden"
-                />
-                <input
-                  type="file"
-                  ref={docInputRef}
-                  onChange={handleDocSelect}
-                  className="hidden"
-                />
-
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    aria-label="Chọn hình ảnh từ máy tính"
-                    title="Gửi hình ảnh"
-                    className="p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-secondary hover:cw-text-primary border cw-border transition"
-                  >
-                    <ImageIcon className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => docInputRef.current?.click()}
-                    aria-label="Đính kèm tệp tài liệu"
-                    title="Đính kèm tệp (PDF, Word, ZIP, TXT...)"
-                    className="p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-secondary hover:cw-text-primary border cw-border transition"
-                  >
-                    <Paperclip className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowEmojiPicker((prev) => !prev)}
-                    aria-label="Mở bảng biểu tượng cảm xúc"
-                    title="Chèn biểu tượng cảm xúc"
-                    className="p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-secondary hover:cw-text-primary border cw-border transition"
-                  >
-                    <Smile className="w-5 h-5" />
-                  </button>
-                </div>
-
-                <textarea
-                  ref={composerInputRef}
-                  rows={1}
-                  value={inputText}
-                  onChange={handleInputChange}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      handleSendMessage();
-                    }
-                  }}
-                  placeholder={
-                    editingMessage
-                      ? 'Nhập nội dung chỉnh sửa...'
-                      : selectedImageFile || selectedDocFile
-                      ? 'Thêm chú thích cho tệp đính kèm...'
-                      : 'Nhập tin nhắn...'
-                  }
-                  aria-label="Nội dung tin nhắn"
-                  className="flex-1 cw-input rounded-2xl py-2.5 px-4 text-sm resize-none max-h-32 leading-relaxed"
-                />
-
-                <button
-                  type="submit"
-                  disabled={
-                    (!inputText.trim() && !selectedImageFile && !selectedDocFile) || sending
-                  }
-                  aria-label="Gửi tin nhắn"
-                  title="Gửi tin nhắn (Enter)"
-                  className="p-3 rounded-2xl cw-btn-primary shadow-md shadow-blue-500/20 disabled:opacity-40 shrink-0"
-                >
-                  {sending || uploadingAttachment ? (
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                  ) : (
-                    <Send className="w-5 h-5" />
+              {/* Biểu mẫu nhập tin nhắn hoặc Thông báo chặn */}
+              {isBlocked ? (
+                <div className="p-4 rounded-2xl bg-slate-100 dark:bg-slate-800/80 border cw-border text-center flex flex-col items-center justify-center gap-2">
+                  <div className="flex items-center gap-2 text-rose-500 font-semibold text-xs">
+                    <Ban className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isBlockedByMe
+                        ? 'Bạn đã chặn người dùng này. Bỏ chặn để tiếp tục trò chuyện.'
+                        : 'Bạn đã bị người dùng này chặn. Hiện không thể gửi tin nhắn.'}
+                    </span>
+                  </div>
+                  {isBlockedByMe && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleBlockUser()}
+                      className="px-4 py-1.5 rounded-xl text-xs font-semibold cw-surface hover:bg-blue-500/10 cw-text-primary border cw-border shadow-xs transition"
+                    >
+                      Bỏ chặn người dùng
+                    </button>
                   )}
-                </button>
-              </form>
+                </div>
+              ) : (
+                <form onSubmit={handleSendMessage} className="flex items-end gap-2">
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleImageSelect}
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    className="hidden"
+                  />
+                  <input
+                    type="file"
+                    ref={docInputRef}
+                    onChange={handleDocSelect}
+                    className="hidden"
+                  />
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      aria-label="Chọn hình ảnh từ máy tính"
+                      title="Gửi hình ảnh"
+                      className="p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-secondary hover:cw-text-primary border cw-border transition"
+                    >
+                      <ImageIcon className="w-5 h-5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => docInputRef.current?.click()}
+                      aria-label="Đính kèm tệp tài liệu"
+                      title="Đính kèm tệp (PDF, Word, ZIP, TXT...)"
+                      className="p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-secondary hover:cw-text-primary border cw-border transition"
+                    >
+                      <Paperclip className="w-5 h-5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowEmojiPicker((prev) => !prev)}
+                      aria-label="Mở bảng biểu tượng cảm xúc"
+                      title="Chèn biểu tượng cảm xúc"
+                      className="p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-secondary hover:cw-text-primary border cw-border transition"
+                    >
+                      <Smile className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  <textarea
+                    ref={composerInputRef}
+                    rows={1}
+                    value={inputText}
+                    onChange={handleInputChange}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        handleSendMessage();
+                      }
+                    }}
+                    placeholder={
+                      editingMessage
+                        ? 'Nhập nội dung chỉnh sửa...'
+                        : selectedImageFile || selectedDocFile
+                          ? 'Thêm chú thích cho tệp đính kèm...'
+                          : 'Nhập tin nhắn...'
+                    }
+                    aria-label="Nội dung tin nhắn"
+                    className="flex-1 cw-input rounded-2xl py-2.5 px-4 text-sm resize-none max-h-32 leading-relaxed"
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={
+                      (!inputText.trim() && !selectedImageFile && !selectedDocFile) || sending
+                    }
+                    aria-label="Gửi tin nhắn"
+                    title="Gửi tin nhắn (Enter)"
+                    className="p-3 rounded-2xl cw-btn-primary shadow-md shadow-blue-500/20 disabled:opacity-40 shrink-0"
+                  >
+                    {sending || uploadingAttachment ? (
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : (
+                      <Send className="w-5 h-5" />
+                    )}
+                  </button>
+                </form>
+              )}
             </div>
           </>
         ) : (
@@ -2617,7 +3952,7 @@ export default function ChatApp() {
               </button>
               <button
                 type="button"
-                onClick={() => setShowNewGroupModal(true)}
+                onClick={handleOpenNewGroupModal}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl cw-surface cw-text-main text-sm font-semibold border cw-border hover:bg-blue-500/10 transition"
               >
                 <Users className="w-4 h-4 cw-text-primary" />
@@ -2627,6 +3962,31 @@ export default function ChatApp() {
           </div>
         )}
       </main>
+
+      {/* ============================================================== */}
+      {/* BẢNG THÔNG TIN CHI TIẾT (GROUP DETAILS / 1-1 CHAT SIDEBAR)     */}
+      {/* ============================================================== */}
+      <GroupDetailsSidebar
+        open={showDetailsSidebar && Boolean(activeConversation)}
+        onClose={() => setShowDetailsSidebar(false)}
+        conversation={activeConversation}
+        currentUser={user}
+        onlineUserIds={onlineUserIds}
+        onConversationUpdated={handleConversationUpdatedFromSidebar}
+        onLeaveGroupSuccess={handleLeaveGroupSuccess}
+        onOpenLightbox={(media) => {
+          setLightboxMedia(media);
+          setLightboxZoom(1);
+        }}
+        onToggleBlockUser={handleToggleBlockUser}
+        onStartCall={(callType) => {
+          if (callType === 'video') handleStartVideoCall();
+          else handleStartVoiceCall();
+        }}
+        showToast={showToast}
+        setConfirmDialog={setConfirmDialog}
+        refreshTrigger={sidebarRefreshTrigger}
+      />
 
       {/* ============================================================== */}
       {/* NGĂN TÌM KIẾM TIN NHẮN TRONG CUỘC TRÒ CHUYỆN                   */}
@@ -2794,7 +4154,7 @@ export default function ChatApp() {
                                 [u._id]
                               );
                               if (res.success) {
-                                setActiveConversation(res.conversation);
+                                handleConversationUpdatedFromSidebar(res.conversation);
                                 setGroupSearchQuery('');
                                 setGroupSearchResults([]);
                                 showToast('Đã thêm thành viên vào nhóm.', 'success');
@@ -2874,9 +4234,8 @@ export default function ChatApp() {
                             setConfirmDialog({
                               open: true,
                               title: 'Xóa thành viên khỏi nhóm?',
-                              description: `Bạn có chắc chắn muốn xóa ${
-                                m.displayName || m.username
-                              } khỏi nhóm trò chuyện này?`,
+                              description: `Bạn có chắc chắn muốn xóa ${m.displayName || m.username
+                                } khỏi nhóm trò chuyện này?`,
                               confirmText: 'Xóa thành viên',
                               variant: 'danger',
                               onConfirm: async () => {
@@ -2887,13 +4246,13 @@ export default function ChatApp() {
                                     mId
                                   );
                                   if (res.success) {
-                                    setActiveConversation(res.conversation);
+                                    handleConversationUpdatedFromSidebar(res.conversation);
                                     showToast('Đã xóa thành viên khỏi nhóm.', 'info');
                                   }
                                 } catch (err) {
                                   showToast(
                                     err.response?.data?.message ||
-                                      'Không thể xóa thành viên.',
+                                    'Không thể xóa thành viên.',
                                     'error'
                                   );
                                 }
@@ -3043,7 +4402,7 @@ export default function ChatApp() {
                       } catch (err) {
                         showToast(
                           err.response?.data?.message ||
-                            'Không thể bắt đầu cuộc trò chuyện.',
+                          'Không thể bắt đầu cuộc trò chuyện.',
                           'error'
                         );
                       }
@@ -3086,7 +4445,7 @@ export default function ChatApp() {
       {showNewGroupModal && (
         <div
           className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs z-50 flex items-center justify-center p-4"
-          onClick={() => setShowNewGroupModal(false)}
+          onClick={handleCloseNewGroupModal}
           role="dialog"
           aria-modal="true"
           aria-label="Tạo nhóm trò chuyện mới"
@@ -3102,7 +4461,7 @@ export default function ChatApp() {
               </h3>
               <button
                 type="button"
-                onClick={() => setShowNewGroupModal(false)}
+                onClick={handleCloseNewGroupModal}
                 aria-label="Đóng hộp thoại tạo nhóm"
                 className="p-1.5 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10"
               >
@@ -3113,17 +4472,33 @@ export default function ChatApp() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (creatingGroup) return;
                 if (!groupName.trim() || selectedMembers.length === 0) return;
                 setCreatingGroup(true);
+                const reqId =
+                  groupRequestIdRef.current ||
+                  `grp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+                groupRequestIdRef.current = reqId;
+
                 try {
                   const data = await chatService.createGroupConversation(
                     groupName.trim(),
-                    selectedMembers.map((m) => m._id)
+                    selectedMembers.map((m) => m._id),
+                    null,
+                    reqId
                   );
                   if (data.success && data.conversation) {
-                    setConversations((prev) => [data.conversation, ...prev]);
+                    setConversations((prev) => {
+                      const exists = prev.some((c) => c._id === data.conversation._id);
+                      if (exists) {
+                        return prev.map((c) =>
+                          c._id === data.conversation._id ? data.conversation : c
+                        );
+                      }
+                      return [data.conversation, ...prev];
+                    });
                     selectConversation(data.conversation);
-                    setShowNewGroupModal(false);
+                    handleCloseNewGroupModal();
                     setGroupName('');
                     setSelectedMembers([]);
                     showToast(
@@ -3221,11 +4596,10 @@ export default function ChatApp() {
                           </div>
                         </div>
                         <div
-                          className={`w-5 h-5 rounded-md flex items-center justify-center border transition ${
-                            isSelected
+                          className={`w-5 h-5 rounded-md flex items-center justify-center border transition ${isSelected
                               ? 'bg-blue-500 border-blue-500 text-white'
                               : 'cw-border'
-                          }`}
+                            }`}
                         >
                           {isSelected && <Check className="w-3.5 h-3.5" />}
                         </div>
@@ -3238,7 +4612,7 @@ export default function ChatApp() {
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t cw-border">
                 <button
                   type="button"
-                  onClick={() => setShowNewGroupModal(false)}
+                  onClick={handleCloseNewGroupModal}
                   className="px-4 py-2 text-xs font-semibold cw-surface-secondary cw-text-main border cw-border rounded-xl transition"
                 >
                   Hủy
@@ -3344,6 +4718,22 @@ export default function ChatApp() {
             />
           </div>
         </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* GIAO DIỆN CUỘC GỌI WEBRTC 1-1 (CALL OVERLAY)                   */}
+      {/* ============================================================== */}
+      {callState && (
+        <CallOverlay
+          callState={callState}
+          onAcceptCall={handleAcceptCall}
+          onRejectCall={handleRejectCall}
+          onEndCall={() => handleEndCall('Người dùng đã kết thúc cuộc gọi.')}
+          onToggleAudio={handleToggleAudio}
+          onToggleVideo={handleToggleVideo}
+          localStream={localStream}
+          remoteStream={remoteStream}
+        />
       )}
     </div>
   );

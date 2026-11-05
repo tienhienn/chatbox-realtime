@@ -120,3 +120,130 @@ sequenceDiagram
      - Xóa userId khỏi Map.
      - Cập nhật thời điểm `lastSeen = new Date()` vào MongoDB đúng một lần duy nhất.
      - Phát sự kiện `user:status` (`isOnline: false, lastSeen`) tới toàn bộ client.
+
+
+---
+
+## 5. Kiến Trúc Tín Hiệu & Cuộc Gọi Thoại WebRTC 1-1 (WebRTC Voice Call Signaling)
+
+Hệ thống sử dụng **Socket.IO làm kênh trao đổi tín hiệu (Signaling Plane)** và **WebRTC RTCPeerConnection làm kênh truyền tải âm thanh trực tiếp giữa hai máy khách (Peer-to-Peer Media Plane)**. Dữ liệu âm thanh không đi qua máy chủ Socket.IO.
+
+### 5.1 Bảng sự kiện tín hiệu cuộc gọi (WebRTC Call Events)
+
+| Sự kiện (Event) | Hướng truyền | Payload | Mô tả & Ràng buộc bảo mật |
+| :--- | :--- | :--- | :--- |
+| `call:start` | Client -> Server | `{ conversationId, targetUserId, callType: 'voice', offer }` | Khởi tạo cuộc gọi. Xác thực 1-1 private, cả hai là thành viên, không bị chặn, callee trực tuyến và không bận (`BUSY`). Sinh `callId` duy nhất và đặt hẹn giờ đổ chuông (35 giây). |
+| `call:incoming` | Server -> Callee | `{ callId, conversationId, callType, caller, offer, isMutedConversation }` | Thông báo cuộc gọi đến cho người nhận kèm thông tin người gọi và SDP Offer. |
+| `call:accept` | Callee -> Server | `{ callId, answer }` | Chấp nhận cuộc gọi kèm SDP Answer. Chuyển trạng thái phiên sang `connected` và hủy hẹn giờ timeout. |
+| `call:accepted` | Server -> Caller | `{ callId, conversationId, calleeId, answer }` | Thông báo cho người gọi biết đối phương đã chấp nhận và chuyển tiếp SDP Answer. |
+| `call:offer` | Client -> Server -> Peer | `{ callId, offer }` | Trao đổi SDP Offer độc lập khi cần thiết lập hoặc tái đàm phán phiên WebRTC. |
+| `call:answer` | Client -> Server -> Peer | `{ callId, answer }` | Trao đổi SDP Answer phản hồi cho SDP Offer. |
+| `call:ice-candidate` | Client -> Server -> Peer | `{ callId, candidate }` | Chuyển tiếp các ứng viên mạng ICE Candidate giữa 2 người dùng để thiết lập đường truyền P2P tối ưu. |
+| `call:media-toggle` | Client -> Server -> Peer | `{ callId, isAudioMuted }` | Đồng bộ trạng thái bật/tắt micro trong cuộc gọi thời gian thực. |
+| `call:reject` | Callee -> Server | `{ callId, reason }` | Từ chối cuộc gọi đến. Hủy phiên gọi và giải phóng người dùng khỏi `userActiveCall`. |
+| `call:rejected` | Server -> Both | `{ callId, conversationId, rejectedBy, reason }` | Phát thông báo từ chối cuộc gọi tới cả hai bên. |
+| `call:end` | Client -> Server | `{ callId, reason }` | Kết thúc cuộc gọi đang diễn ra hoặc đang đổ chuông. Dọn dẹp phiên và dừng tracks. |
+| `call:ended` | Server -> Both | `{ callId, conversationId, endedBy, reason }` | Thông báo cuộc gọi đã kết thúc cho cả hai người dùng. |
+| `call:timeout` | Server -> Both | `{ callId, conversationId, reason }` | Tự động kích hoạt khi hết 35 giây đổ chuông mà người nhận không phản hồi. |
+| `call:answered-elsewhere` | Server -> Callee other tabs | `{ callId }` | Ẩn popup đổ chuông trên các tab trình duyệt khác của người nhận khi một tab đã chấp nhận. |
+
+### 5.2 Sơ đồ luồng tín hiệu cuộc gọi thoại WebRTC 1-1
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Alice as Alice (Caller)
+    participant Socket as Socket.IO Server
+    actor Bob as Bob (Callee)
+
+    Note over Alice: Alice bấm "Gọi thoại" trong hội thoại 1-1
+    Alice->>Alice: getUserMedia({ audio: true }) & tạo RTCPeerConnection
+    Alice->>Alice: pc.createOffer() & pc.setLocalDescription(offer)
+    Alice->>Socket: call:start { conversationId, targetUserId: BobId, callType: 'voice', offer }
+    Socket->>Socket: Kiểm tra xác thực, 1-1, chặn 2 chiều, Bob Online & không bận
+    Socket-->>Alice: Ack callback({ success: true, callId })
+    Socket->>Bob: call:incoming { callId, caller: Alice, offer }
+
+    Note over Bob: Bob nghe chuông và hiển thị popup cuộc gọi đến
+    alt Bob từ chối cuộc gọi
+        Bob->>Socket: call:reject { callId, reason }
+        Socket->>Alice: call:rejected { callId, reason }
+        Alice->>Alice: Dừng local tracks & đóng RTCPeerConnection
+    else Bob chấp nhận cuộc gọi
+        Bob->>Bob: getUserMedia({ audio: true }) & tạo RTCPeerConnection
+        Bob->>Bob: pc.setRemoteDescription(offer)
+        Bob->>Bob: pc.createAnswer() & pc.setLocalDescription(answer)
+        Bob->>Socket: call:accept { callId, answer }
+        Socket->>Alice: call:accepted { callId, answer }
+        Alice->>Alice: pc.setRemoteDescription(answer)
+
+        par Trao đổi ICE Candidates qua Socket.IO Signaling
+            Alice->>Socket: call:ice-candidate { callId, candidate }
+            Socket->>Bob: call:ice-candidate { candidate }
+            Bob->>Bob: pc.addIceCandidate(candidate)
+        and
+            Bob->>Socket: call:ice-candidate { callId, candidate }
+            Socket->>Alice: call:ice-candidate { candidate }
+            Alice->>Alice: pc.addIceCandidate(candidate)
+        end
+
+        Note over Alice,Bob: KẾT NỐI P2P THÀNH CÔNG (Direct WebRTC Audio Stream)
+        Alice-->>Bob: Trao đổi âm thanh trực tiếp (Không qua máy chủ)
+
+        opt Bật / Tắt micro
+            Alice->>Alice: track.enabled = false
+            Alice->>Socket: call:media-toggle { callId, isAudioMuted: true }
+            Socket->>Bob: call:media-toggle { isAudioMuted: true }
+            Bob->>Bob: Hiển thị "Đối phương đang tắt micro"
+        end
+
+        opt Kết thúc cuộc gọi
+            Bob->>Socket: call:end { callId }
+            Socket->>Alice: call:ended { callId }
+            Socket->>Bob: call:ended { callId }
+            Alice->>Alice: Dừng audio tracks & giải phóng tài nguyên micro
+            Bob->>Bob: Dừng audio tracks & giải phóng tài nguyên micro
+        end
+    end
+```
+
+### 5.3 Cấu hình STUN / TURN
+
+- **Môi trường phát triển:** Mặc định sử dụng các máy chủ STUN công cộng của Google (`stun:stun.l.google.com:19302`, `stun:stun1.l.google.com:19302`).
+- **Môi trường Production:** Hỗ trợ cấu hình máy chủ TURN qua các biến môi trường:
+  - `VITE_TURN_URL`
+  - `VITE_TURN_USERNAME`
+  - `VITE_TURN_CREDENTIAL`
+- **Lưu ý kỹ thuật:** Máy chủ STUN chỉ hỗ trợ tìm kiếm địa chỉ IP công khai phản hồi (Reflexive Candidate). Trong các môi trường mạng phức tạp (Symmetric NAT, Firewall công ty hoặc trường học chặn cổng UDP), cần có máy chủ TURN (Relay) để đảm bảo khả năng kết nối 100%.
+
+### 5.4 Đồng bộ Lịch sử Cuộc gọi (Call History Synchronization)
+
+Khi một phiên gọi kết thúc (bất kể lý do thành công, nhỡ, từ chối hay hủy), Socket Server tự động:
+1. Ghi một bản ghi tin nhắn mới vào MongoDB với `type: 'call'` và subdocument `callInfo`.
+2. Tính toán `durationSeconds` (Server-authoritative) từ mốc `answeredAt`/`connectedAt` và `endedAt`.
+3. Phát sự kiện `message:new` tới phòng `conversation:${conversationId}` và tới từng socket cá nhân `user:${callerId}`, `user:${calleeId}`:
+   ```json
+   {
+     "conversationId": "65b...",
+     "message": {
+       "_id": "67b...",
+       "conversationId": "65b...",
+       "senderId": { "_id": "65a...", "username": "alice", "displayName": "Alice" },
+       "type": "call",
+       "content": "Cuộc gọi thoại",
+       "callInfo": {
+         "callId": "call_1793813...",
+         "callerId": { "_id": "65a...", "username": "alice" },
+         "receiverId": { "_id": "65b...", "username": "bob" },
+         "callType": "audio",
+         "status": "completed",
+         "startedAt": "2026-11-05T00:10:00.000Z",
+         "answeredAt": "2026-11-05T00:10:05.000Z",
+         "endedAt": "2026-11-05T00:15:37.000Z",
+         "durationSeconds": 332
+       },
+       "createdAt": "2026-11-05T00:15:37.000Z"
+     }
+   }
+   ```
+4. Phát sự kiện `conversation:updated` để cập nhật preview thanh bên (`lastMessageId`, `lastMessageAt`).

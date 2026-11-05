@@ -1,155 +1,136 @@
-# Hướng Dẫn Cài Đặt Hệ Thống (SETUP.md)
+# Hướng Dẫn Cài Đặt & Cấu Hình Đa Môi Trường (SETUP.md)
 
-Tài liệu này hướng dẫn chi tiết cách thiết lập môi trường phát triển cho dự án **ChatWeb** từ một máy tính mới hoàn toàn, bao gồm cả hai phương án triển khai cơ sở dữ liệu: **Docker Compose (Khuyến nghị chuẩn DevOps)** và **MongoDB Local Windows Service**.
+Tài liệu này hướng dẫn chi tiết cách thiết lập và vận hành dự án **ChatWeb** trên 3 môi trường tách biệt hoàn toàn: **Development (Phát triển cục bộ)**, **Testing (Kiểm thử tự động cách ly)** và **Production (Triển khai thực tế với MongoDB Atlas + Render + Vercel)**.
 
 ---
 
 ## 1. Yêu cầu tiên quyết (Prerequisites)
 
-- **Hệ điều hành**: Windows 10/11 (64-bit)
-- **Node.js**: Phiên bản 20.x hoặc 22.x LTS (Dự án đang dùng `v22.12.0`)
+- **Hệ điều hành**: Windows 10/11, macOS hoặc Linux (64-bit)
+- **Node.js**: Phiên bản 20.x hoặc 22.x LTS
 - **npm**: Phiên bản 10.x trở lên
 - **Git**: Phiên bản 2.x
-- **Docker Desktop**: Docker Engine 28.x/29.x + Docker Compose v5.x (Cho phương án Docker)
+- **Docker Desktop**: Docker Engine + Docker Compose (Cho môi trường Development & Testing)
 - **MongoDB Compass**: Giao diện trực quan xem dữ liệu NoSQL
 
 ---
 
-## 2. Thiết Lập Cơ Sở Dữ Liệu MongoDB
+## 2. Thiết Lập Cơ Sở Dữ Liệu MongoDB (Docker Compose)
 
-### Phương án A: Triển khai MongoDB bằng Docker Compose (Khuyến nghị)
-
-Dự án đã cấu hình sẵn file `compose.yaml` ở thư mục gốc:
+Dự án đã cấu hình sẵn file [`compose.yaml`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/compose.yaml) ở thư mục gốc:
 - Sử dụng Docker image chính thức: `mongo:8.0`.
-- Sử dụng **Named Volume** `chatweb_mongo_data` để lưu trữ dữ liệu bền vững (persistence) không lo mất dữ liệu khi restart container.
-- **Ánh xạ cổng `27018:27017`**: Tránh hoàn toàn xung đột với cổng `27017` của MongoDB local nếu máy chủ đã cài đặt Windows Service.
+- Sử dụng **Named Volume** `chatweb_mongo_data` để lưu trữ dữ liệu bền vững (persistence) không lo mất dữ liệu khi khởi động lại container.
+- Hỗ trợ tùy biến cổng qua biến môi trường `${MONGO_HOST_PORT:-27018}:27017` và tên DB khởi tạo `${MONGO_INITDB_DATABASE:-chatweb_db}`.
 
-#### Khởi chạy MongoDB container:
+### Khởi chạy MongoDB container:
 ```bash
 docker compose up -d
 ```
 
-#### Kiểm tra container đang chạy:
+### Kiểm tra container đang chạy:
 ```bash
 docker compose ps
 ```
-Kết quả hiển thị `chatweb-mongodb` với trạng thái `Up` và cổng `0.0.0.0:27018->27017/tcp`.
 
-#### Dừng container khi không sử dụng:
+### Dừng container khi không sử dụng:
 ```bash
 docker compose down
 ```
-*(Dữ liệu trong named volume `chatweb_mongo_data` vẫn được giữ nguyên an toàn)*.
+*(Tuyệt đối không dùng cờ `-v` để bảo toàn dữ liệu trong named volume `chatweb_mongo_data`)*.
 
 ---
 
-### Phương án B: Cài đặt MongoDB Local Windows Service (Dự phòng)
+## 3. Phân Tách Cấu Hình 3 Môi Trường (Environment Separation)
 
-Nếu máy tính không hỗ trợ ảo hóa hoặc không cài Docker Desktop:
-```powershell
-# Chạy PowerShell bằng quyền Administrator:
-winget install MongoDB.Server --accept-package-agreements --accept-source-agreements
-winget install MongoDB.Shell --accept-package-agreements --accept-source-agreements
-winget install MongoDB.Compass.Full --accept-package-agreements --accept-source-agreements
-```
-MongoDB Service sẽ chạy ngầm tại cổng `127.0.0.1:27017`.
+Dự án áp dụng cơ chế kiểm tra biến môi trường tập trung tại [`server/src/config/env.js`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/server/src/config/env.js) và [`client/src/config/env.js`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/client/src/config/env.js). Không có bất kỳ URI cơ sở dữ liệu hay khóa bí mật `JWT_SECRET` nào bị hardcode trong mã nguồn.
 
----
+### 3.1. Môi trường Development (Cục bộ)
 
-## 3. Sao Lưu & Phục Hồi Dữ Liệu Giữa Local và Docker
-
-Dự án cung cấp sẵn hai công cụ tự động:
-
-1. **Sao lưu dữ liệu từ MongoDB Local**:
-   ```bash
-   node server/scripts/backup-local.js
+1. **Backend (`server/.env`)** — Sao chép từ [`server/.env.example`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/server/.env.example):
+   ```env
+   NODE_ENV=development
+   PORT=5000
+   MONGODB_URI=mongodb://127.0.0.1:27018/chatweb_db
+   MONGODB_TEST_URI=mongodb://127.0.0.1:27018/chatweb_test_db
+   CLIENT_URL=http://localhost:5173
+   JWT_SECRET=<chuoi_bi_mat_ngau_nhien_manh>
+   JWT_EXPIRES_IN=7d
    ```
-   Dữ liệu được xuất an toàn thành các file JSON kèm `manifest.json` trong thư mục `backup/`.
 
-2. **Phục hồi dữ liệu vào MongoDB Docker**:
-   ```bash
-   node server/scripts/restore-data.js
+2. **Frontend (`client/.env`)** — Sao chép từ [`client/.env.example`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/client/.env.example):
+   ```env
+   VITE_API_URL=http://localhost:5000/api
+   VITE_SOCKET_URL=http://localhost:5000
+   VITE_PORT=5173
+   VITE_BACKEND_PROXY_TARGET=http://localhost:5000
    ```
-   Tự động nạp toàn bộ các bản ghi người dùng, hội thoại và tin nhắn vào cơ sở dữ liệu Docker `mongodb://127.0.0.1:27018/chatweb_db`.
+
+### 3.2. Môi trường Testing (Kiểm thử tự động cách ly)
+
+- Có thể cấu hình trực tiếp `MONGODB_TEST_URI` trong `server/.env` hoặc tạo file riêng `server/.env.test` từ mẫu [`server/.env.test.example`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/server/.env.test.example).
+- Cơ chế bảo vệ tại [`server/src/config/env.js`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/server/src/config/env.js) và [`server/test/testEnv.js`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/server/test/testEnv.js) **từ chối tuyệt đối** mọi kết nối kiểm thử trỏ vào cơ sở dữ liệu chính `chatweb_db`.
+- Các máy chủ kiểm thử tự động lắng nghe trên cổng trống động (`TEST_PORT=0`) hoặc cổng cấu hình qua biến môi trường.
+
+### 3.3. Môi trường Production (MongoDB Atlas + Render + Vercel)
+
+1. **Backend trên Render (Environment Variables)**:
+   ```env
+   NODE_ENV=production
+   PORT=10000
+   MONGODB_URI=mongodb+srv://<db_user>:<db_password>@<cluster>.mongodb.net/chatweb_db?retryWrites=true&w=majority
+   CLIENT_URL=https://your-chatweb-app.vercel.app
+   JWT_SECRET=<khoa_bi_mat_ngau_nhien_toi_thieu_32_ky_tu>
+   JWT_EXPIRES_IN=7d
+   ```
+   - Lưu ý: Khi `NODE_ENV=production`, hệ thống tự động bật cờ cookie `Secure: true`, `SameSite: 'none'` (phục vụ xác thực chéo tên miền giữa Vercel và Render qua HTTPS) và chặn mọi cấu hình trỏ về `localhost` hoặc `JWT_SECRET` yếu.
+
+2. **Frontend trên Vercel (Environment Variables)**:
+   ```env
+   VITE_API_URL=https://your-chatweb-backend.onrender.com/api
+   VITE_SOCKET_URL=https://your-chatweb-backend.onrender.com
+   # Tùy chọn cấu hình máy chủ TURN cho WebRTC xuyên NAT/Firewall:
+   # VITE_TURN_URL=turn:your-turn-server.example.com:3478
+   # VITE_TURN_USERNAME=your_turn_user
+   # VITE_TURN_CREDENTIAL=your_turn_password
+   ```
 
 ---
 
-## 4. Cài đặt mã nguồn dự án
+## 4. Sao Lưu & Phục Hồi Dữ Liệu An Toàn (Backup & Restore Safety)
 
-### Bước 4.1: Mở thư mục dự án
-```powershell
-cd /path/to/chatbox-realtime
-```
+1. **Sao lưu dữ liệu (`backup-local.js`)**:
+   - Đọc chuỗi kết nối từ `MONGODB_BACKUP_URI` (hoặc `MONGODB_URI` trong `server/.env`).
+   - Tự động che mật khẩu trong `manifest.json`.
+   ```powershell
+   npm run db:backup
+   ```
 
-### Bước 4.2: Cài đặt Dependencies cho toàn bộ dự án
-Chạy lệnh cài đặt từ thư mục gốc:
+2. **Phục hồi dữ liệu (`restore-data.js`)**:
+   - **Bắt buộc** khai báo biến môi trường riêng `MONGODB_RESTORE_URI` (không tự động lấy `MONGODB_URI` để tránh ghi đè nhầm vào database đang chạy).
+   - **Mặc định chạy ở chế độ Dry-Run (chỉ kiểm tra, không ghi dữ liệu)**:
+     ```powershell
+     $env:MONGODB_RESTORE_URI="mongodb://127.0.0.1:27018/chatweb_db"; node server/scripts/restore-data.js
+     ```
+   - Chỉ khi cần phục hồi thực sự, quản trị viên mới truyền đồng thời `CONFIRM_RESTORE=YES` và cờ `--execute`:
+     ```powershell
+     $env:MONGODB_RESTORE_URI="mongodb://127.0.0.1:27018/chatweb_db"; $env:CONFIRM_RESTORE="YES"; node server/scripts/restore-data.js --execute
+     ```
+
+---
+
+## 5. Khởi Động & Kiểm Thử Dự Án
+
+### Cài đặt toàn bộ gói phụ thuộc:
 ```powershell
 npm run install:all
 ```
-*(Lệnh này tự động chạy `npm install` ở root, `server/` và `client/`)*.
 
----
-
-## 5. Cấu hình Biến môi trường (.env)
-
-### Backend (`server/.env`):
-Tạo file `server/.env` (tham khảo `server/.env.example`):
-```env
-PORT=5000
-
-# Kết nối Docker MongoDB (Cổng 27018):
-MONGODB_URI=mongodb://127.0.0.1:27018/chatweb_db
-
-# Hoặc kết nối Local Service (nếu không dùng Docker):
-# MONGODB_URI=mongodb://127.0.0.1:27017/chatweb_db
-
-CLIENT_URL=http://localhost:5173
-JWT_SECRET=chatweb_development_secret_key_2026_nosql_project
-```
-
-### Frontend (`client/.env`):
-Tạo file `client/.env` (tham khảo `client/.env.example`):
-```env
-VITE_API_URL=http://localhost:5000/api
-VITE_SOCKET_URL=http://localhost:5000
-```
-
----
-
-## 6. Khởi động dự án
-
-Tại thư mục gốc, chỉ cần một lệnh duy nhất:
+### Khởi chạy môi trường phát triển:
 ```powershell
 npm run dev
 ```
 
-Hệ thống sẽ chạy song song:
-- **Express Backend API & Socket.IO**: `http://localhost:5000`
-- **React Frontend (Vite HMR)**: `http://localhost:5173`
-- **MongoDB NoSQL Database**: Đang chạy trong Docker tại `127.0.0.1:27018`.
-
-Mở trình duyệt truy cập: **`http://localhost:5173`**.
-
----
-
-## 7. Xem và kiểm tra dữ liệu với MongoDB Compass
-
-1. Mở phần mềm **MongoDB Compass** trên máy tính.
-2. Dán chuỗi kết nối:
-   - Với Docker: `mongodb://127.0.0.1:27018/chatweb_db`
-   - Với Local Service: `mongodb://127.0.0.1:27017/chatweb_db`
-3. Nhấn **Connect**.
-4. Bạn sẽ thấy database `chatweb_db` với 3 collection: `users`, `conversations`, `messages` chứa toàn bộ dữ liệu JSON trực quan để thuyết trình với giảng viên.
-
----
-
-## 8. Chạy kiểm thử tự động (Automated Test Suites)
-
+### Chạy toàn bộ 7 bộ kiểm thử tự động trên `chatweb_test_db`:
 ```powershell
-# Chạy toàn bộ 57 bài test kiểm thử tích hợp (REST API + Socket.IO):
 npm run test:all
-
-# Hoặc chạy kiểm thử riêng lẻ:
-npm test              # 33 bài test REST API & Authentication
-npm run test:socket   # 24 bài test Socket.IO Real-time & MongoDB
 ```

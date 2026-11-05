@@ -1,7 +1,4 @@
-const BACKEND_ORIGIN = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(
-  /\/api\/?$/,
-  ''
-);
+import { BACKEND_ORIGIN } from '../config/env';
 
 /**
  * Chuẩn hóa đường dẫn tệp phương tiện (hình ảnh, ảnh đại diện, tệp đính kèm)
@@ -167,4 +164,31 @@ export function isSameCalendarDay(d1, d2) {
     a.getFullYear() === b.getFullYear()
   );
 }
+
+/**
+ * Định dạng thời lượng cuộc gọi thoại bằng tiếng Việt (05:32 hoặc 05 phút 32 giây)
+ */
+export function formatCallDurationVN(totalSeconds = 0, verbose = false) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const hours = Math.floor(sec / 3600);
+  const minutes = Math.floor((sec % 3600) / 60);
+  const remainingSeconds = sec % 60;
+
+  if (verbose) {
+    const parts = [];
+    if (hours > 0) parts.push(`${hours} giờ`);
+    if (minutes > 0 || hours > 0) parts.push(`${minutes} phút`);
+    parts.push(`${remainingSeconds} giây`);
+    return parts.join(' ');
+  }
+
+  const mm = String(minutes).padStart(2, '0');
+  const ss = String(remainingSeconds).padStart(2, '0');
+  if (hours > 0) {
+    const hh = String(hours).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }
+  return `${mm}:${ss}`;
+}
+
 

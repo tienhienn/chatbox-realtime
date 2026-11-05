@@ -30,5 +30,19 @@ export const authService = {
     const res = await api.get(`/users/search?q=${encodeURIComponent(query)}`);
     return res.data;
   },
-};
 
+  async getBlockedUsers() {
+    const res = await api.get('/users/blocked');
+    return res.data;
+  },
+
+  async blockUser(userId) {
+    const res = await api.post(`/users/${userId}/block`);
+    return res.data;
+  },
+
+  async unblockUser(userId) {
+    const res = await api.delete(`/users/${userId}/block`);
+    return res.data;
+  },
+};

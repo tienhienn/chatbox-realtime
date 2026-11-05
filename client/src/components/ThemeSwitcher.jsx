@@ -8,7 +8,12 @@ const THEME_OPTIONS = [
   { value: 'system', label: 'Theo hệ thống', shortLabel: 'Hệ thống', icon: Monitor },
 ];
 
-export default function ThemeSwitcher({ variant = 'dropdown' }) {
+export default function ThemeSwitcher({
+  variant = 'dropdown',
+  placement = 'bottom-end',
+  buttonClassName = '',
+  iconClassName = 'w-4 h-4',
+}) {
   const { theme, resolvedTheme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
@@ -66,6 +71,15 @@ export default function ThemeSwitcher({ variant = 'dropdown' }) {
   const CurrentIcon =
     theme === 'system' ? Monitor : resolvedTheme === 'dark' ? Moon : Sun;
 
+  let menuPositionClass = 'right-0 mt-2';
+  if (placement === 'right-end') {
+    menuPositionClass = 'left-full bottom-0 ml-2.5';
+  } else if (placement === 'top-center') {
+    menuPositionClass = 'bottom-full left-1/2 -translate-x-1/2 mb-2';
+  } else if (placement === 'bottom-start') {
+    menuPositionClass = 'left-0 mt-2';
+  }
+
   return (
     <div className="relative" ref={containerRef}>
       <button
@@ -74,15 +88,18 @@ export default function ThemeSwitcher({ variant = 'dropdown' }) {
         aria-label="Đổi chế độ giao diện sáng hoặc tối"
         aria-expanded={open}
         title="Chế độ giao diện (Sáng / Tối / Hệ thống)"
-        className="p-2 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
+        className={
+          buttonClassName ||
+          'p-2 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center'
+        }
       >
-        <CurrentIcon className="w-4 h-4" />
+        <CurrentIcon className={iconClassName} />
       </button>
 
       {open && (
         <div
           role="menu"
-          className="absolute right-0 mt-2 w-44 rounded-2xl cw-surface border cw-border cw-popover-shadow p-1.5 z-50 space-y-0.5"
+          className={`absolute ${menuPositionClass} w-44 rounded-2xl cw-surface border cw-border cw-popover-shadow p-1.5 z-50 space-y-0.5`}
         >
           <div className="px-2.5 py-1 text-[11px] font-medium cw-text-secondary">
             Chế độ hiển thị

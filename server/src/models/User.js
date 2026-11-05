@@ -53,6 +53,12 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    blockedUsers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
   },
   {
     timestamps: true,
@@ -73,6 +79,8 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+userSchema.index({ blockedUsers: 1 });
+
 // Method kiểm tra mật khẩu
 userSchema.methods.comparePassword = async function (candidatePassword) {
   if (!this.passwordHash) {
@@ -88,4 +96,3 @@ userSchema.statics.hashPassword = async function (plainPassword) {
 };
 
 export const User = mongoose.model('User', userSchema);
-

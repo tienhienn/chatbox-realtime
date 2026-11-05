@@ -1,14 +1,14 @@
 import express from 'express';
 import http from 'http';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
 import mongoose from 'mongoose';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
+
+// Import cấu hình môi trường tập trung (đã xác thực bắt buộc)
+import { env, maskMongoUri } from './config/env.js';
 
 // Import Routes
 import authRoutes from './routes/auth.routes.js';
@@ -19,19 +19,7 @@ import uploadRoutes from './routes/upload.routes.js';
 import { protectUploadedFiles } from './middleware/upload.js';
 import { setupSocketIO } from './socket/socketHandler.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// 1. Tải biến môi trường
-dotenv.config();
-
-const PORT = process.env.PORT || 5000;
-// Tách biệt hoàn toàn database test và database ứng dụng
-const MONGODB_URI =
-  process.env.NODE_ENV === 'test'
-    ? process.env.MONGODB_TEST_URI || 'mongodb://127.0.0.1:27018/chatweb_test_db'
-    : process.env.MONGODB_URI || 'mongodb://127.0.0.1:27018/chatweb_db';
-const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
+const { PORT, MONGODB_URI, CLIENT_URL, CLIENT_ORIGINS } = env;
 
 const app = express();
 const server = http.createServer(app);
@@ -39,9 +27,9 @@ const server = http.createServer(app);
 // 2. Cấu hình Socket.IO dùng chung HTTP server
 const io = new Server(server, {
   cors: {
-    origin: CLIENT_URL,
+    origin: CLIENT_ORIGINS,
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   },
 });
 app.set('io', io);
@@ -54,7 +42,7 @@ app.use(
 );
 app.use(
   cors({
-    origin: CLIENT_URL,
+    origin: CLIENT_ORIGINS,
     credentials: true,
   })
 );
@@ -63,10 +51,10 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
 
 // Phục vụ tệp tĩnh tải lên có kiểm tra phân quyền đối với tệp đính kèm riêng tư
-app.use('/uploads', protectUploadedFiles, express.static(path.resolve(__dirname, '../uploads')));
+app.use('/uploads', protectUploadedFiles, express.static(env.UPLOAD_DIR));
 
 // Rate limiter chung cho toàn bộ API (bỏ qua khi đang chạy test để không ảnh hưởng bài kiểm thử tải)
-if (process.env.NODE_ENV !== 'test') {
+if (!env.isTest) {
   const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 300,
@@ -89,27 +77,27 @@ mongoose
   })
   .then(() => {
     mongoStatus = 'connected';
-    if (process.env.NODE_ENV !== 'test') {
-      console.log(`[Database] Kết nối thành công tới MongoDB: ${MONGODB_URI}`);
+    if (!env.isTest) {
+      console.log(`[Database] Kết nối thành công tới MongoDB: ${maskMongoUri(MONGODB_URI)}`);
     }
   })
   .catch((err) => {
     mongoStatus = 'error';
-    if (process.env.NODE_ENV !== 'test') {
+    if (!env.isTest) {
       console.error(`[Database Error] Không thể kết nối MongoDB:`, err.message);
     }
   });
 
 mongoose.connection.on('disconnected', () => {
   mongoStatus = 'disconnected';
-  if (process.env.NODE_ENV !== 'test') {
+  if (!env.isTest) {
     console.warn('[Database] Mất kết nối tới MongoDB');
   }
 });
 
 mongoose.connection.on('reconnected', () => {
   mongoStatus = 'connected';
-  if (process.env.NODE_ENV !== 'test') {
+  if (!env.isTest) {
     console.log('[Database] Đã kết nối lại tới MongoDB');
   }
 });
@@ -124,12 +112,13 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
     server: 'ChatWeb Express Backend',
+    environment: env.NODE_ENV,
     database: {
       status: isDbReady ? 'connected' : mongoStatus,
       readyState: mongoose.connection.readyState,
-      dbName: mongoose.connection.name || 'chatweb_db',
-      host: mongoose.connection.host || '127.0.0.1',
-      port: mongoose.connection.port || 27017,
+      dbName: mongoose.connection.name || null,
+      host: mongoose.connection.host || null,
+      port: mongoose.connection.port || null,
     },
     clientAllowedOrigin: CLIENT_URL,
   });
@@ -155,7 +144,7 @@ app.use((req, res, next) => {
 
 // 9. Middleware xử lý lỗi tập trung (Error Handler)
 app.use((err, req, res, next) => {
-  if (process.env.NODE_ENV !== 'test') {
+  if (!env.isTest) {
     console.error('[Unhandled Error]', err.stack || err.message);
   }
 
@@ -189,14 +178,14 @@ app.use((err, req, res, next) => {
   res.status(statusCode).json({
     success: false,
     message: err.message || 'Lỗi máy chủ nội bộ',
-    ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
+    ...(env.isDevelopment && { stack: err.stack }),
   });
 });
 
 // 10. Khởi động server (chỉ lắng nghe khi không phải môi trường test)
-if (process.env.NODE_ENV !== 'test') {
+if (!env.isTest) {
   server.listen(PORT, () => {
-    console.log(`[ChatWeb Server] Đang chạy tại http://localhost:${PORT}`);
+    console.log(`[ChatWeb Server] Đang chạy trên cổng ${PORT} (Môi trường: ${env.NODE_ENV})`);
     console.log(`[Socket.IO] Đã sẵn sàng lắng nghe kết nối`);
     console.log(`[CORS] Cho phép truy cập từ: ${CLIENT_URL}`);
   });

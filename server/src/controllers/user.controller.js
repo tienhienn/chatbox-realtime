@@ -1,6 +1,31 @@
 import { User } from '../models/User.js';
 import { isValidObjectId } from '../middleware/validate.js';
 
+/**
+ * Kiểm tra trạng thái chặn hai chiều giữa userA và userB
+ */
+export async function checkBlockBetweenUsers(userIdA, userIdB) {
+  if (!userIdA || !userIdB) {
+    return { isBlockedByA: false, isBlockedByB: false, isBlocked: false };
+  }
+  const [userA, userB] = await Promise.all([
+    User.findById(userIdA).select('blockedUsers').lean(),
+    User.findById(userIdB).select('blockedUsers').lean(),
+  ]);
+
+  const idAStr = userIdA.toString();
+  const idBStr = userIdB.toString();
+
+  const isBlockedByA = (userA?.blockedUsers || []).some((id) => id.toString() === idBStr);
+  const isBlockedByB = (userB?.blockedUsers || []).some((id) => id.toString() === idAStr);
+
+  return {
+    isBlockedByA,
+    isBlockedByB,
+    isBlocked: isBlockedByA || isBlockedByB,
+  };
+}
+
 export const searchUsers = async (req, res, next) => {
   try {
     const { q } = req.query;
@@ -11,7 +36,7 @@ export const searchUsers = async (req, res, next) => {
       });
     }
 
-    const keyword = q.trim();
+    const keyword = q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(keyword, 'i');
 
     // Tìm kiếm theo username, displayName hoặc email, loại trừ chính người dùng hiện tại
@@ -111,6 +136,134 @@ export const updateMe = async (req, res, next) => {
       success: true,
       message: 'Cập nhật thông tin thành công',
       user: updatedUser.toJSON(),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Lấy danh sách người dùng đã bị chặn bởi người dùng hiện tại
+ */
+export const getBlockedUsers = async (req, res, next) => {
+  try {
+    const me = await User.findById(req.user._id).populate(
+      'blockedUsers',
+      'username displayName avatarUrl bio lastSeen'
+    );
+
+    res.status(200).json({
+      success: true,
+      blockedUsers: me?.blockedUsers || [],
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Chặn một người dùng (Block user)
+ */
+export const blockUser = async (req, res, next) => {
+  try {
+    const { id: targetUserId } = req.params;
+
+    if (!isValidObjectId(targetUserId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'ID người dùng không hợp lệ.',
+      });
+    }
+
+    if (targetUserId.toString() === req.user._id.toString()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Không thể tự chặn chính mình.',
+      });
+    }
+
+    const targetUser = await User.findById(targetUserId);
+    if (!targetUser) {
+      return res.status(404).json({
+        success: false,
+        message: 'Người dùng không tồn tại.',
+      });
+    }
+
+    await User.findByIdAndUpdate(req.user._id, {
+      $addToSet: { blockedUsers: targetUser._id },
+    });
+
+    const io = req.app?.get('io');
+    if (io) {
+      io.to(`user:${req.user._id}`).emit('user:block-updated', {
+        blockerId: req.user._id.toString(),
+        targetUserId: targetUser._id.toString(),
+        action: 'block',
+      });
+      io.to(`user:${targetUser._id}`).emit('user:block-updated', {
+        blockerId: req.user._id.toString(),
+        targetUserId: targetUser._id.toString(),
+        action: 'block',
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã chặn người dùng thành công.',
+      isBlocked: true,
+      isBlockedByMe: true,
+      data: {
+        targetUserId: targetUser._id,
+        isBlockedByMe: true,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Bỏ chặn một người dùng (Unblock user)
+ */
+export const unblockUser = async (req, res, next) => {
+  try {
+    const { id: targetUserId } = req.params;
+
+    if (!isValidObjectId(targetUserId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'ID người dùng không hợp lệ.',
+      });
+    }
+
+    await User.findByIdAndUpdate(req.user._id, {
+      $pull: { blockedUsers: targetUserId },
+    });
+
+    const io = req.app?.get('io');
+    if (io) {
+      io.to(`user:${req.user._id}`).emit('user:block-updated', {
+        blockerId: req.user._id.toString(),
+        targetUserId: targetUserId.toString(),
+        action: 'unblock',
+      });
+      io.to(`user:${targetUserId}`).emit('user:block-updated', {
+        blockerId: req.user._id.toString(),
+        targetUserId: targetUserId.toString(),
+        action: 'unblock',
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã bỏ chặn người dùng.',
+      isBlocked: false,
+      isBlockedByMe: false,
+      data: {
+        targetUserId,
+        isBlockedByMe: false,
+      },
     });
   } catch (error) {
     next(error);

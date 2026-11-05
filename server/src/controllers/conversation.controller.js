@@ -2,6 +2,19 @@ import { Conversation } from '../models/Conversation.js';
 import { User } from '../models/User.js';
 import { Message } from '../models/Message.js';
 import { isValidObjectId } from '../middleware/validate.js';
+import { checkBlockBetweenUsers } from './user.controller.js';
+
+const IMAGE_EXT_REGEX = /\.(jpe?g|png|webp|gif)(\?.*)?$/i;
+
+function isAttachmentImage(att, messageType) {
+  if (!att) return false;
+  const mime = (att.mimeType || '').toLowerCase();
+  if (mime.startsWith('image/')) return true;
+  if (IMAGE_EXT_REGEX.test(att.url || '') || IMAGE_EXT_REGEX.test(att.name || '')) {
+    return true;
+  }
+  return messageType === 'image';
+}
 
 export const createPrivateConversation = async (req, res, next) => {
   try {
@@ -42,14 +55,25 @@ export const createPrivateConversation = async (req, res, next) => {
       .populate('members', 'username displayName avatarUrl lastSeen bio')
       .populate({
         path: 'lastMessageId',
-        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
       });
 
+    const blockInfo = await checkBlockBetweenUsers(req.user._id, recipientId);
+
     if (conversation) {
+      const convObj = conversation.toObject();
+      convObj.isMuted = (conversation.mutedBy || []).some(
+        (id) => id.toString() === req.user._id.toString()
+      );
+      convObj.blockStatus = {
+        isBlockedByMe: blockInfo.isBlockedByA,
+        isBlockedByOther: blockInfo.isBlockedByB,
+        isBlocked: blockInfo.isBlocked,
+      };
       return res.status(200).json({
         success: true,
         message: 'Cuộc trò chuyện đã tồn tại',
-        conversation,
+        conversation: convObj,
       });
     }
 
@@ -66,16 +90,24 @@ export const createPrivateConversation = async (req, res, next) => {
       'username displayName avatarUrl lastSeen bio'
     );
 
+    const convObj = conversation.toObject();
+    convObj.isMuted = false;
+    convObj.blockStatus = {
+      isBlockedByMe: blockInfo.isBlockedByA,
+      isBlockedByOther: blockInfo.isBlockedByB,
+      isBlocked: blockInfo.isBlocked,
+    };
+
     // Gửi thông báo real-time tới người nhận nếu đang online
     const io = req.app.get('io');
     if (io) {
-      io.to(`user:${recipientId}`).emit('conversation:new', conversation);
+      io.to(`user:${recipientId}`).emit('conversation:new', convObj);
     }
 
     res.status(201).json({
       success: true,
       message: 'Tạo cuộc trò chuyện 1-1 thành công',
-      conversation,
+      conversation: convObj,
     });
   } catch (error) {
     // Nếu xảy ra race condition trùng unique index privateKey
@@ -96,7 +128,7 @@ export const createPrivateConversation = async (req, res, next) => {
 
 export const createGroupConversation = async (req, res, next) => {
   try {
-    const { name, memberIds, avatarUrl } = req.body;
+    const { name, memberIds, avatarUrl, clientRequestId } = req.body;
 
     if (!name || typeof name !== 'string' || name.trim().length === 0) {
       return res.status(400).json({
@@ -112,8 +144,36 @@ export const createGroupConversation = async (req, res, next) => {
       });
     }
 
+    const normalizedRequestId =
+      typeof clientRequestId === 'string' && clientRequestId.trim().length > 0
+        ? clientRequestId.trim().slice(0, 100)
+        : undefined;
+
+    // 1. Kiểm tra Idempotency key để chống tạo trùng nhóm khi double-click hoặc retry mạng
+    if (normalizedRequestId) {
+      const existingGroup = await Conversation.findOne({
+        type: 'group',
+        createdBy: req.user._id,
+        clientRequestId: normalizedRequestId,
+      })
+        .populate('members', 'username displayName avatarUrl lastSeen bio')
+        .populate('admins', 'username displayName avatarUrl');
+
+      if (existingGroup) {
+        const existingObj = existingGroup.toObject();
+        existingObj.isMuted = false;
+        existingObj.unreadCount = 0;
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          message: 'Nhóm trò chuyện đã được tạo',
+          conversation: existingObj,
+        });
+      }
+    }
+
     // Lọc trùng và kiểm tra ID hợp lệ
-    const validMemberIds = [...new Set(memberIds.filter(isValidObjectId))];
+    const validMemberIds = [...new Set(memberIds.filter(isValidObjectId).map((id) => id.toString()))];
     const currentUserIdStr = req.user._id.toString();
 
     // Thêm người tạo vào danh sách thành viên nếu chưa có
@@ -140,45 +200,76 @@ export const createGroupConversation = async (req, res, next) => {
     let conversation = await Conversation.create({
       type: 'group',
       name: name.trim().slice(0, 100),
-      avatarUrl: avatarUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(name.trim())}`,
+      avatarUrl:
+        avatarUrl ||
+        `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(name.trim())}`,
       members: validMemberIds,
       admins: [req.user._id],
       createdBy: req.user._id,
+      ...(normalizedRequestId ? { clientRequestId: normalizedRequestId } : {}),
     });
 
     conversation = await Conversation.findById(conversation._id)
       .populate('members', 'username displayName avatarUrl lastSeen bio')
       .populate('admins', 'username displayName avatarUrl');
 
+    const convObj = conversation.toObject();
+    convObj.isMuted = false;
+    convObj.unreadCount = 0;
+
     // Gửi thông báo real-time tới tất cả thành viên trong nhóm mới
     const io = req.app.get('io');
     if (io) {
       validMemberIds.forEach((mId) => {
-        io.to(`user:${mId}`).emit('conversation:new', conversation);
+        io.to(`user:${mId}`).emit('conversation:new', convObj);
       });
     }
 
     res.status(201).json({
       success: true,
       message: 'Tạo nhóm trò chuyện thành công',
-      conversation,
+      conversation: convObj,
     });
   } catch (error) {
+    // Nếu xảy ra race condition trùng unique index (createdBy + clientRequestId)
+    if (error.code === 11000 && req.body?.clientRequestId) {
+      const existingGroup = await Conversation.findOne({
+        type: 'group',
+        createdBy: req.user._id,
+        clientRequestId: req.body.clientRequestId.trim(),
+      })
+        .populate('members', 'username displayName avatarUrl lastSeen bio')
+        .populate('admins', 'username displayName avatarUrl');
+
+      if (existingGroup) {
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          message: 'Nhóm trò chuyện đã được tạo',
+          conversation: existingGroup,
+        });
+      }
+    }
     next(error);
   }
 };
 
 export const getConversations = async (req, res, next) => {
   try {
+    const currentUser = await User.findById(req.user._id).select('blockedUsers').lean();
+    const myBlockedSet = new Set(
+      (currentUser?.blockedUsers || []).map((id) => id.toString())
+    );
+
     const conversations = await Conversation.find({
       members: req.user._id,
     })
       .sort({ lastMessageAt: -1, updatedAt: -1 })
-      .populate('members', 'username displayName avatarUrl lastSeen bio')
+      .populate('members', 'username displayName avatarUrl lastSeen bio blockedUsers')
       .populate('admins', 'username displayName avatarUrl')
       .populate({
         path: 'lastMessageId',
-        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
         populate: {
           path: 'senderId',
           select: 'username displayName avatarUrl',
@@ -210,9 +301,39 @@ export const getConversations = async (req, res, next) => {
       unreadMap[item._id.toString()] = item.count;
     });
 
+    const myIdStr = req.user._id.toString();
+
     const conversationsWithUnread = conversations.map((conv) => {
       const convObj = conv.toObject();
       convObj.unreadCount = unreadMap[conv._id.toString()] || 0;
+      convObj.isMuted = (conv.mutedBy || []).some((id) => id.toString() === myIdStr);
+
+      if (convObj.type === 'private') {
+        const otherMember = (convObj.members || []).find(
+          (m) => (m._id || m).toString() !== myIdStr
+        );
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        const isBlockedByMe = otherIdStr ? myBlockedSet.has(otherIdStr) : false;
+        const isBlockedByOther = otherMember
+          ? (otherMember.blockedUsers || []).some((id) => id.toString() === myIdStr)
+          : false;
+
+        convObj.blockStatus = {
+          isBlockedByMe,
+          isBlockedByOther,
+          isBlocked: isBlockedByMe || isBlockedByOther,
+        };
+      }
+
+      // Không trả mảng blockedUsers của thành viên khác về client
+      convObj.members = (convObj.members || []).map((m) => {
+        if (m && typeof m === 'object') {
+          const { blockedUsers, ...rest } = m;
+          return rest;
+        }
+        return m;
+      });
+
       return convObj;
     });
 
@@ -241,7 +362,7 @@ export const getConversationById = async (req, res, next) => {
       .populate('admins', 'username displayName avatarUrl')
       .populate({
         path: 'lastMessageId',
-        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
         populate: {
           path: 'senderId',
           select: 'username displayName avatarUrl',
@@ -256,7 +377,8 @@ export const getConversationById = async (req, res, next) => {
     }
 
     // Kiểm tra quyền: Chỉ thành viên mới được xem chi tiết cuộc trò chuyện
-    const isMember = conversation.members.some((m) => m._id.toString() === req.user._id.toString());
+    const myIdStr = req.user._id.toString();
+    const isMember = conversation.members.some((m) => m._id.toString() === myIdStr);
     if (!isMember) {
       return res.status(403).json({
         success: false,
@@ -265,6 +387,20 @@ export const getConversationById = async (req, res, next) => {
     }
 
     const convObj = conversation.toObject();
+    convObj.isMuted = (conversation.mutedBy || []).some((uId) => uId.toString() === myIdStr);
+
+    if (convObj.type === 'private') {
+      const otherMember = convObj.members.find((m) => m._id.toString() !== myIdStr);
+      if (otherMember) {
+        const blockInfo = await checkBlockBetweenUsers(req.user._id, otherMember._id);
+        convObj.blockStatus = {
+          isBlockedByMe: blockInfo.isBlockedByA,
+          isBlockedByOther: blockInfo.isBlockedByB,
+          isBlocked: blockInfo.isBlocked,
+        };
+      }
+    }
+
     // Đếm số tin nhắn chưa đọc
     const unreadCount = await Message.countDocuments({
       conversationId: id,
@@ -323,24 +459,53 @@ export const updateConversation = async (req, res, next) => {
       }
     }
 
-    if (name !== undefined) conversation.name = name.trim().slice(0, 100);
-    if (avatarUrl !== undefined) conversation.avatarUrl = avatarUrl.trim();
+    if (name !== undefined) {
+      if (typeof name !== 'string' || name.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Tên nhóm không được để trống.',
+        });
+      }
+      conversation.name = name.trim().slice(0, 100);
+    }
+
+    if (avatarUrl !== undefined) {
+      if (typeof avatarUrl !== 'string' || avatarUrl.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Đường dẫn ảnh đại diện nhóm không hợp lệ.',
+        });
+      }
+      conversation.avatarUrl = avatarUrl.trim();
+    }
 
     await conversation.save();
 
     const updated = await Conversation.findById(id)
       .populate('members', 'username displayName avatarUrl lastSeen bio')
-      .populate('admins', 'username displayName avatarUrl');
+      .populate('admins', 'username displayName avatarUrl')
+      .populate({
+        path: 'lastMessageId',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+        populate: {
+          path: 'senderId',
+          select: 'username displayName avatarUrl',
+        },
+      });
 
-    // Thông báo real-time
+    // Thông báo real-time tới cả phòng hội thoại và từng thành viên để đồng bộ Sidebar & Header
     const io = req.app.get('io');
     if (io) {
       io.to(`conversation:${id}`).emit('conversation:updated', updated);
+      (updated.members || []).forEach((m) => {
+        const mId = (m._id || m).toString();
+        io.to(`user:${mId}`).emit('conversation:updated', updated);
+      });
     }
 
     res.status(200).json({
       success: true,
-      message: 'Cập nhật cuộc trò chuyện thành công',
+      message: 'Cập nhật thông tin nhóm thành công',
       conversation: updated,
     });
   } catch (error) {
@@ -390,10 +555,10 @@ export const addMembers = async (req, res, next) => {
       });
     }
 
-    const validNewIds = memberIds.filter(isValidObjectId);
+    const validNewIds = [...new Set(memberIds.filter(isValidObjectId).map((m) => m.toString()))];
     const currentMemberStrs = conversation.members.map((m) => m.toString());
 
-    const toAdd = validNewIds.filter((newId) => !currentMemberStrs.includes(newId.toString()));
+    const toAdd = validNewIds.filter((newId) => !currentMemberStrs.includes(newId));
     if (toAdd.length === 0) {
       return res.status(400).json({
         success: false,
@@ -406,7 +571,15 @@ export const addMembers = async (req, res, next) => {
 
     const updated = await Conversation.findById(id)
       .populate('members', 'username displayName avatarUrl lastSeen bio')
-      .populate('admins', 'username displayName avatarUrl');
+      .populate('admins', 'username displayName avatarUrl')
+      .populate({
+        path: 'lastMessageId',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+        populate: {
+          path: 'senderId',
+          select: 'username displayName avatarUrl',
+        },
+      });
 
     // Socket.IO event thông báo cho tất cả thành viên trong phòng và thành viên mới được thêm
     const io = req.app.get('io');
@@ -416,8 +589,17 @@ export const addMembers = async (req, res, next) => {
         addedMemberIds: toAdd,
         conversation: updated,
       });
-      toAdd.forEach((newMemId) => {
-        io.to(`user:${newMemId}`).emit('conversation:new', updated);
+      (updated.members || []).forEach((m) => {
+        const mId = (m._id || m).toString();
+        if (toAdd.includes(mId)) {
+          io.to(`user:${mId}`).emit('conversation:new', updated);
+        } else {
+          io.to(`user:${mId}`).emit('group:member-added', {
+            conversationId: id,
+            addedMemberIds: toAdd,
+            conversation: updated,
+          });
+        }
       });
     }
 
@@ -481,7 +663,15 @@ export const removeMember = async (req, res, next) => {
 
     const updated = await Conversation.findById(id)
       .populate('members', 'username displayName avatarUrl lastSeen bio')
-      .populate('admins', 'username displayName avatarUrl');
+      .populate('admins', 'username displayName avatarUrl')
+      .populate({
+        path: 'lastMessageId',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+        populate: {
+          path: 'senderId',
+          select: 'username displayName avatarUrl',
+        },
+      });
 
     // Socket.IO event thông báo
     const io = req.app.get('io');
@@ -491,6 +681,15 @@ export const removeMember = async (req, res, next) => {
         removedUserId: userId,
         isSelf,
         conversation: updated,
+      });
+      (updated.members || []).forEach((m) => {
+        const mId = (m._id || m).toString();
+        io.to(`user:${mId}`).emit('group:member-removed', {
+          conversationId: id,
+          removedUserId: userId,
+          isSelf,
+          conversation: updated,
+        });
       });
       // Gửi riêng thông báo cho người bị kick / đã rời
       io.to(`user:${userId}`).emit('group:removed-you', {
@@ -566,6 +765,157 @@ export const markConversationAsRead = async (req, res, next) => {
       success: true,
       message: 'Đã đánh dấu cuộc trò chuyện là đã đọc',
       modifiedCount: result.modifiedCount,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Bật / Tắt thông báo cho một cuộc trò chuyện (Mute / Unmute per user & conversation)
+ */
+export const setConversationMute = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const shouldMute =
+      req.method === 'DELETE'
+        ? false
+        : req.body?.muted !== undefined
+          ? Boolean(req.body.muted)
+          : true;
+
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Conversation ID không hợp lệ.',
+      });
+    }
+
+    const conversation = await Conversation.findById(id);
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy cuộc trò chuyện.',
+      });
+    }
+
+    const isMember = conversation.members.some((m) => m.toString() === req.user._id.toString());
+    if (!isMember) {
+      return res.status(403).json({
+        success: false,
+        message: 'Bạn không phải là thành viên của cuộc trò chuyện này.',
+      });
+    }
+
+    if (shouldMute) {
+      await Conversation.updateOne({ _id: id }, { $addToSet: { mutedBy: req.user._id } });
+    } else {
+      await Conversation.updateOne({ _id: id }, { $pull: { mutedBy: req.user._id } });
+    }
+
+    const io = req.app?.get('io');
+    if (io) {
+      io.to(`user:${req.user._id}`).emit('conversation:mute-updated', {
+        conversationId: id,
+        isMuted: shouldMute,
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: shouldMute
+        ? 'Đã tắt thông báo cuộc trò chuyện.'
+        : 'Đã bật thông báo cuộc trò chuyện.',
+      isMuted: shouldMute,
+      data: {
+        conversationId: id,
+        isMuted: shouldMute,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Lấy danh sách phương tiện (Ảnh) hoặc tệp đính kèm đã chia sẻ trong cuộc trò chuyện
+ * GET /api/conversations/:id/attachments?type=image|file&page=1&limit=12
+ */
+export const getConversationAttachments = async (req, res, next) => {
+  try {
+    const { id: conversationId } = req.params;
+    const filterType = req.query.type === 'file' ? 'file' : 'image';
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 12, 1), 50);
+
+    if (!isValidObjectId(conversationId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Conversation ID không hợp lệ.',
+      });
+    }
+
+    const conversation = await Conversation.findById(conversationId);
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy cuộc trò chuyện.',
+      });
+    }
+
+    const isMember = conversation.members.some((m) => m.toString() === req.user._id.toString());
+    if (!isMember) {
+      return res.status(403).json({
+        success: false,
+        message: 'Bạn không có quyền truy cập phương tiện của cuộc trò chuyện này.',
+      });
+    }
+
+    const messagesWithAttachments = await Message.find({
+      conversationId,
+      deletedForEveryoneAt: null,
+      deletedForUsers: { $ne: req.user._id },
+      'attachments.0': { $exists: true },
+    })
+      .sort({ createdAt: -1 })
+      .select('attachments type senderId createdAt')
+      .populate('senderId', 'username displayName avatarUrl')
+      .lean();
+
+    const matchedItems = [];
+    for (const msg of messagesWithAttachments) {
+      for (let i = 0; i < (msg.attachments || []).length; i++) {
+        const att = msg.attachments[i];
+        if (!att || !att.url) continue;
+        const isImg = isAttachmentImage(att, msg.type);
+        if ((filterType === 'image' && isImg) || (filterType === 'file' && !isImg)) {
+          matchedItems.push({
+            _id: `${msg._id}_${i}`,
+            messageId: msg._id,
+            url: att.url,
+            name: att.name || (isImg ? 'Hình ảnh' : 'Tệp đính kèm'),
+            size: att.size || 0,
+            mimeType: att.mimeType || '',
+            sender: msg.senderId,
+            createdAt: msg.createdAt,
+          });
+        }
+      }
+    }
+
+    const total = matchedItems.length;
+    const startIndex = (page - 1) * limit;
+    const paginatedItems = matchedItems.slice(startIndex, startIndex + limit);
+    const hasMore = startIndex + limit < total;
+
+    res.status(200).json({
+      success: true,
+      type: filterType,
+      total,
+      page,
+      limit,
+      hasMore,
+      items: paginatedItems,
     });
   } catch (error) {
     next(error);
