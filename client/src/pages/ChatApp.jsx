@@ -169,8 +169,10 @@ export default function ChatApp() {
     title: '',
     description: '',
     confirmText: 'Xác nhận',
+    cancelText: 'Hủy',
     variant: 'danger',
     onConfirm: null,
+    onCancel: null,
   });
 
   // Tìm kiếm tin nhắn trong cuộc trò chuyện
@@ -3163,9 +3165,15 @@ export default function ChatApp() {
         title={confirmDialog.title}
         description={confirmDialog.description}
         confirmText={confirmDialog.confirmText}
+        cancelText={confirmDialog.cancelText || 'Hủy'}
         variant={confirmDialog.variant}
         onConfirm={confirmDialog.onConfirm}
-        onCancel={() => setConfirmDialog((prev) => ({ ...prev, open: false }))}
+        onCancel={() => {
+          if (typeof confirmDialog.onCancel === 'function') {
+            confirmDialog.onCancel();
+          }
+          setConfirmDialog((prev) => ({ ...prev, open: false }));
+        }}
       />
 
       {/* Thông báo nổi (Toast Notifications) */}
@@ -5810,6 +5818,22 @@ export default function ChatApp() {
         showToast={showToast}
         setConfirmDialog={setConfirmDialog}
         onRequestCountChange={(count) => setIncomingFriendRequestsCount(count)}
+        onFriendRemoved={(friendId) => {
+          fetchConversations();
+          const currentConv = activeConversationRef.current;
+          if (currentConv && currentConv.type === 'private') {
+            const otherMember = currentConv.members?.find(
+              (m) => (m._id || m).toString() !== user?._id?.toString()
+            );
+            const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+            if (otherIdStr && otherIdStr === friendId.toString()) {
+              setActiveFriendshipStatus('none');
+              setActiveConversation((prev) =>
+                prev ? { ...prev, isFriend: false, friendshipStatus: 'none' } : prev
+              );
+            }
+          }
+        }}
       />
 
       {/* ============================================================== */}
