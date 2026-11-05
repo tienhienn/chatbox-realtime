@@ -25,6 +25,7 @@ export default function FriendsModal({
   showToast,
   setConfirmDialog,
   onRequestCountChange,
+  onFriendRemoved,
 }) {
   const [activeTab, setActiveTab] = useState('friends'); // 'friends' | 'incoming' | 'outgoing'
   const [loading, setLoading] = useState(false);
@@ -115,27 +116,42 @@ export default function FriendsModal({
 
   // Hủy kết bạn (Xóa bạn)
   const handleRemoveFriend = (friend) => {
+    const friendId = friend._id;
+    const friendName = friend.displayName || friend.username || 'người dùng';
+
+    // Đóng Quản lý bạn bè ngay lập tức để hiển thị hộp thoại xác nhận nổi trên ứng dụng
+    if (typeof onClose === 'function') {
+      onClose();
+    }
+
     if (typeof setConfirmDialog === 'function') {
       setConfirmDialog({
         open: true,
         title: 'Hủy kết bạn?',
-        description: `Bạn có chắc chắn muốn hủy kết bạn với ${friend.displayName || friend.username}? Hai người vẫn có thể nhắn tin qua yêu cầu tin nhắn.`,
+        description: `Bạn có chắc chắn muốn hủy kết bạn với ${friendName}? Hai người vẫn có thể nhắn tin qua yêu cầu tin nhắn.`,
         confirmText: 'Hủy kết bạn',
+        cancelText: 'Giữ bạn bè',
         variant: 'danger',
         onConfirm: async () => {
           setConfirmDialog((prev) => ({ ...prev, open: false }));
-          setProcessingId(friend._id);
+          setProcessingId(friendId);
           try {
-            const res = await friendService.removeFriend(friend._id);
+            const res = await friendService.removeFriend(friendId);
             if (res.success) {
-              showToast(`Đã hủy kết bạn với ${friend.displayName || friend.username}.`, 'info');
-              await loadData();
+              showToast(`Đã hủy kết bạn với ${friendName}.`, 'info');
+              setFriends((prev) => prev.filter((f) => (f._id || f).toString() !== friendId.toString()));
+              if (typeof onFriendRemoved === 'function') {
+                onFriendRemoved(friendId);
+              }
             }
           } catch (err) {
             showToast(err.response?.data?.message || 'Không thể hủy kết bạn.', 'error');
           } finally {
             setProcessingId(null);
           }
+        },
+        onCancel: () => {
+          // Người dùng bấm Giữ bạn bè hoặc nhấn Escape, giữ nguyên bạn bè và đóng dialog
         },
       });
     }

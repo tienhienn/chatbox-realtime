@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, X } from 'lucide-react';
 
 export default function ConfirmDialog({
@@ -11,27 +12,52 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
 }) {
+  const cancelBtnRef = useRef(null);
+  const previouslyFocusedElement = useRef(null);
+
   useEffect(() => {
     if (!open) return;
+
+    // Lưu lại phần tử đang được focus trước khi mở hộp thoại
+    previouslyFocusedElement.current = document.activeElement;
+
+    // Focus vào nút hành động an toàn (Hủy / Giữ bạn bè)
+    const timer = setTimeout(() => {
+      cancelBtnRef.current?.focus();
+    }, 40);
+
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onCancel?.();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel?.();
+      }
     };
+
     document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('keydown', handleKeyDown);
+      // Phục hồi focus sau khi hộp thoại đóng
+      if (previouslyFocusedElement.current?.focus) {
+        previouslyFocusedElement.current.focus();
+      }
+    };
   }, [open, onCancel]);
 
   if (!open) return null;
 
-  return (
+  const content = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150"
       onClick={onCancel}
-      role="dialog"
+      role="alertdialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
+      aria-describedby={description ? 'confirm-dialog-desc' : undefined}
     >
       <div
-        className="w-full max-w-md rounded-2xl cw-surface border cw-border cw-popover-shadow p-6 space-y-4"
+        className="w-full max-w-md rounded-2xl cw-surface border cw-border cw-popover-shadow p-6 space-y-4 animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -53,28 +79,31 @@ export default function ConfirmDialog({
             type="button"
             onClick={onCancel}
             aria-label="Đóng hộp thoại"
-            className="p-1.5 rounded-lg cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition"
+            className="p-1.5 rounded-lg cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {description && (
-          <p className="text-sm cw-text-secondary leading-relaxed">{description}</p>
+          <p id="confirm-dialog-desc" className="text-sm cw-text-secondary leading-relaxed">
+            {description}
+          </p>
         )}
 
         <div className="flex items-center justify-end gap-2.5 pt-2">
           <button
+            ref={cancelBtnRef}
             type="button"
             onClick={onCancel}
-            className="px-4 py-2 rounded-xl text-xs font-medium cw-surface-secondary cw-text-main border cw-border hover:bg-blue-500/10 transition"
+            className="px-4 py-2 rounded-xl text-xs font-medium cw-surface-secondary cw-text-main border cw-border hover:bg-blue-500/10 transition cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-blue-500/40"
           >
             {cancelText}
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold text-white shadow-xs transition ${
+            className={`px-4 py-2 rounded-xl text-xs font-semibold text-white shadow-xs transition cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-rose-500/40 ${
               variant === 'danger'
                 ? 'bg-rose-600 hover:bg-rose-700'
                 : 'cw-btn-primary'
@@ -86,5 +115,6 @@ export default function ConfirmDialog({
       </div>
     </div>
   );
-}
 
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
+}
