@@ -2,6 +2,7 @@ import { Conversation } from '../models/Conversation.js';
 import { User } from '../models/User.js';
 import { Message } from '../models/Message.js';
 import { Friendship, areFriends } from '../models/Friendship.js';
+import { FriendRequest } from '../models/FriendRequest.js';
 import { isValidObjectId } from '../middleware/validate.js';
 import { checkBlockBetweenUsers } from './user.controller.js';
 
@@ -267,9 +268,13 @@ export const getConversations = async (req, res, next) => {
   try {
     const myIdStr = req.user._id.toString();
 
-    const [currentUser, myFriendships] = await Promise.all([
+    const [currentUser, myFriendships, myFriendRequests] = await Promise.all([
       User.findById(req.user._id).select('blockedUsers').lean(),
       Friendship.find({ users: req.user._id }).lean(),
+      FriendRequest.find({
+        $or: [{ requesterId: req.user._id }, { recipientId: req.user._id }],
+        status: 'pending',
+      }).lean(),
     ]);
 
     const myBlockedSet = new Set(
@@ -280,6 +285,17 @@ export const getConversations = async (req, res, next) => {
       myFriendships
         .flatMap((f) => (f.users || []).map((id) => id.toString()))
         .filter((id) => id !== myIdStr)
+    );
+
+    const outgoingReqSet = new Set(
+      myFriendRequests
+        .filter((r) => r.requesterId.toString() === myIdStr)
+        .map((r) => r.recipientId.toString())
+    );
+    const incomingReqSet = new Set(
+      myFriendRequests
+        .filter((r) => r.recipientId.toString() === myIdStr)
+        .map((r) => r.requesterId.toString())
     );
 
     // Loại bỏ các hội thoại 1-1 mà người dùng hiện tại là người nhận và đang ở trạng thái pending (thuộc Tin nhắn chờ)
@@ -356,6 +372,17 @@ export const getConversations = async (req, res, next) => {
           isBlocked: isBlockedByMe || isBlockedByOther,
         };
         convObj.isFriend = otherIdStr ? friendIdSet.has(otherIdStr) : false;
+        if (convObj.blockStatus.isBlocked) {
+          convObj.friendshipStatus = 'blocked';
+        } else if (convObj.isFriend) {
+          convObj.friendshipStatus = 'friends';
+        } else if (otherIdStr && outgoingReqSet.has(otherIdStr)) {
+          convObj.friendshipStatus = 'outgoing_pending';
+        } else if (otherIdStr && incomingReqSet.has(otherIdStr)) {
+          convObj.friendshipStatus = 'incoming_pending';
+        } else {
+          convObj.friendshipStatus = 'none';
+        }
       }
 
       // Không trả mảng blockedUsers của thành viên khác về client
@@ -432,6 +459,27 @@ export const getConversationById = async (req, res, next) => {
           isBlocked: blockInfo.isBlocked,
         };
         convObj.isFriend = await areFriends(req.user._id, otherMember._id);
+        if (convObj.blockStatus.isBlocked) {
+          convObj.friendshipStatus = 'blocked';
+        } else if (convObj.isFriend) {
+          convObj.friendshipStatus = 'friends';
+        } else {
+          const outgoing = await FriendRequest.findOne({
+            requesterId: req.user._id,
+            recipientId: otherMember._id,
+            status: 'pending',
+          }).lean();
+          if (outgoing) {
+            convObj.friendshipStatus = 'outgoing_pending';
+          } else {
+            const incoming = await FriendRequest.findOne({
+              requesterId: otherMember._id,
+              recipientId: req.user._id,
+              status: 'pending',
+            }).lean();
+            convObj.friendshipStatus = incoming ? 'incoming_pending' : 'none';
+          }
+        }
       }
     }
 
@@ -1020,6 +1068,8 @@ export const getMessageRequests = async (req, res, next) => {
         isBlockedByOther: false,
         isBlocked: otherIdStr ? myBlockedSet.has(otherIdStr) : false,
       };
+      convObj.isFriend = false;
+      convObj.friendshipStatus = convObj.blockStatus.isBlocked ? 'blocked' : 'none';
       return convObj;
     });
 

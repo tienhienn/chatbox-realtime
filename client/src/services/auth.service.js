@@ -26,8 +26,8 @@ export const authService = {
     return res.data;
   },
 
-  async searchUsers(query) {
-    const res = await api.get(`/users/search?q=${encodeURIComponent(query)}`);
+  async searchUsers(query, options = {}) {
+    const res = await api.get(`/users/search?q=${encodeURIComponent(query)}`, options);
     return res.data;
   },
 

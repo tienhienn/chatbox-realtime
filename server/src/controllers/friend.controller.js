@@ -333,10 +333,11 @@ export const sendFriendRequest = async (req, res, next) => {
       .populate('requesterId', 'username displayName avatarUrl bio lastSeen')
       .populate('recipientId', 'username displayName avatarUrl bio lastSeen');
 
-    // Bắn sự kiện Socket.IO thời gian thực cho người nhận
+    // Bắn sự kiện Socket.IO thời gian thực cho người nhận và người gửi
     const io = req.app.get('io');
     if (io) {
       io.to(`user:${targetUserId}`).emit('friend:request-received', populatedRequest);
+      io.to(`user:${currentUserId}`).emit('friend:request-sent', populatedRequest);
     }
 
     res.status(201).json({

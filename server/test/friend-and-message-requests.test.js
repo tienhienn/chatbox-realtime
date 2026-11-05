@@ -294,6 +294,49 @@ async function run() {
     assert(bobSendBlocked.status === 403, 'Bob không thể gửi lời mời kết bạn khi bị chặn (403)');
 
     // -------------------------------------------------------------
+    console.log('\n--- 14. Kiểm tra trường friendshipStatus trong danh sách cuộc trò chuyện ---');
+    // Alice và Charlie đã có cuộc trò chuyện từ mục 8-10 và chưa là bạn bè
+    const convsAliceInitial = await request('GET', '/api/conversations', null, tokenA);
+    const convAC_AliceInitial = (convsAliceInitial.data.conversations || []).find((c) =>
+      c.type === 'private' && (c.members || []).some((m) => (m._id || m).toString() === userC._id.toString())
+    );
+    assert(convAC_AliceInitial !== undefined, 'Alice tìm thấy cuộc trò chuyện với Charlie');
+    assert(convAC_AliceInitial.friendshipStatus === 'none', 'Alice thấy ban đầu friendshipStatus là "none"');
+
+    // Alice gửi lời mời kết bạn cho Charlie
+    await request('POST', `/api/friends/request/${userC._id}`, {}, tokenA);
+
+    // Kiểm tra danh sách cuộc trò chuyện của Alice và Charlie sau khi gửi lời mời
+    const convsAlicePending = await request('GET', '/api/conversations', null, tokenA);
+    const convAC_AlicePending = (convsAlicePending.data.conversations || []).find((c) =>
+      c.type === 'private' && (c.members || []).some((m) => (m._id || m).toString() === userC._id.toString())
+    );
+    assert(convAC_AlicePending.friendshipStatus === 'outgoing_pending', 'Alice thấy friendshipStatus là "outgoing_pending"');
+
+    const convsCharliePending = await request('GET', '/api/conversations', null, tokenC);
+    const convAC_CharliePending = (convsCharliePending.data.conversations || []).find((c) =>
+      c.type === 'private' && (c.members || []).some((m) => (m._id || m).toString() === userA._id.toString())
+    );
+    assert(convAC_CharliePending !== undefined, 'Charlie tìm thấy cuộc trò chuyện với Alice');
+    assert(convAC_CharliePending.friendshipStatus === 'incoming_pending', 'Charlie thấy friendshipStatus là "incoming_pending"');
+
+    // Charlie chấp nhận lời mời kết bạn của Alice
+    await request('POST', `/api/friends/request/${userA._id}/accept`, {}, tokenC);
+
+    // Sau khi chấp nhận, cả hai bên đều thấy friendshipStatus chuyển sang 'friends'
+    const convsAliceFriends = await request('GET', '/api/conversations', null, tokenA);
+    const convAC_AliceFriends = (convsAliceFriends.data.conversations || []).find((c) =>
+      c.type === 'private' && (c.members || []).some((m) => (m._id || m).toString() === userC._id.toString())
+    );
+    assert(convAC_AliceFriends.friendshipStatus === 'friends', 'Alice thấy friendshipStatus chuyển sang "friends"');
+
+    const convsCharlieFriends = await request('GET', '/api/conversations', null, tokenC);
+    const convAC_CharlieFriends = (convsCharlieFriends.data.conversations || []).find((c) =>
+      c.type === 'private' && (c.members || []).some((m) => (m._id || m).toString() === userA._id.toString())
+    );
+    assert(convAC_CharlieFriends.friendshipStatus === 'friends', 'Charlie thấy friendshipStatus chuyển sang "friends"');
+
+    // -------------------------------------------------------------
     // Dọn dẹp dữ liệu kiểm thử
     // -------------------------------------------------------------
     await User.deleteMany({ _id: { $in: [userA._id, userB._id, userC._id, userD._id] } });

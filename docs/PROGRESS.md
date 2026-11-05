@@ -493,3 +493,29 @@ Số lượng thành viên: 2 sinh viên
    - Tìm kiếm người dùng: hiển thị badge trạng thái quan hệ và các nút hành động tương ứng ("Kết bạn", "Hủy lời mời", "Chấp nhận", "Từ chối", "Nhắn tin").
    - Socket.IO thời gian thực: đồng bộ tức thì các sự kiện lời mời kết bạn và tin nhắn chờ.
 
+
+
+### 3. Thanh Thông Báo Kết Bạn Theo Ngữ Cảnh (Contextual Friendship Banner Below Conversation Header)
+- **Vị trí hiển thị:** Nằm trực tiếp ngay dưới thanh tiêu đề (header) của cuộc trò chuyện 1-1 riêng tư. Không hiển thị trong nhóm trò chuyện hoặc bong bóng tin nhắn.
+- **Các trạng thái quan hệ được hỗ trợ:**
+  1. `none` (Chưa kết bạn):
+     - Tiêu đề: "Hai bạn chưa kết bạn"
+     - Phụ đề: "Kết bạn để dễ dàng liên lạc và trò chuyện."
+     - Nút: "Kết bạn" (kèm icon `UserPlus`, gọi API `POST /api/friends/request/:targetUserId`).
+  2. `outgoing_pending` (Đã gửi lời mời đi):
+     - Tiêu đề: "Đã gửi lời mời kết bạn"
+     - Phụ đề: "Đang chờ đối phương xác nhận lời mời."
+     - Nút: "Hủy lời mời" (gọi API `POST /api/friends/request/:targetUserId/cancel`).
+  3. `incoming_pending` (Nhận được lời mời từ đối phương):
+     - Tiêu đề: "Người này đã gửi lời mời kết bạn"
+     - Phụ đề: "Chấp nhận lời mời để trở thành bạn bè trên hệ thống."
+     - Nút: "Chấp nhận" (gọi API `POST /api/friends/request/:targetUserId/accept`) và "Từ chối" (gọi API `POST /api/friends/request/:targetUserId/reject`).
+  4. `friends` (Đã là bạn bè): Tự động ẩn hoàn toàn thanh banner.
+  5. `blocked` (Bị chặn hoặc đã chặn): Ẩn hoàn toàn thanh banner và tuân thủ tuyệt đối quy tắc chặn hai chiều.
+- **Đồng bộ thời gian thực (Real-time Socket.IO):**
+  - Lắng nghe và xử lý đầy đủ các sự kiện: `friend:request-received`, `friend:request-sent`, `friend:request-accepted`, `friend:request-rejected`, `friend:request-cancelled`, `friend:removed`, `user:block-updated`.
+  - Cập nhật banner tức thì cho cả 2 người tham gia mà không cần F5 làm mới trang.
+  - Ngăn chặn thao tác trùng lặp bằng state `isProcessingFriendAction` và hiệu ứng loading spinner.
+- **Kiểm thử tự động:**
+  - `server/test/friend-and-message-requests.test.js`: **14/14 PASS (100%)**.
+  - `npm --prefix client run build`: **PASS (0 errors, 643ms)**.

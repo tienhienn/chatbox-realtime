@@ -191,7 +191,14 @@ export default function ChatApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState(null);
   const [showSearchModal, setShowSearchModal] = useState(false);
+  const searchInputRef = useRef(null);
+  const searchModalRef = useRef(null);
+  const lastFocusedElementRef = useRef(null);
+  const searchAbortControllerRef = useRef(null);
+  const searchSessionIdRef = useRef(0);
+  const searchDebounceTimerRef = useRef(null);
 
   // Quản lý bạn bè & Tin nhắn chờ (Message Requests)
   const [showFriendsModal, setShowFriendsModal] = useState(false);
@@ -199,22 +206,77 @@ export default function ChatApp() {
   const [messageRequests, setMessageRequests] = useState([]);
   const [loadingMessageRequests, setLoadingMessageRequests] = useState(false);
   const [processingFriendUserId, setProcessingFriendUserId] = useState(null);
+  const [activeFriendshipStatus, setActiveFriendshipStatus] = useState(null); // 'none' | 'friends' | 'incoming_pending' | 'outgoing_pending' | 'blocked' | null
+  const [isProcessingFriendAction, setIsProcessingFriendAction] = useState(false);
 
   // Tạo nhóm mới
   const [showNewGroupModal, setShowNewGroupModal] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [selectedMembers, setSelectedMembers] = useState([]);
   const [creatingGroup, setCreatingGroup] = useState(false);
+  const [newGroupSearchQuery, setNewGroupSearchQuery] = useState('');
+  const [newGroupSearchResults, setNewGroupSearchResults] = useState([]);
+  const [isSearchingNewGroup, setIsSearchingNewGroup] = useState(false);
   const groupRequestIdRef = useRef(null);
+
+  const handleOpenSearchModal = useCallback(() => {
+    lastFocusedElementRef.current = document.activeElement;
+    if (searchAbortControllerRef.current) {
+      searchAbortControllerRef.current.abort();
+      searchAbortControllerRef.current = null;
+    }
+    if (searchDebounceTimerRef.current) {
+      clearTimeout(searchDebounceTimerRef.current);
+      searchDebounceTimerRef.current = null;
+    }
+    searchSessionIdRef.current = Date.now();
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchError(null);
+    setIsSearching(false);
+    setProcessingFriendUserId(null);
+    setShowSearchModal(true);
+    setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 50);
+  }, []);
+
+  const handleCloseSearchModal = useCallback(() => {
+    if (searchAbortControllerRef.current) {
+      searchAbortControllerRef.current.abort();
+      searchAbortControllerRef.current = null;
+    }
+    if (searchDebounceTimerRef.current) {
+      clearTimeout(searchDebounceTimerRef.current);
+      searchDebounceTimerRef.current = null;
+    }
+    searchSessionIdRef.current = 0;
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchError(null);
+    setIsSearching(false);
+    setProcessingFriendUserId(null);
+    setShowSearchModal(false);
+
+    if (lastFocusedElementRef.current && typeof lastFocusedElementRef.current.focus === 'function') {
+      try {
+        lastFocusedElementRef.current.focus();
+      } catch (_) { }
+    }
+  }, []);
 
   const handleOpenNewGroupModal = () => {
     groupRequestIdRef.current = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    setNewGroupSearchQuery('');
+    setNewGroupSearchResults([]);
     setShowNewGroupModal(true);
   };
 
   const handleCloseNewGroupModal = () => {
     setShowNewGroupModal(false);
     groupRequestIdRef.current = null;
+    setNewGroupSearchQuery('');
+    setNewGroupSearchResults([]);
   };
 
   // Quản lý thành viên & Bảng chi tiết cuộc trò chuyện (Right Sidebar)
@@ -293,7 +355,6 @@ export default function ChatApp() {
         if (showSearchMessagesModal) setShowSearchMessagesModal(false);
         if (showGroupModal) setShowGroupModal(false);
         if (showDetailsSidebar) setShowDetailsSidebar(false);
-        if (showSearchModal) setShowSearchModal(false);
         if (showNewGroupModal) setShowNewGroupModal(false);
         if (showFriendsModal) setShowFriendsModal(false);
       }
@@ -308,7 +369,6 @@ export default function ChatApp() {
     showSearchMessagesModal,
     showGroupModal,
     showDetailsSidebar,
-    showSearchModal,
     showNewGroupModal,
     showFriendsModal,
   ]);
@@ -794,29 +854,133 @@ export default function ChatApp() {
     socket.on('user:profile-updated', handleProfileUpdated);
     socket.on('typing:update', handleTypingUpdate);
 
-    const handleFriendRequestReceived = ({ request }) => {
-      setIncomingFriendRequestsCount((prev) => prev + 1);
-      const name = request?.requesterId?.displayName || request?.requesterId?.username || 'Ai đó';
+    const handleFriendRequestReceived = (payload) => {
+      fetchIncomingFriendRequestsCount();
+      const req = payload?.request || payload;
+      const requesterId = req?.requesterId?._id || req?.requesterId;
+      const requesterIdStr = requesterId ? requesterId.toString() : null;
+
+      const currentConv = activeConversationRef.current;
+      if (currentConv && currentConv.type === 'private') {
+        const otherMember = currentConv.members?.find(
+          (m) => (m._id || m).toString() !== user?._id?.toString()
+        );
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        if (requesterIdStr && otherIdStr && requesterIdStr === otherIdStr) {
+          setActiveFriendshipStatus('incoming_pending');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: 'incoming_pending' } : prev
+          );
+        }
+      }
+
+      const name = req?.requesterId?.displayName || req?.requesterId?.username || 'Ai đó';
       showToast(`${name} đã gửi cho bạn lời mời kết bạn!`, 'info');
     };
 
-    const handleFriendRequestAccepted = ({ friendUser }) => {
+    const handleFriendRequestSent = (payload) => {
+      const req = payload?.request || payload;
+      const recipientId = req?.recipientId?._id || req?.recipientId;
+      const recipientIdStr = recipientId ? recipientId.toString() : null;
+
+      const currentConv = activeConversationRef.current;
+      if (currentConv && currentConv.type === 'private') {
+        const otherMember = currentConv.members?.find(
+          (m) => (m._id || m).toString() !== user?._id?.toString()
+        );
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        if (recipientIdStr && otherIdStr && recipientIdStr === otherIdStr) {
+          setActiveFriendshipStatus('outgoing_pending');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: 'outgoing_pending' } : prev
+          );
+        }
+      }
+    };
+
+    const handleFriendRequestAccepted = (payload) => {
       fetchIncomingFriendRequestsCount();
       fetchConversations();
-      const name = friendUser?.displayName || friendUser?.username || 'Người dùng';
+      const friendObj = payload?.friend || payload?.friendUser;
+      const friendId = friendObj?._id || payload?.friendId;
+      const friendIdStr = friendId ? friendId.toString() : null;
+
+      const currentConv = activeConversationRef.current;
+      if (currentConv && currentConv.type === 'private') {
+        const otherMember = currentConv.members?.find(
+          (m) => (m._id || m).toString() !== user?._id?.toString()
+        );
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        if (friendIdStr && otherIdStr && friendIdStr === otherIdStr) {
+          setActiveFriendshipStatus('friends');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, isFriend: true, friendshipStatus: 'friends' } : prev
+          );
+        }
+      }
+
+      const name = friendObj?.displayName || friendObj?.username || 'Người dùng';
       showToast(`${name} đã đồng ý kết bạn!`, 'success');
     };
 
-    const handleFriendRequestRejected = () => {
+    const handleFriendRequestRejected = (payload) => {
       fetchIncomingFriendRequestsCount();
+      const otherId = payload?.rejectedBy || payload?.requesterId;
+      const otherIdStr = otherId ? otherId.toString() : null;
+
+      const currentConv = activeConversationRef.current;
+      if (currentConv && currentConv.type === 'private') {
+        const otherMember = currentConv.members?.find(
+          (m) => (m._id || m).toString() !== user?._id?.toString()
+        );
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        if (otherIdStr && otherIdStr === otherIdStr) {
+          setActiveFriendshipStatus('none');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: 'none' } : prev
+          );
+        }
+      }
     };
 
-    const handleFriendRequestCancelled = () => {
+    const handleFriendRequestCancelled = (payload) => {
       fetchIncomingFriendRequestsCount();
+      const otherId = payload?.cancelledBy || payload?.recipientId;
+      const otherIdStr = otherId ? otherId.toString() : null;
+
+      const currentConv = activeConversationRef.current;
+      if (currentConv && currentConv.type === 'private') {
+        const otherMember = currentConv.members?.find(
+          (m) => (m._id || m).toString() !== user?._id?.toString()
+        );
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        if (otherIdStr && otherIdStr === otherIdStr) {
+          setActiveFriendshipStatus('none');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: 'none' } : prev
+          );
+        }
+      }
     };
 
-    const handleFriendRemoved = () => {
+    const handleFriendRemoved = (payload) => {
       fetchConversations();
+      const removedId = payload?.removedUserId;
+      const removedIdStr = removedId ? removedId.toString() : null;
+
+      const currentConv = activeConversationRef.current;
+      if (currentConv && currentConv.type === 'private') {
+        const otherMember = currentConv.members?.find(
+          (m) => (m._id || m).toString() !== user?._id?.toString()
+        );
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        if (removedIdStr && otherIdStr && removedIdStr === otherIdStr) {
+          setActiveFriendshipStatus('none');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, isFriend: false, friendshipStatus: 'none' } : prev
+          );
+        }
+      }
     };
 
     const handleMessageRequestReceived = ({ message }) => {
@@ -847,6 +1011,7 @@ export default function ChatApp() {
     };
 
     socket.on('friend:request-received', handleFriendRequestReceived);
+    socket.on('friend:request-sent', handleFriendRequestSent);
     socket.on('friend:request-accepted', handleFriendRequestAccepted);
     socket.on('friend:request-rejected', handleFriendRequestRejected);
     socket.on('friend:request-cancelled', handleFriendRequestCancelled);
@@ -875,6 +1040,7 @@ export default function ChatApp() {
       socket.off('user:profile-updated', handleProfileUpdated);
       socket.off('typing:update', handleTypingUpdate);
       socket.off('friend:request-received', handleFriendRequestReceived);
+      socket.off('friend:request-sent', handleFriendRequestSent);
       socket.off('friend:request-accepted', handleFriendRequestAccepted);
       socket.off('friend:request-rejected', handleFriendRequestRejected);
       socket.off('friend:request-cancelled', handleFriendRequestCancelled);
@@ -886,28 +1052,92 @@ export default function ChatApp() {
   }, [user?._id, scrollToBottom, fetchConversations, fetchMessageRequests, fetchIncomingFriendRequestsCount, showToast]);
 
   // -------------------------------------------------------------
-  // 4. Tìm kiếm người dùng (Modal kết nối bạn bè / Tạo nhóm / Thêm thành viên)
+  // 4. Tìm kiếm người dùng (Modal kết nối bạn bè / Tạo nhóm)
   // -------------------------------------------------------------
   useEffect(() => {
+    if (!showSearchModal) return;
+
     if (!searchQuery.trim()) {
       setSearchResults([]);
+      setSearchError(null);
+      setIsSearching(false);
       return;
     }
-    const timer = setTimeout(async () => {
+
+    const currentSession = searchSessionIdRef.current;
+
+    if (searchDebounceTimerRef.current) {
+      clearTimeout(searchDebounceTimerRef.current);
+    }
+
+    searchDebounceTimerRef.current = setTimeout(async () => {
+      if (searchAbortControllerRef.current) {
+        searchAbortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      searchAbortControllerRef.current = controller;
+
       setIsSearching(true);
+      setSearchError(null);
+
       try {
-        const res = await authService.searchUsers(searchQuery.trim());
-        if (res.success) {
-          setSearchResults(res.users || []);
+        const res = await authService.searchUsers(searchQuery.trim(), { signal: controller.signal });
+        if (searchSessionIdRef.current === currentSession) {
+          if (res?.success) {
+            setSearchResults(res.users || []);
+          } else {
+            setSearchResults([]);
+          }
         }
       } catch (err) {
-        console.error('Lỗi tìm kiếm người dùng:', err);
+        if (err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED') {
+          return;
+        }
+        if (searchSessionIdRef.current === currentSession) {
+          console.error('Lỗi tìm kiếm người dùng:', err);
+          setSearchError('Không thể tìm kiếm người dùng vào lúc này.');
+          setSearchResults([]);
+        }
       } finally {
-        setIsSearching(false);
+        if (searchSessionIdRef.current === currentSession) {
+          setIsSearching(false);
+        }
       }
     }, 280);
+
+    return () => {
+      if (searchDebounceTimerRef.current) {
+        clearTimeout(searchDebounceTimerRef.current);
+      }
+    };
+  }, [searchQuery, showSearchModal]);
+
+  // Tìm kiếm bạn bè độc lập cho Modal Tạo nhóm mới
+  useEffect(() => {
+    if (!showNewGroupModal) return;
+
+    if (!newGroupSearchQuery.trim()) {
+      setNewGroupSearchResults([]);
+      setIsSearchingNewGroup(false);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setIsSearchingNewGroup(true);
+      try {
+        const res = await authService.searchUsers(newGroupSearchQuery.trim());
+        if (res.success) {
+          setNewGroupSearchResults(res.users || []);
+        }
+      } catch (err) {
+        console.error('Lỗi tìm kiếm bạn bè cho nhóm mới:', err);
+      } finally {
+        setIsSearchingNewGroup(false);
+      }
+    }, 280);
+
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [newGroupSearchQuery, showNewGroupModal]);
 
   useEffect(() => {
     if (!groupSearchQuery.trim() || !activeConversation) {
@@ -938,6 +1168,11 @@ export default function ChatApp() {
       socket.emit('conversation:leave', { conversationId: activeConversation._id });
     }
     setActiveConversation(conv);
+    if (conv.type === 'private') {
+      setActiveFriendshipStatus(conv.friendshipStatus || (conv.isFriend ? 'friends' : 'none'));
+    } else {
+      setActiveFriendshipStatus(null);
+    }
     setShowMobileChat(true);
     setTypingUsers({});
     setShowEmojiPicker(false);
@@ -1125,13 +1360,27 @@ export default function ChatApp() {
       const res = await friendService.sendFriendRequest(targetUserId);
       if (res.success) {
         showToast(res.message || 'Đã gửi lời mời kết bạn.', 'success');
+        const nextStatus = res.autoAccepted ? 'friends' : 'outgoing_pending';
         setSearchResults((prev) =>
           prev.map((u) =>
             u._id === targetUserId
-              ? { ...u, friendshipStatus: res.autoAccepted ? 'friends' : 'outgoing_pending' }
+              ? { ...u, friendshipStatus: nextStatus }
               : u
           )
         );
+
+        const currentConv = activeConversationRef.current;
+        const otherMember = currentConv?.type === 'private'
+          ? currentConv?.members?.find((m) => (m._id || m).toString() !== user?._id?.toString())
+          : null;
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        if (otherIdStr && targetUserId.toString() === otherIdStr) {
+          setActiveFriendshipStatus(nextStatus);
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: nextStatus, isFriend: nextStatus === 'friends' } : prev
+          );
+        }
+
         if (res.autoAccepted) {
           fetchConversations();
         }
@@ -1154,6 +1403,19 @@ export default function ChatApp() {
             u._id === targetUserId ? { ...u, friendshipStatus: 'friends' } : u
           )
         );
+
+        const currentConv = activeConversationRef.current;
+        const otherMember = currentConv?.type === 'private'
+          ? currentConv?.members?.find((m) => (m._id || m).toString() !== user?._id?.toString())
+          : null;
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        if (otherIdStr && targetUserId.toString() === otherIdStr) {
+          setActiveFriendshipStatus('friends');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: 'friends', isFriend: true } : prev
+          );
+        }
+
         fetchIncomingFriendRequestsCount();
         fetchConversations();
       }
@@ -1175,6 +1437,19 @@ export default function ChatApp() {
             u._id === targetUserId ? { ...u, friendshipStatus: 'none' } : u
           )
         );
+
+        const currentConv = activeConversationRef.current;
+        const otherMember = currentConv?.type === 'private'
+          ? currentConv?.members?.find((m) => (m._id || m).toString() !== user?._id?.toString())
+          : null;
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        if (otherIdStr && targetUserId.toString() === otherIdStr) {
+          setActiveFriendshipStatus('none');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: 'none' } : prev
+          );
+        }
+
         fetchIncomingFriendRequestsCount();
       }
     } catch (err) {
@@ -1195,6 +1470,18 @@ export default function ChatApp() {
             u._id === targetUserId ? { ...u, friendshipStatus: 'none' } : u
           )
         );
+
+        const currentConv = activeConversationRef.current;
+        const otherMember = currentConv?.type === 'private'
+          ? currentConv?.members?.find((m) => (m._id || m).toString() !== user?._id?.toString())
+          : null;
+        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+        if (otherIdStr && targetUserId.toString() === otherIdStr) {
+          setActiveFriendshipStatus('none');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: 'none' } : prev
+          );
+        }
       }
     } catch (err) {
       showToast(err.response?.data?.message || 'Không thể hủy lời mời kết bạn.', 'error');
@@ -1212,8 +1499,7 @@ export default function ChatApp() {
           return exists ? prev : [data.conversation, ...prev];
         });
         selectConversation(data.conversation);
-        setShowSearchModal(false);
-        setSearchQuery('');
+        handleCloseSearchModal();
       }
     } catch (err) {
       showToast(
@@ -2717,6 +3003,158 @@ export default function ChatApp() {
     activeConversation?.type === 'private' &&
     activeConversation?.messageRequest?.status === 'rejected';
 
+  const currentOtherUser = useMemo(() => {
+    if (!activeConversation || activeConversation.type !== 'private') return null;
+    return (
+      activeConversation.members?.find((m) => (m._id || m).toString() !== user?._id?.toString()) ||
+      activeConversation.members?.[0]
+    );
+  }, [activeConversation, user?._id]);
+
+  const currentOtherUserId = currentOtherUser ? (currentOtherUser._id || currentOtherUser).toString() : null;
+
+  // Đồng bộ trạng thái bạn bè cho cuộc trò chuyện 1-1 đang mở
+  useEffect(() => {
+    if (!activeConversation || activeConversation.type !== 'private' || !currentOtherUserId) {
+      setActiveFriendshipStatus(null);
+      return;
+    }
+
+    if (isBlocked) {
+      setActiveFriendshipStatus('blocked');
+      return;
+    }
+
+    if (activeConversation.friendshipStatus) {
+      setActiveFriendshipStatus(activeConversation.friendshipStatus);
+    } else if (activeConversation.isFriend) {
+      setActiveFriendshipStatus('friends');
+    }
+
+    let isMounted = true;
+    friendService
+      .getFriendshipStatus(currentOtherUserId)
+      .then((res) => {
+        if (isMounted && res.success) {
+          setActiveFriendshipStatus(res.status);
+          setActiveConversation((prev) => {
+            if (!prev || prev._id !== activeConversation._id) return prev;
+            return {
+              ...prev,
+              friendshipStatus: res.status,
+              isFriend: res.status === 'friends',
+            };
+          });
+        }
+      })
+      .catch((err) => {
+        console.error('Lỗi nạp trạng thái bạn bè:', err);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeConversation?._id, currentOtherUserId, isBlocked]);
+
+  const showFriendshipBanner =
+    activeConversation?.type === 'private' &&
+    Boolean(currentOtherUserId) &&
+    !isBlocked &&
+    activeFriendshipStatus &&
+    activeFriendshipStatus !== 'friends' &&
+    activeFriendshipStatus !== 'blocked' &&
+    activeFriendshipStatus !== 'self';
+
+  const handleBannerFriendAction = async (actionType) => {
+    if (!currentOtherUserId || isProcessingFriendAction) return;
+
+    setIsProcessingFriendAction(true);
+    try {
+      if (actionType === 'send') {
+        const res = await friendService.sendFriendRequest(currentOtherUserId);
+        if (res.success) {
+          showToast(res.message || 'Đã gửi lời mời kết bạn.', 'success');
+          const nextStatus = res.autoAccepted ? 'friends' : 'outgoing_pending';
+          setActiveFriendshipStatus(nextStatus);
+          setActiveConversation((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  friendshipStatus: nextStatus,
+                  isFriend: nextStatus === 'friends',
+                }
+              : prev
+          );
+          setConversations((prev) =>
+            prev.map((c) =>
+              c._id === activeConversation._id
+                ? { ...c, friendshipStatus: nextStatus, isFriend: nextStatus === 'friends' }
+                : c
+            )
+          );
+          if (res.autoAccepted) {
+            fetchConversations();
+          }
+        }
+      } else if (actionType === 'accept') {
+        const res = await friendService.acceptFriendRequest(currentOtherUserId);
+        if (res.success) {
+          showToast('Đã chấp nhận lời mời kết bạn.', 'success');
+          setActiveFriendshipStatus('friends');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: 'friends', isFriend: true } : prev
+          );
+          setConversations((prev) =>
+            prev.map((c) =>
+              c._id === activeConversation._id
+                ? { ...c, friendshipStatus: 'friends', isFriend: true }
+                : c
+            )
+          );
+          fetchIncomingFriendRequestsCount();
+          fetchConversations();
+        }
+      } else if (actionType === 'reject') {
+        const res = await friendService.rejectFriendRequest(currentOtherUserId);
+        if (res.success) {
+          showToast('Đã từ chối lời mời kết bạn.', 'info');
+          setActiveFriendshipStatus('none');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: 'none' } : prev
+          );
+          setConversations((prev) =>
+            prev.map((c) =>
+              c._id === activeConversation._id
+                ? { ...c, friendshipStatus: 'none' }
+                : c
+            )
+          );
+          fetchIncomingFriendRequestsCount();
+        }
+      } else if (actionType === 'cancel') {
+        const res = await friendService.cancelFriendRequest(currentOtherUserId);
+        if (res.success) {
+          showToast('Đã hủy lời mời kết bạn.', 'info');
+          setActiveFriendshipStatus('none');
+          setActiveConversation((prev) =>
+            prev ? { ...prev, friendshipStatus: 'none' } : prev
+          );
+          setConversations((prev) =>
+            prev.map((c) =>
+              c._id === activeConversation._id
+                ? { ...c, friendshipStatus: 'none' }
+                : c
+            )
+          );
+        }
+      }
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Không thể thực hiện thao tác bạn bè.', 'error');
+    } finally {
+      setIsProcessingFriendAction(false);
+    }
+  };
+
   return (
     <div className="h-screen w-screen cw-bg-app cw-text-main flex overflow-hidden selection:bg-blue-500 selection:text-white">
       {/* Hộp thoại xác nhận dùng chung */}
@@ -2828,7 +3266,7 @@ export default function ChatApp() {
           {/* Kết nối / Tìm bạn bè */}
           <button
             type="button"
-            onClick={() => setShowSearchModal(true)}
+            onClick={handleOpenSearchModal}
             aria-label="Tìm kiếm và kết nối bạn bè"
             title="Kết nối bạn bè"
             className={`w-11 h-11 rounded-2xl flex items-center justify-center transition ${
@@ -3059,7 +3497,7 @@ export default function ChatApp() {
               {!sidebarSearch && sidebarFilter === 'all' && (
                 <button
                   type="button"
-                  onClick={() => setShowSearchModal(true)}
+                  onClick={handleOpenSearchModal}
                   className="px-3.5 py-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition"
                 >
                   <UserPlus className="w-4 h-4" />
@@ -3238,7 +3676,7 @@ export default function ChatApp() {
 
           <button
             type="button"
-            onClick={() => setShowSearchModal(true)}
+            onClick={handleOpenSearchModal}
             aria-label="Kết nối bạn bè"
             title="Kết nối bạn bè"
             className={`p-2.5 rounded-xl transition flex items-center justify-center ${
@@ -3450,6 +3888,87 @@ export default function ChatApp() {
                 )}
               </div>
             </header>
+
+            {/* Thanh thông báo kết bạn theo ngữ cảnh (Contextual Friendship Banner) */}
+            {showFriendshipBanner && (
+              <div className="w-full bg-blue-50/90 dark:bg-blue-950/40 border-b border-blue-200/70 dark:border-blue-900/50 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 transition-colors shrink-0 z-10 backdrop-blur-xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                    <UserPlus className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold cw-text-main truncate">
+                      {activeFriendshipStatus === 'none' && 'Hai bạn chưa kết bạn'}
+                      {activeFriendshipStatus === 'outgoing_pending' && 'Đã gửi lời mời kết bạn'}
+                      {activeFriendshipStatus === 'incoming_pending' && 'Người này đã gửi lời mời kết bạn'}
+                    </p>
+                    <p className="text-[11px] sm:text-xs cw-text-secondary truncate">
+                      {activeFriendshipStatus === 'none' && 'Kết bạn để dễ dàng liên lạc và trò chuyện.'}
+                      {activeFriendshipStatus === 'outgoing_pending' && 'Đang chờ đối phương xác nhận lời mời.'}
+                      {activeFriendshipStatus === 'incoming_pending' && 'Chấp nhận lời mời để trở thành bạn bè trên hệ thống.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0 ml-auto">
+                  {activeFriendshipStatus === 'none' && (
+                    <button
+                      type="button"
+                      disabled={isProcessingFriendAction}
+                      onClick={() => handleBannerFriendAction('send')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs hover:shadow-sm transition disabled:opacity-50 cursor-pointer"
+                    >
+                      {isProcessingFriendAction ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <UserPlus className="w-3.5 h-3.5" />
+                      )}
+                      <span>Kết bạn</span>
+                    </button>
+                  )}
+
+                  {activeFriendshipStatus === 'outgoing_pending' && (
+                    <button
+                      type="button"
+                      disabled={isProcessingFriendAction}
+                      onClick={() => handleBannerFriendAction('cancel')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl cw-surface hover:bg-rose-500/10 text-rose-500 border border-rose-200 dark:border-rose-900/50 text-xs font-semibold transition disabled:opacity-50 cursor-pointer"
+                    >
+                      {isProcessingFriendAction ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : null}
+                      <span>Hủy lời mời</span>
+                    </button>
+                  )}
+
+                  {activeFriendshipStatus === 'incoming_pending' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isProcessingFriendAction}
+                        onClick={() => handleBannerFriendAction('accept')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                      >
+                        {isProcessingFriendAction ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                        <span>Chấp nhận</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isProcessingFriendAction}
+                        onClick={() => handleBannerFriendAction('reject')}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl cw-surface hover:bg-rose-500/10 text-rose-500 border cw-border text-xs font-semibold transition disabled:opacity-50 cursor-pointer"
+                      >
+                        <span>Từ chối</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Vùng danh sách tin nhắn */}
             <div
@@ -4387,7 +4906,7 @@ export default function ChatApp() {
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => setShowSearchModal(true)}
+                onClick={handleOpenSearchModal}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl cw-btn-primary text-sm font-semibold shadow-md shadow-blue-500/20"
               >
                 <UserPlus className="w-4 h-4" />
@@ -4776,13 +5295,40 @@ export default function ChatApp() {
       {showSearchModal && (
         <div
           className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs z-50 flex items-center justify-center p-4"
-          onClick={() => setShowSearchModal(false)}
           role="dialog"
           aria-modal="true"
           aria-label="Tìm kiếm người dùng"
         >
           <div
-            className="cw-surface border cw-border rounded-3xl w-full max-w-md p-6 cw-popover-shadow space-y-4"
+            ref={searchModalRef}
+            tabIndex={-1}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                return;
+              }
+              if (e.key === 'Tab' && searchModalRef.current) {
+                const focusableElements = searchModalRef.current.querySelectorAll(
+                  'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+                );
+                if (focusableElements.length > 0) {
+                  const firstElement = focusableElements[0];
+                  const lastElement = focusableElements[focusableElements.length - 1];
+                  if (e.shiftKey) {
+                    if (document.activeElement === firstElement) {
+                      lastElement.focus();
+                      e.preventDefault();
+                    }
+                  } else {
+                    if (document.activeElement === lastElement) {
+                      firstElement.focus();
+                      e.preventDefault();
+                    }
+                  }
+                }
+              }
+            }}
+            className="cw-surface border cw-border rounded-3xl w-full max-w-md p-6 cw-popover-shadow space-y-4 focus:outline-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b cw-border">
@@ -4792,9 +5338,9 @@ export default function ChatApp() {
               </h3>
               <button
                 type="button"
-                onClick={() => setShowSearchModal(false)}
+                onClick={handleCloseSearchModal}
                 aria-label="Đóng hộp thoại tìm kiếm"
-                className="p-1.5 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10"
+                className="p-1.5 rounded-xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 cursor-pointer transition"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -4803,6 +5349,7 @@ export default function ChatApp() {
             <div className="relative">
               <Search className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -4811,6 +5358,12 @@ export default function ChatApp() {
                 autoFocus
               />
             </div>
+
+            {searchError && (
+              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-500 text-xs">
+                {searchError}
+              </div>
+            )}
 
             <div className="max-h-64 overflow-y-auto divide-y cw-border">
               {isSearching ? (
@@ -4822,7 +5375,7 @@ export default function ChatApp() {
                 <div className="py-8 text-center text-xs cw-text-secondary">
                   {searchQuery.trim()
                     ? 'Không tìm thấy người dùng nào phù hợp.'
-                    : 'Nhập từ khóa để tìm kiếm bạn bè trong hệ thống.'}
+                    : 'Nhập từ khóa để tìm kiếm người dùng.'}
                 </div>
               ) : (
                 searchResults.map((u) => {
@@ -5038,8 +5591,8 @@ export default function ChatApp() {
                 <input
                   type="text"
                   placeholder="Tìm bạn bè để thêm vào nhóm..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  value={newGroupSearchQuery}
+                  onChange={(e) => setNewGroupSearchQuery(e.target.value)}
                   className="w-full cw-input rounded-xl py-2 px-3.5 text-xs"
                 />
 
@@ -5068,44 +5621,55 @@ export default function ChatApp() {
                 )}
 
                 <div className="mt-2 max-h-44 overflow-y-auto divide-y cw-border">
-                  {searchResults.map((u) => {
-                    const isSelected = selectedMembers.some((m) => m._id === u._id);
-                    return (
-                      <div
-                        key={u._id}
-                        onClick={() => {
-                          if (isSelected) {
-                            setSelectedMembers(
-                              selectedMembers.filter((m) => m._id !== u._id)
-                            );
-                          } else {
-                            setSelectedMembers([...selectedMembers, u]);
-                          }
-                        }}
-                        className="py-2 px-2 flex items-center justify-between hover:bg-blue-500/10 rounded-xl cursor-pointer transition"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Avatar src={u.avatarUrl} name={u.displayName} size="sm" />
-                          <div className="text-xs min-w-0">
-                            <span className="font-semibold cw-text-main block truncate">
-                              {u.displayName}
-                            </span>
-                            <span className="cw-text-secondary block truncate">
-                              @{u.username}
-                            </span>
-                          </div>
-                        </div>
+                  {isSearchingNewGroup ? (
+                    <div className="py-4 text-center cw-text-secondary text-xs flex items-center justify-center gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin cw-text-primary" />
+                      <span>Đang tìm kiếm...</span>
+                    </div>
+                  ) : newGroupSearchResults.length === 0 && newGroupSearchQuery.trim() ? (
+                    <div className="py-4 text-center cw-text-secondary text-xs">
+                      Không tìm thấy người dùng phù hợp.
+                    </div>
+                  ) : (
+                    newGroupSearchResults.map((u) => {
+                      const isSelected = selectedMembers.some((m) => m._id === u._id);
+                      return (
                         <div
-                          className={`w-5 h-5 rounded-md flex items-center justify-center border transition ${isSelected
+                          key={u._id}
+                          onClick={() => {
+                            if (isSelected) {
+                              setSelectedMembers(
+                                selectedMembers.filter((m) => m._id !== u._id)
+                              );
+                            } else {
+                              setSelectedMembers([...selectedMembers, u]);
+                            }
+                          }}
+                          className="py-2 px-2 flex items-center justify-between hover:bg-blue-500/10 rounded-xl cursor-pointer transition"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Avatar src={u.avatarUrl} name={u.displayName} size="sm" />
+                            <div className="text-xs min-w-0">
+                              <span className="font-semibold cw-text-main block truncate">
+                                {u.displayName}
+                              </span>
+                              <span className="cw-text-secondary block truncate">
+                                @{u.username}
+                              </span>
+                            </div>
+                          </div>
+                          <div
+                            className={`w-5 h-5 rounded-md flex items-center justify-center border transition ${isSelected
                               ? 'bg-blue-500 border-blue-500 text-white'
                               : 'cw-border'
-                            }`}
-                        >
-                          {isSelected && <Check className="w-3.5 h-3.5" />}
+                              }`}
+                          >
+                            {isSelected && <Check className="w-3.5 h-3.5" />}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
