@@ -747,7 +747,12 @@ export function setupSocketIO(io) {
 
         message.deletedForEveryoneAt = new Date();
         message.content = 'Tin nhắn đã được thu hồi';
+        if (message.attachments && message.attachments.length > 0) {
+          message.recalledAttachments = message.attachments.map((a) => (a.toObject ? a.toObject() : a));
+        }
         message.attachments = [];
+        message.markModified('recalledAttachments');
+        message.markModified('attachments');
         await message.save();
 
         // Phát sự kiện message:recalled và message:deleted tới room cuộc trò chuyện

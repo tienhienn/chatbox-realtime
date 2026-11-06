@@ -189,7 +189,7 @@ export const uploadFileMiddleware = multer({
   storage: fileStorage,
   fileFilter: fileFilter,
   limits: {
-    fileSize: 25 * 1024 * 1024, // Giới hạn 25MB cho tệp tài liệu
+    fileSize: 10 * 1024 * 1024, // Giới hạn 10MB cho tệp tài liệu (Đồng bộ Cloudinary Free)
   },
 });
 
@@ -202,8 +202,13 @@ export const uploadFileMiddleware = multer({
 export const protectUploadedFiles = async (req, res, next) => {
   try {
     const cleanUrl = `/uploads${req.path}`;
-    const linkedMessage = await Message.findOne({ 'attachments.url': cleanUrl })
-      .select('conversationId deletedForEveryoneAt attachments')
+    const linkedMessage = await Message.findOne({
+      $or: [
+        { 'attachments.url': cleanUrl },
+        { 'recalledAttachments.url': cleanUrl },
+      ],
+    })
+      .select('conversationId deletedForEveryoneAt attachments recalledAttachments')
       .lean();
 
     if (!linkedMessage) {
@@ -218,13 +223,12 @@ export const protectUploadedFiles = async (req, res, next) => {
       });
     }
 
+    // Chỉ chấp nhận xác thực qua HttpOnly Cookie hoặc Authorization Header (Chống rò rỉ token qua URL)
     let token = null;
     if (req.cookies && req.cookies.token) {
       token = req.cookies.token;
     } else if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
       token = req.headers.authorization.split(' ')[1];
-    } else if (req.query && typeof req.query.token === 'string') {
-      token = req.query.token;
     }
 
     if (!token) {

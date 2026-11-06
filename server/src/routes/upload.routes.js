@@ -2,7 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import { protect } from '../middleware/auth.js';
 import { uploadImageMiddleware, uploadFileMiddleware } from '../middleware/upload.js';
-import { uploadImage, uploadFile } from '../controllers/upload.controller.js';
+import { uploadImage, uploadFile, getSecureAsset } from '../controllers/upload.controller.js';
 
 const router = express.Router();
 
@@ -37,7 +37,7 @@ const handleFileUpload = (req, res, next) => {
       if (err.code === 'LIMIT_FILE_SIZE') {
         return res.status(400).json({
           success: false,
-          message: 'Dung lượng tệp vượt quá giới hạn cho phép (tối đa 25MB).',
+          message: 'Dung lượng tệp vượt quá giới hạn cho phép (tối đa 10MB).',
         });
       }
       return res.status(400).json({
@@ -56,5 +56,11 @@ const handleFileUpload = (req, res, next) => {
 
 router.post('/image', protect, handleImageUpload, uploadImage);
 router.post('/file', protect, handleFileUpload, uploadFile);
+
+// Route phân phối tệp đính kèm an toàn có kiểm tra phân quyền hội thoại
+router.get('/secure/*', (req, res, next) => {
+  req.params.publicId = req.params[0];
+  getSecureAsset(req, res, next);
+});
 
 export default router;

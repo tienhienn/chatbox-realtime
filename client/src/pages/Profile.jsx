@@ -101,8 +101,10 @@ export default function Profile() {
       if (selectedAvatarFile) {
         setUploadingAvatar(true);
         setUploadProgress(0);
-        const uploadRes = await chatService.uploadImage(selectedAvatarFile, (pct) =>
-          setUploadProgress(pct)
+        const uploadRes = await chatService.uploadImage(
+          selectedAvatarFile,
+          (pct) => setUploadProgress(pct),
+          'avatar'
         );
         if (uploadRes.success && uploadRes.data?.url) {
           nextAvatarUrl = uploadRes.data.url;

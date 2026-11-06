@@ -82,10 +82,11 @@ export const chatService = {
   },
 
   // Upload hình ảnh (Multipart form-data) hỗ trợ theo dõi tiến trình tải lên
-  async uploadImage(file, onProgress) {
+  async uploadImage(file, onProgress, type = 'attachment') {
     const formData = new FormData();
     formData.append('image', file);
-    const res = await api.post('/upload/image', formData, {
+    const query = type === 'avatar' ? '?type=avatar' : '';
+    const res = await api.post(`/upload/image${query}`, formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
