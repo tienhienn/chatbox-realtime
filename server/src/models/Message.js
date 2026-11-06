@@ -246,3 +246,54 @@ messageSchema.index(
 );
 
 export const Message = mongoose.model('Message', messageSchema);
+
+/**
+ * Chuẩn hóa metadata tệp đính kèm khi lưu vào MongoDB
+ * Đảm bảo luôn trích xuất và bảo toàn publicId, storage, resourceType và deliveryType
+ */
+export function normalizeAttachments(attachments = []) {
+  if (!Array.isArray(attachments)) return [];
+  return attachments.map((att) => {
+    if (!att || typeof att !== 'object') return att;
+    let publicId = att.publicId || null;
+    let resourceType = att.resourceType || 'auto';
+    let deliveryType = att.deliveryType || 'upload';
+    let storage =
+      att.storage ||
+      (typeof att.url === 'string' && att.url.includes('secure') ? 'cloudinary' : 'local');
+
+    // Tự động phân giải publicId từ secure URL nếu client không truyền
+    if (!publicId && typeof att.url === 'string') {
+      const match = att.url.match(/\/api\/upload\/secure\/([^?#]+)/);
+      if (match && match[1]) {
+        try {
+          publicId = decodeURIComponent(match[1]);
+        } catch {
+          publicId = match[1];
+        }
+      }
+    }
+
+    if (publicId && (publicId.startsWith('chatweb/attachments') || publicId.includes('attachments'))) {
+      storage = 'cloudinary';
+      deliveryType = 'authenticated';
+      if (resourceType === 'auto') {
+        const isImage =
+          (att.mimeType || '').startsWith('image/') ||
+          /\.(jpe?g|png|webp|gif)$/i.test(att.name || '');
+        resourceType = isImage ? 'image' : 'raw';
+      }
+    }
+
+    return {
+      url: att.url,
+      name: att.name || 'attachment',
+      size: typeof att.size === 'number' ? att.size : 0,
+      mimeType: att.mimeType || 'application/octet-stream',
+      storage,
+      publicId,
+      resourceType,
+      deliveryType,
+    };
+  });
+}

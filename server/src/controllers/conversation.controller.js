@@ -999,6 +999,10 @@ export const getConversationAttachments = async (req, res, next) => {
             name: att.name || (isImg ? 'Hình ảnh' : 'Tệp đính kèm'),
             size: att.size || 0,
             mimeType: att.mimeType || '',
+            storage: att.storage,
+            publicId: att.publicId,
+            resourceType: att.resourceType,
+            deliveryType: att.deliveryType,
             sender: msg.senderId,
             createdAt: msg.createdAt,
           });

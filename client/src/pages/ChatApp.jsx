@@ -8,6 +8,8 @@ import { socket, connectSocket } from '../services/socket';
 import Avatar from '../components/Avatar';
 import ThemeSwitcher from '../components/ThemeSwitcher';
 import ConfirmDialog from '../components/ConfirmDialog';
+import SecureImage from '../components/SecureImage';
+import { triggerSecureDownload } from '../services/mediaService';
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
@@ -2588,6 +2590,10 @@ export default function ChatApp() {
               name: uploadRes.data.name,
               size: uploadRes.data.size,
               mimeType: uploadRes.data.mimeType,
+              storage: uploadRes.data.storage || 'cloudinary',
+              publicId: uploadRes.data.publicId || null,
+              resourceType: uploadRes.data.resourceType || 'image',
+              deliveryType: uploadRes.data.deliveryType || 'authenticated',
             },
           ];
         }
@@ -2619,6 +2625,10 @@ export default function ChatApp() {
               name: uploadRes.data.name,
               size: uploadRes.data.size,
               mimeType: uploadRes.data.mimeType,
+              storage: uploadRes.data.storage || 'cloudinary',
+              publicId: uploadRes.data.publicId || null,
+              resourceType: uploadRes.data.resourceType || (isImg ? 'image' : 'raw'),
+              deliveryType: uploadRes.data.deliveryType || 'authenticated',
             },
           ];
         }
@@ -4256,69 +4266,15 @@ export default function ChatApp() {
 
                                         if (isImg) {
                                           return (
-                                            <div
+                                            <SecureImage
                                               key={attIdx}
-                                              className="relative group/img overflow-hidden rounded-xl border border-black/10 dark:border-white/10 bg-black/5"
-                                            >
-                                              {!brokenImages[imgKey] ? (
-                                                <>
-                                                  <img
-                                                    src={mediaUrl}
-                                                    alt={att.name || 'Hình ảnh đính kèm'}
-                                                    loading="lazy"
-                                                    onError={() =>
-                                                      setBrokenImages((prev) => ({
-                                                        ...prev,
-                                                        [imgKey]: true,
-                                                      }))
-                                                    }
-                                                    onClick={() => {
-                                                      setLightboxMedia({
-                                                        url: mediaUrl,
-                                                        downloadUrl,
-                                                        name: att.name || 'Hình ảnh',
-                                                      });
-                                                      setLightboxZoom(1);
-                                                    }}
-                                                    className="max-h-72 w-auto max-w-full object-contain rounded-xl cursor-zoom-in transition duration-200 group-hover/img:scale-[1.01]"
-                                                  />
-                                                  <div className="absolute top-2 right-2 opacity-0 group-hover/img:opacity-100 transition flex items-center gap-1.5">
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => {
-                                                        setLightboxMedia({
-                                                          url: mediaUrl,
-                                                          downloadUrl,
-                                                          name: att.name || 'Hình ảnh',
-                                                        });
-                                                        setLightboxZoom(1);
-                                                      }}
-                                                      aria-label="Xem ảnh kích thước đầy đủ"
-                                                      title="Xem ảnh lớn"
-                                                      className="p-1.5 rounded-lg bg-slate-900/75 text-white hover:bg-slate-900 transition shadow-sm"
-                                                    >
-                                                      <ZoomIn className="w-4 h-4" />
-                                                    </button>
-                                                    <a
-                                                      href={downloadUrl}
-                                                      download={att.name || 'image'}
-                                                      target="_blank"
-                                                      rel="noreferrer"
-                                                      aria-label="Tải xuống hình ảnh"
-                                                      title="Tải xuống"
-                                                      className="p-1.5 rounded-lg bg-slate-900/75 text-white hover:bg-slate-900 transition shadow-sm"
-                                                    >
-                                                      <Download className="w-4 h-4" />
-                                                    </a>
-                                                  </div>
-                                                </>
-                                              ) : (
-                                                <div className="p-4 rounded-xl cw-surface-secondary cw-text-secondary text-xs flex items-center gap-2">
-                                                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
-                                                  <span>Không thể hiển thị hình ảnh này</span>
-                                                </div>
-                                              )}
-                                            </div>
+                                              att={att}
+                                              alt={att.name || 'Hình ảnh đính kèm'}
+                                              onOpenLightbox={(media) => {
+                                                setLightboxMedia(media);
+                                                setLightboxZoom(1);
+                                              }}
+                                            />
                                           );
                                         }
 
@@ -4353,21 +4309,19 @@ export default function ChatApp() {
                                                 </p>
                                               </div>
                                             </div>
-                                            <a
-                                              href={downloadUrl}
-                                              download={att.name}
-                                              target="_blank"
-                                              rel="noreferrer"
+                                            <button
+                                              type="button"
+                                              onClick={() => triggerSecureDownload(att)}
                                               aria-label={`Tải xuống ${att.name || 'tệp'}`}
                                               title="Tải xuống"
-                                              className={`px-2.5 py-1.5 rounded-lg font-medium flex items-center gap-1 transition shrink-0 ${isMine
+                                              className={`px-2.5 py-1.5 rounded-lg font-medium flex items-center gap-1 transition shrink-0 cursor-pointer ${isMine
                                                   ? 'bg-white/20 hover:bg-white/30 text-white'
                                                   : 'cw-soft-blue hover:bg-blue-600 hover:text-white cw-text-primary'
                                                 }`}
                                             >
                                               <Download className="w-3.5 h-3.5" />
                                               <span className="hidden sm:inline">Tải xuống</span>
-                                            </a>
+                                            </button>
                                           </div>
                                         );
                                       })}

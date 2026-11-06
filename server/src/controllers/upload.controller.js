@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { detectImageSignature, isDangerousBinarySignature } from '../middleware/upload.js';
 import { storageService } from '../services/storage.service.js';
@@ -144,7 +145,16 @@ export const getSecureAsset = async (req, res, next) => {
       });
     }
 
-    const publicId = decodeURIComponent(rawPublicId);
+    let publicId = rawPublicId;
+    try {
+      publicId = decodeURIComponent(rawPublicId);
+    } catch {
+      publicId = rawPublicId;
+    }
+
+    if (publicId.startsWith('/')) {
+      publicId = publicId.slice(1);
+    }
 
     // Xác thực người dùng (Chỉ chấp nhận HttpOnly Cookie hoặc Authorization Header, tuyệt đối không dùng query param để chống rò rỉ token)
     let token = null;
@@ -176,16 +186,23 @@ export const getSecureAsset = async (req, res, next) => {
     // Chuẩn bị các biến thể publicId để tìm kiếm chính xác
     const escapedPublicId = publicId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const encodedPublicId = encodeURIComponent(publicId);
+    const escapedEncodedPublicId = encodedPublicId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     // Tìm kiếm tin nhắn liên kết với tệp đính kèm này (bao gồm cả tin nhắn chưa thu hồi hoặc đã thu hồi)
     const linkedMessage = await Message.findOne({
       $or: [
         { 'attachments.publicId': publicId },
+        { 'attachments.publicId': encodedPublicId },
         { 'attachments.url': `/api/upload/secure/${encodedPublicId}` },
+        { 'attachments.url': `/api/upload/secure/${publicId}` },
         { 'attachments.url': { $regex: escapedPublicId } },
+        { 'attachments.url': { $regex: escapedEncodedPublicId } },
         { 'recalledAttachments.publicId': publicId },
+        { 'recalledAttachments.publicId': encodedPublicId },
         { 'recalledAttachments.url': `/api/upload/secure/${encodedPublicId}` },
+        { 'recalledAttachments.url': `/api/upload/secure/${publicId}` },
         { 'recalledAttachments.url': { $regex: escapedPublicId } },
+        { 'recalledAttachments.url': { $regex: escapedEncodedPublicId } },
       ],
     })
       .select('conversationId deletedForEveryoneAt deletedForUsers attachments recalledAttachments')
@@ -212,10 +229,17 @@ export const getSecureAsset = async (req, res, next) => {
         });
       }
 
-      // 3. Kiểm tra xem người dùng có phải là thành viên hợp lệ của cuộc trò chuyện không
+      // 3. Kiểm tra xem người dùng có phải là thành viên hợp lệ của cuộc trò chuyện không (hỗ trợ cả nhóm và 1-1)
+      let memberObjectId;
+      try {
+        memberObjectId = new mongoose.Types.ObjectId(userId);
+      } catch {
+        memberObjectId = userId;
+      }
+
       const isMember = await Conversation.exists({
         _id: linkedMessage.conversationId,
-        members: userId,
+        members: memberObjectId,
       });
 
       if (!isMember) {
@@ -230,7 +254,11 @@ export const getSecureAsset = async (req, res, next) => {
         ...(linkedMessage.recalledAttachments || []),
       ];
       const matchedAtt = allAttachments.find(
-        (a) => a.publicId === publicId || a.url?.includes(publicId) || a.url?.includes(encodedPublicId)
+        (a) =>
+          a.publicId === publicId ||
+          a.publicId === encodedPublicId ||
+          a.url?.includes(publicId) ||
+          a.url?.includes(encodedPublicId)
       );
       if (matchedAtt) {
         downloadName = matchedAtt.name || downloadName;
@@ -253,14 +281,34 @@ export const getSecureAsset = async (req, res, next) => {
         resourceType,
         deliveryType,
         expiresIn: 300, // 5 phút hiệu lực
-        downloadName: req.query.download === '1' ? downloadName : null,
       });
+
+      const downloadSignedUrl = storageService.generateSignedUrl(publicId, {
+        resourceType,
+        deliveryType,
+        expiresIn: 300,
+        downloadName,
+      });
+
+      // Nếu client yêu cầu JSON thông tin Signed URL (để gán vào <img src> hoặc <a href> tránh lỗi 401 trên cross-site)
+      if (req.query.json === '1' || req.headers.accept?.includes('application/json')) {
+        return res.status(200).json({
+          success: true,
+          url: req.query.download === '1' ? downloadSignedUrl : signedUrl,
+          downloadUrl: downloadSignedUrl,
+          name: downloadName,
+          resourceType,
+          deliveryType,
+          expiresIn: 300,
+        });
+      }
 
       if (req.query.download === '1') {
         res.setHeader(
           'Content-Disposition',
           `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`
         );
+        return res.redirect(302, downloadSignedUrl);
       }
 
       return res.redirect(302, signedUrl);
@@ -274,14 +322,38 @@ export const getSecureAsset = async (req, res, next) => {
       path.resolve(env.UPLOAD_DIR, 'files', path.basename(publicId)),
     ];
 
+    let foundPath = null;
     for (const p of candidatePaths) {
       if (fs.existsSync(p)) {
-        if (req.query.download === '1') {
-          return res.download(p, downloadName);
-        }
-        return res.sendFile(p);
+        foundPath = p;
+        break;
       }
     }
+
+    if (!foundPath) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy tệp đính kèm trên máy chủ.',
+      });
+    }
+
+    if (req.query.json === '1' || req.headers.accept?.includes('application/json')) {
+      const streamUrl = `/api/upload/secure/${encodedPublicId}?stream=1`;
+      const downloadUrl = `/api/upload/secure/${encodedPublicId}?download=1`;
+      return res.status(200).json({
+        success: true,
+        url: req.query.download === '1' ? downloadUrl : streamUrl,
+        downloadUrl,
+        name: downloadName,
+        resourceType,
+        expiresIn: 3600,
+      });
+    }
+
+    if (req.query.download === '1') {
+      return res.download(foundPath, downloadName);
+    }
+    return res.sendFile(foundPath);
 
     return res.status(404).json({
       success: false,
