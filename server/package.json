@@ -19,7 +19,8 @@
     "test:friends": "node test/friend-and-message-requests.test.js",
     "test:storage": "node test/cloudinary-and-storage.test.js",
     "test:cloudinary-live": "node test/cloudinary-live-integration.test.js",
-    "test:proxy": "node test/trust-proxy-and-rate-limit.test.js"
+    "test:proxy": "node test/trust-proxy-and-rate-limit.test.js",
+    "test:routing": "node test/frontend-url-and-api-routing.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

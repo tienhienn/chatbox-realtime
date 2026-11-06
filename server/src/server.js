@@ -111,8 +111,8 @@ mongoose.connection.on('reconnected', () => {
   }
 });
 
-// 5. Route Health Check: GET /api/health
-app.get('/api/health', (req, res) => {
+// 5. Route Health Check: GET /api/health (kèm alias GET /health cho health check probes/reverse proxies)
+const handleHealthCheck = (req, res) => {
   const isDbReady = mongoose.connection.readyState === 1;
   const status = isDbReady ? 'healthy' : 'degraded';
 
@@ -131,7 +131,10 @@ app.get('/api/health', (req, res) => {
     },
     clientAllowedOrigin: CLIENT_URL,
   });
-});
+};
+
+app.get('/api/health', handleHealthCheck);
+app.get('/health', handleHealthCheck);
 
 // 6. Đăng ký các REST API Routes
 app.use('/api/auth', authRoutes);
