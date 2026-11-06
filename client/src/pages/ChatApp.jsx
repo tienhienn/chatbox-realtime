@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { chatService } from '../services/chat.service';
 import { authService } from '../services/auth.service';
 import { friendService } from '../services/friend.service';
-import { socket } from '../services/socket';
+import { socket, connectSocket } from '../services/socket';
 import Avatar from '../components/Avatar';
 import ThemeSwitcher from '../components/ThemeSwitcher';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -396,14 +396,18 @@ export default function ChatApp() {
       }
     };
 
-    const handleDisconnect = () => {
+    const handleDisconnect = (reason) => {
       setSocketStatus('disconnected');
+      console.warn(`[Socket.IO ChatApp] Ngắt kết nối: ${reason}`);
       if (callStateRef.current) {
         cleanupCallSessionState();
         showToast('Cuộc gọi kết thúc do mất kết nối mạng.', 'warning');
       }
     };
-    const handleConnectError = () => setSocketStatus('disconnected');
+    const handleConnectError = (err) => {
+      setSocketStatus('disconnected');
+      console.warn(`[Socket.IO ChatApp] Lỗi kết nối: ${err?.message || 'Không thể kết nối'}`);
+    };
 
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
@@ -3886,13 +3890,15 @@ export default function ChatApp() {
                 </button>
 
                 {socketStatus !== 'connected' && (
-                  <span
-                    title="Đang kết nối lại máy chủ..."
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 shrink-0"
+                  <button
+                    type="button"
+                    onClick={() => connectSocket()}
+                    title="Đang kết nối lại máy chủ... Bấm để thử lại ngay"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 shrink-0 cursor-pointer hover:bg-rose-500/20 transition-colors"
                   >
                     <WifiOff className="w-3.5 h-3.5 shrink-0" />
                     <span className="hidden lg:inline">Kết nối lại...</span>
-                  </span>
+                  </button>
                 )}
               </div>
             </header>

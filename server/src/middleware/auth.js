@@ -35,8 +35,9 @@ export const protect = async (req, res, next) => {
       });
     }
 
-    // Gắn user vào request object
+    // Gắn user và token đã xác thực vào request object
     req.user = user;
+    req.token = token;
     next();
   } catch (error) {
     next(error);

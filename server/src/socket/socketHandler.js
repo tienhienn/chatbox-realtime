@@ -212,14 +212,20 @@ export function setupSocketIO(io) {
       const cookies = parseCookies(cookieHeader);
       let token = cookies.token;
 
-      // Hỗ trợ auth token từ socket.handshake.auth hoặc Authorization header
+      // Hỗ trợ auth token từ socket.handshake.auth hoặc Authorization header (Tương thích Safari iOS khi chặn third-party cookie)
       if (!token && socket.handshake.auth?.token) {
-        token = socket.handshake.auth.token;
+        const raw = socket.handshake.auth.token;
+        token = typeof raw === 'string' && raw.startsWith('Bearer ') ? raw.slice(7).trim() : raw;
       } else if (!token && socket.handshake.headers.authorization?.startsWith('Bearer ')) {
         token = socket.handshake.headers.authorization.split(' ')[1];
       }
 
       if (!token) {
+        const transport = socket.conn?.transport?.name || socket.handshake.query?.transport || 'unknown';
+        const origin = socket.handshake.headers.origin || 'unknown';
+        console.warn(
+          `[Socket.IO Auth Warning] Handshake từ chối (Socket: ${socket.id}, Transport: ${transport}, Origin: ${origin}): Không tìm thấy token xác thực trong Cookie, socket.auth hoặc Authorization Header.`
+        );
         return next(new Error('Authentication error: Không tìm thấy token xác thực'));
       }
 
@@ -227,11 +233,17 @@ export function setupSocketIO(io) {
       try {
         decoded = verifyToken(token);
       } catch (err) {
+        console.warn(
+          `[Socket.IO Auth Warning] Handshake từ chối (Socket: ${socket.id}): Token không hợp lệ hoặc đã hết hạn (${err.message})`
+        );
         return next(new Error('Authentication error: Token không hợp lệ hoặc đã hết hạn'));
       }
 
       const user = await User.findById(decoded.id);
       if (!user) {
+        console.warn(
+          `[Socket.IO Auth Warning] Handshake từ chối (Socket: ${socket.id}): Người dùng với ID "${decoded.id}" không tồn tại`
+        );
         return next(new Error('Authentication error: Người dùng không tồn tại'));
       }
 
@@ -239,6 +251,7 @@ export function setupSocketIO(io) {
       socket.user = user;
       next();
     } catch (error) {
+      console.warn(`[Socket.IO Auth Error] Lỗi xử lý xác thực (Socket: ${socket.id}): ${error.message}`);
       next(new Error(`Authentication error: ${error.message}`));
     }
   });
@@ -246,7 +259,13 @@ export function setupSocketIO(io) {
   // 2. Socket Connection & Event Handlers
   io.on('connection', (socket) => {
     const userId = socket.user._id.toString();
-    console.log(`[Socket.IO] User kết nối thành công: ${socket.user.username} (Socket: ${socket.id})`);
+    const transportName = socket.conn?.transport?.name || 'unknown';
+    console.log(`[Socket.IO] User kết nối thành công: ${socket.user.username} (Socket: ${socket.id}, Transport: ${transportName})`);
+
+    // Lắng nghe sự kiện nâng cấp giao thức (Transport Upgrade: polling -> websocket)
+    socket.conn?.on('upgrade', (transport) => {
+      console.log(`[Socket.IO Upgrade] User: ${socket.user.username} (Socket: ${socket.id}) đã nâng cấp lên transport: ${transport.name}`);
+    });
 
     // Tự động gia nhập room cá nhân theo userId để nhận thông báo riêng
     socket.join(`user:${userId}`);
