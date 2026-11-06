@@ -67,12 +67,22 @@ export default function StatusCard() {
       });
     };
 
+    const onConnectError = (err) => {
+      setSocketStatus({
+        connected: false,
+        id: null,
+        transport: err?.message ? `Lỗi: ${err.message}` : 'Lỗi kết nối',
+      });
+    };
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
+    socket.on('connect_error', onConnectError);
 
     return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
+      socket.off('connect_error', onConnectError);
     };
   }, []);
 

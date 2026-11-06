@@ -34,13 +34,16 @@ if (env.TRUST_PROXY !== false && env.TRUST_PROXY !== 0) {
   app.set('trust proxy', env.TRUST_PROXY);
 }
 
-// 2. Cấu hình Socket.IO dùng chung HTTP server
+// 2. Cấu hình Socket.IO dùng chung HTTP server (Tối ưu cho mobile/iOS Safari và mạng di động)
 const io = new Server(server, {
   cors: {
     origin: CLIENT_ORIGINS,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   },
+  pingTimeout: 20000,
+  pingInterval: 10000,
+  transports: ['polling', 'websocket'],
 });
 app.set('io', io);
 

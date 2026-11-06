@@ -105,6 +105,7 @@ export const getMe = async (req, res, next) => {
     res.status(200).json({
       success: true,
       user: req.user.toJSON(),
+      token: req.token || null,
     });
   } catch (error) {
     next(error);
