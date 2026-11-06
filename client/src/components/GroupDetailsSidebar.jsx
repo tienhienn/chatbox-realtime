@@ -296,8 +296,10 @@ export default function GroupDetailsSidebar({
     setUploadingAvatar(true);
     setAvatarUploadProgress(0);
     try {
-      const uploadRes = await chatService.uploadImage(selectedAvatarFile, (pct) =>
-        setAvatarUploadProgress(pct)
+      const uploadRes = await chatService.uploadImage(
+        selectedAvatarFile,
+        (pct) => setAvatarUploadProgress(pct),
+        'avatar'
       );
       if (uploadRes.success && uploadRes.data?.url) {
         const updateRes = await chatService.updateConversation(conversation._id, {

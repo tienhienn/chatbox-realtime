@@ -136,6 +136,33 @@ const UPLOAD_DIR = process.env.UPLOAD_DIR
   ? path.resolve(SERVER_ROOT, process.env.UPLOAD_DIR)
   : path.resolve(SERVER_ROOT, 'uploads');
 
+// 6. Cấu hình dịch vụ lưu trữ đám mây Cloudinary
+const CLOUDINARY_CLOUD_NAME = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+const CLOUDINARY_API_KEY = (process.env.CLOUDINARY_API_KEY || '').trim();
+const CLOUDINARY_API_SECRET = (process.env.CLOUDINARY_API_SECRET || '').trim();
+const CLOUDINARY_DELIVERY_TYPE = (process.env.CLOUDINARY_DELIVERY_TYPE || 'authenticated').trim();
+
+const isCloudinaryConfigured = Boolean(
+  CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET
+);
+
+// Nếu khai báo một phần thông tin Cloudinary nhưng thiếu các trường còn lại
+if ((CLOUDINARY_CLOUD_NAME || CLOUDINARY_API_KEY || CLOUDINARY_API_SECRET) && !isCloudinaryConfigured) {
+  throw new Error(
+    '[Config Error] Cấu hình Cloudinary chưa đầy đủ. Yêu cầu bắt buộc phải có đủ bộ 3 biến: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET.'
+  );
+}
+
+const STORAGE_PROVIDER = (
+  process.env.STORAGE_PROVIDER || (isCloudinaryConfigured ? 'cloudinary' : 'local')
+).toLowerCase();
+
+if (isProduction && STORAGE_PROVIDER === 'cloudinary' && !isCloudinaryConfigured) {
+  throw new Error(
+    '[Config Error] STORAGE_PROVIDER được chỉ định là "cloudinary" trong môi trường production nhưng thiếu credentials cấu hình Cloudinary.'
+  );
+}
+
 export function getCallRingTimeoutMs() {
   const val = Number(process.env.CALL_RING_TIMEOUT_MS);
   return Number.isFinite(val) && val > 0 ? val : 35000;
@@ -154,6 +181,12 @@ export const env = Object.freeze({
   JWT_SECRET,
   JWT_EXPIRES_IN,
   UPLOAD_DIR,
+  STORAGE_PROVIDER,
+  CLOUDINARY_CLOUD_NAME,
+  CLOUDINARY_API_KEY,
+  CLOUDINARY_API_SECRET,
+  CLOUDINARY_DELIVERY_TYPE,
+  isCloudinaryConfigured,
   getCallRingTimeoutMs,
 });
 

@@ -423,7 +423,10 @@ async function runLevel3Tests() {
     });
     const uploadDocJson = await uploadDocRes.json();
     assert(uploadDocRes.status === 201, 'Upload tệp tài liệu thành công (201 Created)');
-    assert(uploadDocJson.data.url.startsWith('/uploads/files/'), 'URL tệp được lưu trong thư mục files an toàn');
+    assert(
+      uploadDocJson.data.url.startsWith('/uploads/files/') || uploadDocJson.data.url.startsWith('/api/upload/secure/'),
+      'URL tệp được lưu trong đường dẫn an toàn (/uploads/files/ hoặc /api/upload/secure/)'
+    );
 
     // 2. Thử upload tệp thực thi độc hại (.exe) -> Phải bị chặn 400
     const exeHeader = Buffer.from(
@@ -500,10 +503,11 @@ async function runLevel3Tests() {
 
     const memberFileRes = await fetch(`${BASE_URL}${uploadDocJson.data.url}?download=1`, {
       headers: { Authorization: `Bearer ${tokenB}` },
+      redirect: 'manual',
     });
     assert(
-      memberFileRes.status === 200,
-      'Thành viên hội thoại (User B) tải xuống tệp đính kèm hợp lệ thành công (200 OK)'
+      memberFileRes.status === 200 || memberFileRes.status === 302,
+      'Thành viên hội thoại (User B) tải xuống tệp đính kèm hợp lệ thành công (200 OK hoặc 302 Redirect)'
     );
 
     console.log('\n--- CHECKPOINT C2: FEATURE 5 — SEARCH MESSAGES ---');
