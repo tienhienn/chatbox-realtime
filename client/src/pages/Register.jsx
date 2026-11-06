@@ -79,7 +79,7 @@ export default function Register() {
   };
 
   return (
-    <div className="min-h-screen cw-bg-app cw-text-main flex flex-col justify-center items-center p-4 sm:p-6 relative">
+    <div className="min-h-screen min-h-[100dvh] w-full max-w-full cw-bg-app cw-text-main flex flex-col justify-center items-center p-4 sm:p-6 relative">
       <div className="absolute top-4 right-4 sm:top-6 sm:right-6">
         <ThemeSwitcher variant="segmented" />
       </div>

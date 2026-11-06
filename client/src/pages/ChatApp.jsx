@@ -37,7 +37,6 @@ import {
   Users,
   Check,
   CheckCheck,
-  Activity,
   Smile,
   Shield,
   Loader2,
@@ -381,6 +380,7 @@ export default function ChatApp() {
   useEffect(() => {
     const handleConnect = () => {
       setSocketStatus('connected');
+      socket.emit('users:get-online');
       const currentConv = activeConversationRef.current;
       if (currentConv) {
         socket.emit('conversation:join', { conversationId: currentConv._id });
@@ -415,6 +415,7 @@ export default function ChatApp() {
 
     if (socket.connected) {
       setSocketStatus('connected');
+      socket.emit('users:get-online');
     }
 
     return () => {
@@ -476,7 +477,11 @@ export default function ChatApp() {
   // -------------------------------------------------------------
   useEffect(() => {
     const handleUsersOnline = (userIds) => {
-      setOnlineUserIds(new Set(userIds));
+      setOnlineUserIds((prev) => {
+        const next = new Set(userIds);
+        if (user?._id) next.add(user._id.toString());
+        return next;
+      });
     };
 
     const handleUserStatus = ({ userId, isOnline, lastSeen }) => {
@@ -866,6 +871,12 @@ export default function ChatApp() {
       const requesterId = req?.requesterId?._id || req?.requesterId;
       const requesterIdStr = requesterId ? requesterId.toString() : null;
 
+      if (requesterIdStr) {
+        setSearchResults((prev) =>
+          prev.map((u) => (u._id === requesterIdStr ? { ...u, friendshipStatus: 'incoming_pending' } : u))
+        );
+      }
+
       const currentConv = activeConversationRef.current;
       if (currentConv && currentConv.type === 'private') {
         const otherMember = currentConv.members?.find(
@@ -889,6 +900,12 @@ export default function ChatApp() {
       const recipientId = req?.recipientId?._id || req?.recipientId;
       const recipientIdStr = recipientId ? recipientId.toString() : null;
 
+      if (recipientIdStr) {
+        setSearchResults((prev) =>
+          prev.map((u) => (u._id === recipientIdStr ? { ...u, friendshipStatus: 'outgoing_pending' } : u))
+        );
+      }
+
       const currentConv = activeConversationRef.current;
       if (currentConv && currentConv.type === 'private') {
         const otherMember = currentConv.members?.find(
@@ -911,17 +928,45 @@ export default function ChatApp() {
       const friendId = friendObj?._id || payload?.friendId;
       const friendIdStr = friendId ? friendId.toString() : null;
 
-      const currentConv = activeConversationRef.current;
-      if (currentConv && currentConv.type === 'private') {
-        const otherMember = currentConv.members?.find(
-          (m) => (m._id || m).toString() !== user?._id?.toString()
+      if (friendIdStr) {
+        // Cập nhật trạng thái người dùng trong kết quả tìm kiếm sang Bạn bè ngay lập tức
+        setSearchResults((prev) =>
+          prev.map((u) => (u._id === friendIdStr ? { ...u, friendshipStatus: 'friends' } : u))
         );
-        const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
-        if (friendIdStr && otherIdStr && friendIdStr === otherIdStr) {
-          setActiveFriendshipStatus('friends');
-          setActiveConversation((prev) =>
-            prev ? { ...prev, isFriend: true, friendshipStatus: 'friends' } : prev
+
+        // Cập nhật danh sách conversations sidebar
+        setConversations((prev) =>
+          prev.map((c) => {
+            if (c.type === 'private') {
+              const isMatch = (c.members || []).some(
+                (m) => (m._id || m).toString() === friendIdStr
+              );
+              if (isMatch) {
+                return { ...c, isFriend: true, friendshipStatus: 'friends' };
+              }
+            }
+            return c;
+          })
+        );
+
+        // Cập nhật conversation đang mở và thanh banner kết bạn
+        setActiveConversation((prev) => {
+          if (!prev || prev.type !== 'private') return prev;
+          const isMatch = (prev.members || []).some(
+            (m) => (m._id || m).toString() === friendIdStr
           );
+          return isMatch ? { ...prev, isFriend: true, friendshipStatus: 'friends' } : prev;
+        });
+
+        const currentConv = activeConversationRef.current;
+        if (currentConv && currentConv.type === 'private') {
+          const otherMember = currentConv.members?.find(
+            (m) => (m._id || m).toString() !== user?._id?.toString()
+          );
+          const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
+          if (otherIdStr && (otherIdStr === friendIdStr || (currentConv.members || []).some((m) => (m._id || m).toString() === friendIdStr))) {
+            setActiveFriendshipStatus('friends');
+          }
         }
       }
 
@@ -933,6 +978,12 @@ export default function ChatApp() {
       fetchIncomingFriendRequestsCount();
       const otherId = payload?.rejectedBy || payload?.requesterId;
       const otherIdStr = otherId ? otherId.toString() : null;
+
+      if (otherIdStr) {
+        setSearchResults((prev) =>
+          prev.map((u) => (u._id === otherIdStr ? { ...u, friendshipStatus: 'none' } : u))
+        );
+      }
 
       const currentConv = activeConversationRef.current;
       if (currentConv && currentConv.type === 'private') {
@@ -954,6 +1005,12 @@ export default function ChatApp() {
       const otherId = payload?.cancelledBy || payload?.recipientId;
       const otherIdStr = otherId ? otherId.toString() : null;
 
+      if (otherIdStr) {
+        setSearchResults((prev) =>
+          prev.map((u) => (u._id === otherIdStr ? { ...u, friendshipStatus: 'none' } : u))
+        );
+      }
+
       const currentConv = activeConversationRef.current;
       if (currentConv && currentConv.type === 'private') {
         const otherMember = currentConv.members?.find(
@@ -973,6 +1030,12 @@ export default function ChatApp() {
       fetchConversations();
       const removedId = payload?.removedUserId;
       const removedIdStr = removedId ? removedId.toString() : null;
+
+      if (removedIdStr) {
+        setSearchResults((prev) =>
+          prev.map((u) => (u._id === removedIdStr ? { ...u, friendshipStatus: 'none' } : u))
+        );
+      }
 
       const currentConv = activeConversationRef.current;
       if (currentConv && currentConv.type === 'private') {
@@ -2908,9 +2971,13 @@ export default function ChatApp() {
       if (!conv) return { name: '', avatar: '', status: '', isOnline: false };
       if (conv.type === 'group') {
         const members = conv.members || [];
-        const onlineCount = members.filter((m) =>
-          onlineUserIds.has((m._id || m).toString())
-        ).length;
+        const onlineCount = members.filter((m) => {
+          const mId = (m._id || m).toString();
+          if (user?._id && mId === user._id.toString() && socketStatus === 'connected') {
+            return true;
+          }
+          return onlineUserIds.has(mId);
+        }).length;
 
         return {
           name: conv.name || 'Nhóm trò chuyện',
@@ -2937,7 +3004,7 @@ export default function ChatApp() {
         otherUser,
       };
     },
-    [onlineUserIds, user?._id]
+    [onlineUserIds, user?._id, socketStatus]
   );
 
   const filteredConversations = useMemo(() => {
@@ -3162,7 +3229,7 @@ export default function ChatApp() {
   };
 
   return (
-    <div className="h-screen w-screen cw-bg-app cw-text-main flex overflow-hidden selection:bg-blue-500 selection:text-white">
+    <div className="h-screen h-[100dvh] w-full max-w-full cw-bg-app cw-text-main flex overflow-hidden selection:bg-blue-500 selection:text-white">
       {/* Hộp thoại xác nhận dùng chung */}
       <ConfirmDialog
         open={confirmDialog.open}
@@ -3325,21 +3392,6 @@ export default function ChatApp() {
             className="w-11 h-11 rounded-2xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
           >
             <UserIcon className="w-5 h-5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate('/status')}
-            aria-label="Trạng thái hoạt động hệ thống"
-            title="Trạng thái hệ thống"
-            className="w-11 h-11 rounded-2xl cw-text-secondary hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-blue-500/10 transition flex items-center justify-center relative"
-          >
-            <Activity className="w-5 h-5" />
-            <span
-              className={`w-2 h-2 rounded-full absolute top-2.5 right-2.5 ${
-                socketStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-500'
-              }`}
-            />
           </button>
 
           <div className="w-8 h-px cw-border border-t my-0.5" />
@@ -3716,15 +3768,6 @@ export default function ChatApp() {
             <UserIcon className="w-5 h-5" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => navigate('/status')}
-            aria-label="Trạng thái hệ thống"
-            title="Trạng thái hệ thống"
-            className="p-2.5 rounded-xl cw-text-secondary hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-blue-500/10 transition flex items-center justify-center"
-          >
-            <Activity className="w-5 h-5" />
-          </button>
 
           <button
             type="button"

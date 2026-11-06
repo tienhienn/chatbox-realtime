@@ -6,7 +6,7 @@ import { MessageSquare, Users, Sparkles, Layers, ArrowLeft } from 'lucide-react'
 
 export default function Home() {
   return (
-    <div className="min-h-screen cw-bg-app cw-text-main flex flex-col justify-between p-4 sm:p-6">
+    <div className="min-h-screen min-h-[100dvh] w-full max-w-full cw-bg-app cw-text-main flex flex-col justify-between p-4 sm:p-6">
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between py-3 gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-blue-500 flex items-center justify-center shadow-md shadow-blue-500/20">
@@ -44,7 +44,7 @@ export default function Home() {
             Trạng thái hoạt động của máy chủ & cơ sở dữ liệu
           </h2>
           <p className="cw-text-secondary text-sm leading-relaxed">
-            Kiểm tra trực tiếp kết nối từ trình duyệt tới máy chủ Express, cơ sở dữ liệu MongoDB (Docker) và luồng sự kiện thời gian thực Socket.IO.
+            Kiểm tra trực tiếp kết nối từ trình duyệt tới máy chủ Express, cơ sở dữ liệu MongoDB Atlas và luồng sự kiện thời gian thực Socket.IO.
           </p>
         </div>
 
@@ -63,7 +63,7 @@ export default function Home() {
             <Layers className="w-5 h-5 cw-text-primary shrink-0 mt-0.5" />
             <div>
               <h3 className="text-sm font-semibold cw-text-main">Cơ sở dữ liệu</h3>
-              <p className="text-xs cw-text-secondary mt-0.5">MongoDB 8.0 (Docker Compose)</p>
+              <p className="text-xs cw-text-secondary mt-0.5">MongoDB Atlas (Cloud Database)</p>
             </div>
           </div>
 

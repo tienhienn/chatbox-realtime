@@ -35,7 +35,7 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen cw-bg-app cw-text-main flex flex-col justify-center items-center p-4 sm:p-6 relative">
+    <div className="min-h-screen min-h-[100dvh] w-full max-w-full cw-bg-app cw-text-main flex flex-col justify-center items-center p-4 sm:p-6 relative">
       <div className="absolute top-4 right-4 sm:top-6 sm:right-6">
         <ThemeSwitcher variant="segmented" />
       </div>
@@ -143,14 +143,6 @@ export default function Login() {
               Đăng ký ngay
             </Link>
           </p>
-          <div>
-            <Link
-              to="/status"
-              className="text-xs cw-text-secondary hover:cw-text-primary transition"
-            >
-              Kiểm tra trạng thái hệ thống →
-            </Link>
-          </div>
         </div>
       </div>
     </div>

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import Avatar from './Avatar';
 import { friendService } from '../services/friend.service';
+import { socket } from '../services/socket';
 import { formatLastSeenVN } from '../utils/formatters';
 
 export default function FriendsModal({
@@ -65,6 +66,29 @@ export default function FriendsModal({
       loadData();
     }
   }, [open, loadData]);
+
+  // Đồng bộ thời gian thực trạng thái bạn bè & lời mời qua Socket.IO (không cần F5)
+  useEffect(() => {
+    const handleFriendUpdate = () => {
+      loadData();
+    };
+
+    socket.on('friend:request-received', handleFriendUpdate);
+    socket.on('friend:request-sent', handleFriendUpdate);
+    socket.on('friend:request-accepted', handleFriendUpdate);
+    socket.on('friend:request-rejected', handleFriendUpdate);
+    socket.on('friend:request-cancelled', handleFriendUpdate);
+    socket.on('friend:removed', handleFriendUpdate);
+
+    return () => {
+      socket.off('friend:request-received', handleFriendUpdate);
+      socket.off('friend:request-sent', handleFriendUpdate);
+      socket.off('friend:request-accepted', handleFriendUpdate);
+      socket.off('friend:request-rejected', handleFriendUpdate);
+      socket.off('friend:request-cancelled', handleFriendUpdate);
+      socket.off('friend:removed', handleFriendUpdate);
+    };
+  }, [loadData]);
 
   // Chấp nhận lời mời kết bạn
   const handleAcceptRequest = async (targetUserId, requesterName) => {

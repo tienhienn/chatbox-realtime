@@ -190,10 +190,10 @@ export default function StatusCard() {
           </div>
           <div
             className="text-xs cw-text-secondary truncate"
-            title={socketStatus.id || 'Chưa kết nối'}
+            title={socketStatus.connected ? 'Kết nối thời gian thực ổn định' : 'Chưa kết nối'}
           >
             {socketStatus.connected
-              ? `Mã phiên: ${socketStatus.id}`
+              ? `Giao thức: ${socketStatus.transport === 'websocket' ? 'WebSocket (Real-time)' : socketStatus.transport}`
               : 'Tự động kết nối sau khi đăng nhập'}
           </div>
         </div>
