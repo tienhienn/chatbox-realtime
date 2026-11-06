@@ -552,3 +552,27 @@ Số lượng thành viên: 2 sinh viên
   - Cập nhật [`docs/TESTING.md`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/docs/TESTING.md), [`docs/SOCKET_EVENTS.md`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/docs/SOCKET_EVENTS.md), [`README.md`](file:///f:/Năm4/PhiQuanHe/chatbox-realtime/README.md).
   - Chạy toàn bộ 9 bộ test suites: **230 assertions PASS 100%**.
   - Kiểm tra Frontend Production Build: **PASS (0 errors, 719ms)**.
+
+---
+
+# GIAI ĐOẠN: CLOUDINARY CLOUD STORAGE INTEGRATION & MIGRATION
+- **Mục tiêu:** Chuyển đổi hệ thống lưu trữ tệp cục bộ (`server/uploads/`) sang dịch vụ đám mây Cloudinary để chuẩn bị deploy backend trên Render Free (khắc phục triệt để nhược điểm Ephemeral disk).
+- **Trạng thái:** Hoàn thành 100% | 29/29 Assertions Pass (100%) | Tương thích ngược dữ liệu cũ.
+
+### Các kết quả đạt được:
+1. **Storage Service Abstraction (`server/src/services/storage.service.js`):**
+   - Tách biệt hoàn toàn tầng lưu trữ khỏi controller/routes.
+   - Hỗ trợ cả môi trường Local (fallback tự động khi chưa cấu hình credentials) và Cloudinary (khi có đủ `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`).
+2. **Phân loại lưu trữ & Bảo vệ dữ liệu riêng tư:**
+   - **Ảnh đại diện cá nhân & nhóm (Avatars):** Lưu vào `chatweb/avatars` với quyền truy cập public (`type: 'upload'`), trả về URL CDN tối ưu tự động kích thước 500x500.
+   - **Tệp & hình ảnh trong hội thoại (Message Attachments):** Lưu vào `chatweb/attachments` với cơ chế bảo vệ (`type: 'authenticated'`).
+   - **Backend Controlled Proxy Endpoint (`GET /api/upload/secure/:publicId`):** Kiểm tra JWT, xác minh quyền thành viên cuộc trò chuyện trong MongoDB trước khi phát hành Signed URL có thời hạn (5 phút). Chặn triệt để người ngoài (403), tin nhắn đã thu hồi (404) hoặc chưa đăng nhập (401).
+3. **MongoDB Integration & Tương thích ngược:**
+   - Bổ sung các trường metadata: `storage`, `publicId`, `resourceType`, `deliveryType`, `recalledAttachments` vào `Message` schema.
+   - Tuyệt đối không lưu secret hay nhị phân vào Database.
+   - Dữ liệu cũ với đường dẫn `/uploads/...` vẫn tiếp tục hoạt động bình thường qua middleware `protectUploadedFiles`.
+4. **Script di chuyển an toàn (`server/scripts/migrate-uploads-to-cloudinary.js`):**
+   - Chế độ mặc định `--dry-run` quét và hiển thị thông tin mà không ghi đè dữ liệu.
+   - Chế độ `--execute` thực thi upload lên Cloudinary và cập nhật MongoDB (giữ nguyên tệp cục bộ, không tự ý xóa).
+5. **Kiểm thử tự động:**
+   - Bộ test `server/test/cloudinary-and-storage.test.js`: **29/29 PASS (100%)**.

@@ -2396,8 +2396,8 @@ export default function ChatApp() {
       return;
     }
 
-    if (file.size > 25 * 1024 * 1024) {
-      showToast('Dung lượng tệp đính kèm tối đa là 25MB.', 'error');
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('Dung lượng tệp đính kèm tối đa là 10MB.', 'error');
       return;
     }
 

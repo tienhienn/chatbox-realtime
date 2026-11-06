@@ -19,6 +19,25 @@ const attachmentSchema = new mongoose.Schema(
       type: String,
       default: 'application/octet-stream',
     },
+    storage: {
+      type: String,
+      enum: ['local', 'cloudinary'],
+      default: 'local',
+    },
+    publicId: {
+      type: String,
+      default: null,
+    },
+    resourceType: {
+      type: String,
+      enum: ['image', 'raw', 'video', 'auto'],
+      default: 'auto',
+    },
+    deliveryType: {
+      type: String,
+      enum: ['upload', 'authenticated', 'private'],
+      default: 'upload',
+    },
   },
   { _id: false }
 );
@@ -144,6 +163,10 @@ const messageSchema = new mongoose.Schema(
       default: null,
     },
     attachments: {
+      type: [attachmentSchema],
+      default: [],
+    },
+    recalledAttachments: {
       type: [attachmentSchema],
       default: [],
     },

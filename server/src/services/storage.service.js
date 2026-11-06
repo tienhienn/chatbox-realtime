@@ -1,0 +1,206 @@
+import { v2 as cloudinary } from 'cloudinary';
+import fs from 'fs';
+import path from 'path';
+import { env } from '../config/env.js';
+
+// Cấu hình Cloudinary SDK nếu có đầy đủ thông tin xác thực
+if (env.isCloudinaryConfigured) {
+  cloudinary.config({
+    cloud_name: env.CLOUDINARY_CLOUD_NAME,
+    api_key: env.CLOUDINARY_API_KEY,
+    api_secret: env.CLOUDINARY_API_SECRET,
+    secure: true,
+  });
+}
+
+class StorageService {
+  /**
+   * Kiểm tra xem hệ thống có đang sử dụng dịch vụ Cloudinary hay không
+   */
+  isCloudinaryActive() {
+    return env.STORAGE_PROVIDER === 'cloudinary' && env.isCloudinaryConfigured;
+  }
+
+  /**
+   * Tải ảnh đại diện (User Avatar hoặc Group Avatar) lên hệ thống
+   * - Cloudinary: lưu trong thư mục chatweb/avatars với quyền truy cập public (type: 'upload')
+   * - Local: lưu trong thư mục server/uploads/images/
+   */
+  async uploadAvatar(file) {
+    if (this.isCloudinaryActive()) {
+      try {
+        const uploadResult = await cloudinary.uploader.upload(file.path, {
+          folder: 'chatweb/avatars',
+          resource_type: 'image',
+          type: 'upload',
+          transformation: [
+            { width: 500, height: 500, crop: 'limit', quality: 'auto', fetch_format: 'auto' },
+          ],
+        });
+
+        // Xóa tệp tạm trên ổ đĩa sau khi upload thành công lên đám mây
+        try {
+          fs.unlinkSync(file.path);
+        } catch {
+          // bỏ qua lỗi unlink
+        }
+
+        return {
+          storage: 'cloudinary',
+          url: uploadResult.secure_url,
+          publicId: uploadResult.public_id,
+          resourceType: 'image',
+          deliveryType: 'upload',
+          name: file.originalname,
+          size: uploadResult.bytes || file.size,
+          mimeType: file.mimetype || 'image/jpeg',
+        };
+      } catch (err) {
+        // Dọn dẹp tệp tạm khi gặp lỗi
+        try {
+          fs.unlinkSync(file.path);
+        } catch {
+          // ignore
+        }
+        throw new Error(`[Cloudinary Error] Không thể tải ảnh đại diện lên: ${err.message}`);
+      }
+    }
+
+    // Môi trường Local / Fallback
+    return {
+      storage: 'local',
+      url: `/uploads/images/${file.filename}`,
+      publicId: file.filename,
+      resourceType: 'image',
+      deliveryType: 'upload',
+      name: file.originalname,
+      size: file.size,
+      mimeType: file.mimetype,
+    };
+  }
+
+  /**
+   * Tải tệp đính kèm trong tin nhắn hội thoại (Hình ảnh hoặc Tệp tài liệu)
+   * - Cloudinary: lưu trong thư mục chatweb/attachments với cơ chế bảo vệ (type: 'authenticated')
+   * - Local: lưu trong thư mục server/uploads/images/ hoặc server/uploads/files/
+   */
+  async uploadAttachment(file, { isImage = false }) {
+    if (this.isCloudinaryActive()) {
+      const resourceType = isImage ? 'image' : 'raw';
+      const deliveryType = env.CLOUDINARY_DELIVERY_TYPE || 'authenticated';
+
+      try {
+        const uploadResult = await cloudinary.uploader.upload(file.path, {
+          folder: 'chatweb/attachments',
+          resource_type: resourceType,
+          type: deliveryType,
+        });
+
+        // Xóa tệp tạm sau khi hoàn tất
+        try {
+          fs.unlinkSync(file.path);
+        } catch {
+          // ignore
+        }
+
+        // Tạo URL kiểm soát an toàn qua backend proxy để xác minh quyền thành viên
+        const secureProxyUrl = `/api/upload/secure/${encodeURIComponent(uploadResult.public_id)}`;
+
+        return {
+          storage: 'cloudinary',
+          url: secureProxyUrl,
+          directSecureUrl: uploadResult.secure_url,
+          publicId: uploadResult.public_id,
+          resourceType,
+          deliveryType,
+          name: file.originalname,
+          size: uploadResult.bytes || file.size,
+          mimeType: file.mimetype,
+        };
+      } catch (err) {
+        try {
+          fs.unlinkSync(file.path);
+        } catch {
+          // ignore
+        }
+        throw new Error(`[Cloudinary Error] Không thể tải tệp đính kèm lên: ${err.message}`);
+      }
+    }
+
+    // Môi trường Local / Fallback
+    const folder = isImage ? 'images' : 'files';
+    return {
+      storage: 'local',
+      url: `/uploads/${folder}/${file.filename}`,
+      publicId: file.filename,
+      resourceType: isImage ? 'image' : 'raw',
+      deliveryType: 'upload',
+      name: file.originalname,
+      size: file.size,
+      mimeType: file.mimetype,
+    };
+  }
+
+  /**
+   * Tạo URL ký số có giới hạn thời gian (Signed URL có expiration 5 phút qua __cld_token__)
+   * Đảm bảo URL hết hạn sau đúng thời gian cấu hình (mặc định 300s = 5 phút)
+   */
+  generateSignedUrl(publicId, { resourceType = 'image', deliveryType = 'authenticated', expiresIn = 300, downloadName } = {}) {
+    if (!this.isCloudinaryActive()) return null;
+
+    const options = {
+      resource_type: resourceType,
+      type: deliveryType,
+      sign_url: true,
+      secure: true,
+      auth_token: {
+        key: env.CLOUDINARY_API_SECRET,
+        duration: expiresIn,
+      },
+    };
+
+    if (downloadName) {
+      options.flags = `attachment:${encodeURIComponent(downloadName)}`;
+    }
+
+    return cloudinary.url(publicId, options);
+  }
+
+  /**
+   * Xóa tài nguyên trên Cloudinary hoặc ổ đĩa cục bộ
+   */
+  async deleteAsset(publicId, { resourceType = 'image', deliveryType = 'authenticated' } = {}) {
+    if (this.isCloudinaryActive()) {
+      try {
+        return await cloudinary.uploader.destroy(publicId, {
+          resource_type: resourceType,
+          type: deliveryType,
+        });
+      } catch (err) {
+        console.error('[Cloudinary Destroy Error]', err.message);
+        return null;
+      }
+    }
+
+    // Xóa file local nếu có
+    try {
+      const candidates = [
+        path.resolve(env.UPLOAD_DIR, 'images', publicId),
+        path.resolve(env.UPLOAD_DIR, 'files', publicId),
+        path.resolve(env.UPLOAD_DIR, publicId),
+      ];
+      for (const p of candidates) {
+        if (fs.existsSync(p)) {
+          fs.unlinkSync(p);
+          return true;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+}
+
+export const storageService = new StorageService();
+

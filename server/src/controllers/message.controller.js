@@ -442,7 +442,12 @@ export const recallMessage = async (req, res, next) => {
     // Soft delete: Đánh dấu thời điểm xóa cho mọi người
     message.deletedForEveryoneAt = new Date();
     message.content = 'Tin nhắn đã được thu hồi';
+    if (message.attachments && message.attachments.length > 0) {
+      message.recalledAttachments = message.attachments.map((a) => (a.toObject ? a.toObject() : a));
+    }
     message.attachments = [];
+    message.markModified('recalledAttachments');
+    message.markModified('attachments');
     await message.save();
 
     const populated = await Message.findById(id)
