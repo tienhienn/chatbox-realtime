@@ -26,9 +26,23 @@ export const authService = {
     return res.data;
   },
 
-  async searchUsers(query) {
-    const res = await api.get(`/users/search?q=${encodeURIComponent(query)}`);
+  async searchUsers(query, options = {}) {
+    const res = await api.get(`/users/search?q=${encodeURIComponent(query)}`, options);
+    return res.data;
+  },
+
+  async getBlockedUsers() {
+    const res = await api.get('/users/blocked');
+    return res.data;
+  },
+
+  async blockUser(userId) {
+    const res = await api.post(`/users/${userId}/block`);
+    return res.data;
+  },
+
+  async unblockUser(userId) {
+    const res = await api.delete(`/users/${userId}/block`);
     return res.data;
   },
 };
-

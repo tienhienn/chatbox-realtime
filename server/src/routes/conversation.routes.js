@@ -7,24 +7,38 @@ import {
   updateConversation,
   addMembers,
   removeMember,
+  markConversationAsRead,
+  setConversationMute,
+  getConversationAttachments,
+  getMessageRequests,
+  acceptMessageRequest,
+  rejectMessageRequest,
 } from '../controllers/conversation.controller.js';
-import { getMessages, createMessage } from '../controllers/message.controller.js';
+import { getMessages, createMessage, searchMessages } from '../controllers/message.controller.js';
 import { protect } from '../middleware/auth.js';
 
 const router = express.Router();
 
 router.use(protect); // Tất cả các thao tác conversation đều cần đăng nhập
 
-// Conversation CRUD
+// Conversation CRUD & Settings
 router.post('/private', createPrivateConversation);
 router.post('/group', createGroupConversation);
 router.get('/', getConversations);
+router.get('/requests', getMessageRequests);
+router.post('/:id/accept-request', acceptMessageRequest);
+router.post('/:id/reject-request', rejectMessageRequest);
 router.get('/:id', getConversationById);
 router.patch('/:id', updateConversation);
+router.post('/:id/read', markConversationAsRead);
+router.post('/:id/mute', setConversationMute);
+router.delete('/:id/mute', setConversationMute);
+router.get('/:id/attachments', getConversationAttachments);
 router.post('/:id/members', addMembers);
 router.delete('/:id/members/:userId', removeMember);
 
 // Messages nested under Conversation
+router.get('/:id/messages/search', searchMessages);
 router.get('/:id/messages', getMessages);
 router.post('/:id/messages', createMessage);
 

@@ -4,13 +4,12 @@ services:
     container_name: chatweb-mongodb
     restart: unless-stopped
     ports:
-      - "27018:27017"
+      - "${MONGO_HOST_PORT:-27018}:27017"
     environment:
-      MONGO_INITDB_DATABASE: chatweb_db
+      MONGO_INITDB_DATABASE: ${MONGO_INITDB_DATABASE:-chatweb_db}
     volumes:
       - mongo_data:/data/db
 
 volumes:
   mongo_data:
     name: chatweb_mongo_data
-

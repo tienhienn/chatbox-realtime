@@ -58,6 +58,58 @@ const readReceiptSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const callMetadataSchema = new mongoose.Schema(
+  {
+    callId: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    callerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    receiverId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    callType: {
+      type: String,
+      enum: ['audio', 'video'],
+      default: 'audio',
+    },
+    status: {
+      type: String,
+      enum: ['completed', 'missed', 'rejected', 'cancelled', 'failed'],
+      required: true,
+    },
+    startedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    answeredAt: {
+      type: Date,
+      default: null,
+    },
+    connectedAt: {
+      type: Date,
+      default: null,
+    },
+    endedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    durationSeconds: {
+      type: Number,
+      default: 0,
+      min: [0, 'Thời lượng cuộc gọi không thể âm'],
+    },
+  },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     conversationId: {
@@ -81,11 +133,15 @@ const messageSchema = new mongoose.Schema(
     type: {
       type: String,
       enum: {
-        values: ['text', 'image', 'file'],
-        message: 'Loại tin nhắn phải là text, image hoặc file',
+        values: ['text', 'image', 'file', 'call'],
+        message: 'Loại tin nhắn phải là text, image, file hoặc call',
       },
       default: 'text',
       required: true,
+    },
+    callInfo: {
+      type: callMetadataSchema,
+      default: null,
     },
     attachments: {
       type: [attachmentSchema],
@@ -108,9 +164,16 @@ const messageSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Thu hồi cho mọi người (Recall for everyone)
     deletedForEveryoneAt: {
       type: Date,
       default: null,
+    },
+    // Xóa chỉ ở phía tôi (Delete for me: lưu danh sách userId đã ẩn tin nhắn này)
+    deletedForUsers: {
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: 'User',
+      default: [],
     },
     // Khóa định danh tạm thời từ phía client phục vụ chống lưu trùng khi client retry
     clientTempId: {
@@ -123,9 +186,9 @@ const messageSchema = new mongoose.Schema(
     timestamps: true,
     toJSON: {
       transform: function (doc, ret) {
-        // Nếu đã xóa đối với mọi người, ẩn nội dung thực
+        // Nếu đã thu hồi đối với mọi người, che giấu nội dung thực
         if (ret.deletedForEveryoneAt) {
-          ret.content = 'Tin nhắn này đã bị xóa';
+          ret.content = 'Tin nhắn đã được thu hồi';
           ret.attachments = [];
         }
         delete ret.__v;
@@ -144,5 +207,19 @@ messageSchema.index(
   { partialFilterExpression: { clientTempId: { $type: 'string' } } }
 );
 
-export const Message = mongoose.model('Message', messageSchema);
+// Index hỗ trợ kiểm tra trạng thái đã đọc và đếm tin nhắn chưa đọc
+messageSchema.index({ conversationId: 1, 'readBy.userId': 1 });
 
+// Index hỗ trợ lọc tin nhắn đã xóa ở phía cá nhân (Delete for me)
+messageSchema.index({ conversationId: 1, deletedForUsers: 1 });
+
+// Index hỗ trợ tìm kiếm nội dung tin nhắn
+messageSchema.index({ conversationId: 1, content: 'text' });
+
+// Index duy nhất chống trùng lặp bản ghi lịch sử cuộc gọi (Unique constraint trên callId)
+messageSchema.index(
+  { 'callInfo.callId': 1 },
+  { unique: true, partialFilterExpression: { 'callInfo.callId': { $type: 'string' } } }
+);
+
+export const Message = mongoose.model('Message', messageSchema);

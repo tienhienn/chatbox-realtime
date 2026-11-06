@@ -1,7 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import api from '../services/api';
 import { socket } from '../services/socket';
-import { CheckCircle2, XCircle, RefreshCw, Database, Server, Radio, ShieldCheck } from 'lucide-react';
+import {
+  CheckCircle2,
+  XCircle,
+  RefreshCw,
+  Database,
+  Server,
+  Radio,
+  ShieldCheck,
+} from 'lucide-react';
 
 export default function StatusCard() {
   const [apiStatus, setApiStatus] = useState({
@@ -32,7 +40,10 @@ export default function StatusCard() {
         loading: false,
         success: false,
         data: null,
-        error: err.response?.data?.message || err.message || 'Không thể kết nối đến Backend',
+        error:
+          err.response?.data?.message ||
+          err.message ||
+          'Không thể kết nối đến máy chủ',
       });
     }
   };
@@ -66,97 +77,123 @@ export default function StatusCard() {
   }, []);
 
   return (
-    <div className="w-full max-w-3xl bg-white/90 backdrop-blur-md rounded-2xl shadow-xl border border-slate-200/80 p-6 md:p-8 space-y-6">
-      <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+    <div className="w-full max-w-3xl cw-surface rounded-3xl cw-card-shadow border cw-border p-6 md:p-8 space-y-6">
+      <div className="flex items-center justify-between border-b cw-border pb-4 gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-800">Trạng Thái Hệ Thống (System Health)</h2>
-          <p className="text-sm text-slate-500">Giám sát kết nối Backend, MongoDB & Socket.IO theo thời gian thực</p>
+          <h2 className="text-lg font-bold cw-text-main">
+            Trạng thái hệ thống
+          </h2>
+          <p className="text-xs cw-text-secondary">
+            Giám sát kết nối máy chủ API, MongoDB và Socket.IO theo thời gian thực
+          </p>
         </div>
         <button
+          type="button"
           onClick={fetchHealth}
           disabled={apiStatus.loading}
-          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 active:scale-95 rounded-lg transition"
+          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold cw-text-main cw-surface-secondary hover:bg-blue-500/10 border cw-border rounded-xl transition"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${apiStatus.loading ? 'animate-spin text-blue-600' : ''}`} />
-          Làm mới
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${
+              apiStatus.loading ? 'animate-spin cw-text-primary' : ''
+            }`}
+          />
+          <span>Làm mới</span>
         </button>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Backend Status */}
-        <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-3">
+        {/* Máy chủ API */}
+        <div className="p-4 rounded-2xl border cw-border cw-surface-secondary flex flex-col justify-between space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-slate-600 flex items-center gap-2">
-              <Server className="w-4 h-4 text-blue-500" /> Backend API
+            <span className="text-xs font-semibold cw-text-main flex items-center gap-2">
+              <Server className="w-4 h-4 cw-text-primary" />
+              <span>Máy chủ API</span>
             </span>
             {apiStatus.loading ? (
-              <span className="text-xs text-amber-600 font-medium animate-pulse">Đang kết nối...</span>
+              <span className="text-xs text-amber-500 font-medium animate-pulse">
+                Đang kiểm tra...
+              </span>
             ) : apiStatus.success ? (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Hoạt động
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Đang hoạt động</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
-                <XCircle className="w-3.5 h-3.5" /> Mất kết nối
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-500/10 px-2.5 py-0.5 rounded-full">
+                <XCircle className="w-3.5 h-3.5" />
+                <span>Mất kết nối</span>
               </span>
             )}
           </div>
-          <div className="text-xs text-slate-500">
+          <div className="text-xs cw-text-secondary">
             {apiStatus.data?.uptime !== undefined
-              ? `Uptime: ${Math.round(apiStatus.data.uptime)}s`
-              : apiStatus.error || 'Đang kiểm tra GET /api/health'}
+              ? `Thời gian chạy: ${Math.round(apiStatus.data.uptime)} giây`
+              : apiStatus.error || 'Đang kiểm tra /api/health'}
           </div>
         </div>
 
-        {/* MongoDB Status */}
-        <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-3">
+        {/* Cơ sở dữ liệu MongoDB */}
+        <div className="p-4 rounded-2xl border cw-border cw-surface-secondary flex flex-col justify-between space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-slate-600 flex items-center gap-2">
-              <Database className="w-4 h-4 text-emerald-500" /> MongoDB NoSQL
+            <span className="text-xs font-semibold cw-text-main flex items-center gap-2">
+              <Database className="w-4 h-4 text-emerald-500" />
+              <span>MongoDB</span>
             </span>
             {apiStatus.data?.database?.status === 'connected' ? (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Đã kết nối
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Đã kết nối</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
-                <XCircle className="w-3.5 h-3.5" /> {apiStatus.data?.database?.status || 'Chưa sẵn sàng'}
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-500/10 px-2.5 py-0.5 rounded-full">
+                <XCircle className="w-3.5 h-3.5" />
+                <span>Chưa sẵn sàng</span>
               </span>
             )}
           </div>
-          <div className="text-xs text-slate-500">
+          <div className="text-xs cw-text-secondary">
             {apiStatus.data?.database?.dbName
-              ? `DB: ${apiStatus.data.database.dbName} (Mongoose)`
+              ? `CSDL: ${apiStatus.data.database.dbName}`
               : 'Kiểm tra qua Mongoose ODM'}
           </div>
         </div>
 
-        {/* Socket.IO Status */}
-        <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-3">
+        {/* Kết nối Socket.IO */}
+        <div className="p-4 rounded-2xl border cw-border cw-surface-secondary flex flex-col justify-between space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-slate-600 flex items-center gap-2">
-              <Radio className="w-4 h-4 text-violet-500" /> Socket.IO
+            <span className="text-xs font-semibold cw-text-main flex items-center gap-2">
+              <Radio className="w-4 h-4 cw-text-primary" />
+              <span>Socket.IO</span>
             </span>
             {socketStatus.connected ? (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Realtime OK
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Đã kết nối</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
-                <XCircle className="w-3.5 h-3.5" /> Đang thử lại
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-full">
+                <XCircle className="w-3.5 h-3.5" />
+                <span>Chờ đăng nhập</span>
               </span>
             )}
           </div>
-          <div className="text-xs text-slate-500 truncate" title={socketStatus.id || 'N/A'}>
-            {socketStatus.connected ? `Socket ID: ${socketStatus.id}` : 'Đang đợi handshake...'}
+          <div
+            className="text-xs cw-text-secondary truncate"
+            title={socketStatus.id || 'Chưa kết nối'}
+          >
+            {socketStatus.connected
+              ? `Mã phiên: ${socketStatus.id}`
+              : 'Tự động kết nối sau khi đăng nhập'}
           </div>
         </div>
       </div>
 
       {apiStatus.data && (
-        <div className="bg-slate-900 text-slate-200 rounded-xl p-4 text-xs font-mono overflow-x-auto shadow-inner">
-          <div className="text-slate-400 mb-2 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-400" /> Payload phản hồi từ Backend (GET /api/health):
+        <div className="bg-slate-900 text-slate-200 rounded-2xl p-4 text-xs font-mono overflow-x-auto">
+          <div className="text-slate-400 mb-2 flex items-center gap-2 font-sans">
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            <span>Dữ liệu phản hồi từ máy chủ (GET /api/health):</span>
           </div>
           <pre>{JSON.stringify(apiStatus.data, null, 2)}</pre>
         </div>
@@ -164,4 +201,3 @@ export default function StatusCard() {
     </div>
   );
 }
-

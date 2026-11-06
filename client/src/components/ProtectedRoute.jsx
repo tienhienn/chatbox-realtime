@@ -9,10 +9,10 @@ export function ProtectedRoute({ children }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white">
+      <div className="min-h-screen flex items-center justify-center cw-bg-app cw-text-main">
         <div className="flex flex-col items-center gap-3">
-          <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
-          <p className="text-sm text-slate-400">Đang tải dữ liệu người dùng...</p>
+          <Loader2 className="w-8 h-8 animate-spin cw-text-primary" />
+          <p className="text-sm cw-text-secondary">Đang tải dữ liệu người dùng...</p>
         </div>
       </div>
     );
@@ -30,8 +30,8 @@ export function PublicOnlyRoute({ children }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white">
-        <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
+      <div className="min-h-screen flex items-center justify-center cw-bg-app cw-text-main">
+        <Loader2 className="w-8 h-8 animate-spin cw-text-primary" />
       </div>
     );
   }
@@ -42,4 +42,3 @@ export function PublicOnlyRoute({ children }) {
 
   return children;
 }
-

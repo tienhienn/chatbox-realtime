@@ -8,7 +8,15 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "test": "node test/api.test.js",
-    "test:socket": "node test/socket.test.js"
+    "test:socket": "node test/socket.test.js",
+    "test:advanced": "node test/advanced-chat.test.js",
+    "test:level3": "node test/level3-messaging.test.js",
+    "test:group-mgmt": "node test/group-management.test.js",
+    "test:call": "node test/webrtc-call.test.js",
+    "test:call-history": "node test/webrtc-call-history.test.js",
+    "test:reconcile": "node test/reconcile-conversation.test.js",
+    "test:card-theme": "node test/call-message-card-theme.test.js",
+    "test:friends": "node test/friend-and-message-requests.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
@@ -20,6 +28,7 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.9.5",
+    "multer": "^2.5.0",
     "socket.io": "^4.8.1"
   },
   "devDependencies": {

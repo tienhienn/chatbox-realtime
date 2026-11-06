@@ -35,6 +35,12 @@ const conversationSchema = new mongoose.Schema(
         ref: 'User',
       },
     ],
+    mutedBy: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
     lastMessageId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Message',
@@ -49,6 +55,12 @@ const conversationSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
+    // Khóa chống tạo trùng khi client gửi lặp yêu cầu tạo nhóm (Idempotency key)
+    clientRequestId: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
     // Khóa duy nhất cho hội thoại 1-1 nhằm chống tạo trùng cặp user ở tầng Database
     privateKey: {
       type: String,
@@ -56,6 +68,33 @@ const conversationSchema = new mongoose.Schema(
       index: {
         unique: true,
         partialFilterExpression: { type: 'private', privateKey: { $type: 'string' } },
+      },
+    },
+    // Trạng thái yêu cầu tin nhắn ("Tin nhắn chờ" - Message Request) cho hội thoại 1-1
+    messageRequest: {
+      status: {
+        type: String,
+        enum: ['none', 'pending', 'accepted', 'rejected'],
+        default: 'none',
+        index: true,
+      },
+      requesterId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        default: null,
+      },
+      recipientId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        default: null,
+      },
+      acceptedAt: {
+        type: Date,
+        default: null,
+      },
+      rejectedAt: {
+        type: Date,
+        default: null,
       },
     },
   },
@@ -83,5 +122,16 @@ conversationSchema.pre('validate', function () {
 // Index phục vụ lấy danh sách hội thoại của một user xếp theo tin nhắn mới nhất
 conversationSchema.index({ members: 1, lastMessageAt: -1, updatedAt: -1 });
 
-export const Conversation = mongoose.model('Conversation', conversationSchema);
+// Index chống tạo trùng nhóm khi client gửi cùng một clientRequestId
+conversationSchema.index(
+  { createdBy: 1, clientRequestId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      type: 'group',
+      clientRequestId: { $type: 'string' },
+    },
+  }
+);
 
+export const Conversation = mongoose.model('Conversation', conversationSchema);

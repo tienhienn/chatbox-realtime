@@ -6,18 +6,24 @@ node_modules/
 
 # Environment Variables & Secrets
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+!.env.test.example
 *.env
 !*.env.example
+!*.env.test.example
 
 # Production & Build outputs
 dist/
 dist-ssr/
 build/
 *.local
+
+# Uploaded Files
+server/uploads/images/*
+!server/uploads/images/.gitkeep
+server/uploads/files/*
+!server/uploads/files/.gitkeep
 
 # Logs
 logs/
@@ -43,4 +49,5 @@ Thumbs.db
 coverage/
 .nyc_output/
 
+# Local Backups
 backup/

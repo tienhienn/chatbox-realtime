@@ -1,8 +1,192 @@
 import { verifyToken } from '../utils/token.js';
+import { env } from '../config/env.js';
 import { User } from '../models/User.js';
 import { Conversation } from '../models/Conversation.js';
 import { Message } from '../models/Message.js';
+import { areFriends } from '../models/Friendship.js';
 import { isValidObjectId } from '../middleware/validate.js';
+import { checkBlockBetweenUsers } from '../controllers/user.controller.js';
+
+const ALLOWED_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡'];
+const CALL_RING_TIMEOUT_MS = env.getCallRingTimeoutMs();
+
+/**
+ * Quản lý trạng thái trực tuyến đa tab (multi-tab online tracking)
+ * Map<userId, Set<socketId>>
+ */
+const onlineUsers = new Map();
+
+/**
+ * Quản lý phiên gọi WebRTC 1-1 đang hoạt động (in-memory signaling state)
+ * activeCalls: Map<callId, CallSession>
+ * userActiveCall: Map<userId, callId>
+ */
+const activeCalls = new Map();
+const userActiveCall = new Map();
+
+function cleanupCallSession(callId) {
+  const session = activeCalls.get(callId);
+  if (!session) return null;
+  if (session.timeoutTimer) {
+    clearTimeout(session.timeoutTimer);
+    session.timeoutTimer = null;
+  }
+  activeCalls.delete(callId);
+  if (userActiveCall.get(session.callerId) === callId) {
+    userActiveCall.delete(session.callerId);
+  }
+  if (userActiveCall.get(session.calleeId) === callId) {
+    userActiveCall.delete(session.calleeId);
+  }
+  return session;
+}
+
+const finalizedCalls = new Set();
+const TERMINAL_CALL_STATES = new Set(['completed', 'rejected', 'missed', 'cancelled', 'failed']);
+
+/**
+ * Ghi lại lịch sử cuộc gọi vào MongoDB chính xác một lần (Server-authoritative, Atomic & Immutable)
+ */
+async function recordCallHistoryMessage({ session, status, endedAtMs = Date.now(), io }) {
+  if (!session || !session.callId) return null;
+  const safeStatus = TERMINAL_CALL_STATES.has(status) ? status : 'completed';
+
+  // Chặn mọi sự kiện đến sau khi phiên gọi đã chuyển sang trạng thái kết thúc (Terminal state)
+  if (session.isFinalized || finalizedCalls.has(session.callId)) {
+    return null;
+  }
+  session.isFinalized = true;
+  session.terminalStatus = safeStatus;
+  session.status = safeStatus;
+  finalizedCalls.add(session.callId);
+
+  // Giới hạn bộ nhớ cache Set
+  if (finalizedCalls.size > 5000) {
+    const it = finalizedCalls.values();
+    for (let i = 0; i < 1000; i++) finalizedCalls.delete(it.next().value);
+  }
+
+  const startedAtMs = session.createdAt || endedAtMs;
+  const connectionStartMs = session.connectedAt || session.answeredAt || null;
+  const safeEndedAtMs = Math.max(
+    endedAtMs,
+    connectionStartMs || startedAtMs
+  );
+
+  const startedAt = new Date(startedAtMs);
+  const answeredAt = session.answeredAt
+    ? new Date(session.answeredAt)
+    : connectionStartMs
+    ? new Date(connectionStartMs)
+    : null;
+  const connectedAt = session.connectedAt ? new Date(session.connectedAt) : answeredAt;
+  const endedAt = new Date(safeEndedAtMs);
+
+  let durationSeconds = 0;
+  if (safeStatus === 'completed' && connectionStartMs && safeEndedAtMs >= connectionStartMs) {
+    durationSeconds = Math.max(0, Math.floor((safeEndedAtMs - connectionStartMs) / 1000));
+  }
+
+  const isVideo = session.callType === 'video';
+  let contentText = isVideo ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+  if (safeStatus === 'missed') contentText = 'Cuộc gọi nhỡ';
+  else if (safeStatus === 'rejected') contentText = 'Cuộc gọi đã bị từ chối';
+  else if (safeStatus === 'cancelled') contentText = 'Cuộc gọi đã hủy';
+  else if (safeStatus === 'failed') contentText = 'Cuộc gọi không thành công';
+
+  const callInfo = {
+    callId: session.callId,
+    callerId: session.callerId,
+    receiverId: session.calleeId,
+    callType: isVideo ? 'video' : 'audio',
+    status: safeStatus,
+    startedAt,
+    answeredAt,
+    connectedAt,
+    endedAt,
+    durationSeconds,
+  };
+
+  try {
+    // Atomic Upsert với $setOnInsert: Đảm bảo chỉ ghi 1 lần duy nhất và trạng thái kết thúc là bất biến (Immutable)
+    const upsertResult = await Message.findOneAndUpdate(
+      { 'callInfo.callId': session.callId },
+      {
+        $setOnInsert: {
+          conversationId: session.conversationId,
+          senderId: session.callerId,
+          content: contentText,
+          type: 'call',
+          callInfo,
+          readBy: [{ userId: session.callerId, readAt: endedAt }],
+        },
+      },
+      {
+        upsert: true,
+        new: true,
+        setDefaultsOnInsert: true,
+        includeResultMetadata: true,
+      }
+    );
+
+    const callMessage = upsertResult?.value || upsertResult;
+    const wasInserted = upsertResult?.lastErrorObject
+      ? Boolean(upsertResult.lastErrorObject.upserted)
+      : true;
+
+    if (!callMessage || !wasInserted) {
+      return callMessage;
+    }
+
+    await Conversation.findByIdAndUpdate(session.conversationId, {
+      lastMessageId: callMessage._id,
+      lastMessageAt: callMessage.createdAt,
+    });
+
+    const populatedMessage = await Message.findById(callMessage._id)
+      .populate('senderId', 'username displayName avatarUrl')
+      .populate('callInfo.callerId', 'username displayName avatarUrl')
+      .populate('callInfo.receiverId', 'username displayName avatarUrl');
+
+    if (io && populatedMessage) {
+      // Sử dụng chained .to() của Socket.IO để tự động khử trùng lặp socket (mỗi kết nối chỉ nhận đúng 1 sự kiện message:new)
+      io.to(`conversation:${session.conversationId}`)
+        .to(`user:${session.callerId}`)
+        .to(`user:${session.calleeId}`)
+        .emit('message:new', {
+          message: populatedMessage,
+          conversationId: session.conversationId,
+        });
+
+      const updatedConv = await Conversation.findById(session.conversationId)
+        .populate('members', 'username displayName avatarUrl lastSeen bio blockedUsers')
+        .populate('admins', 'username displayName avatarUrl')
+        .populate({
+          path: 'lastMessageId',
+          select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+          populate: { path: 'senderId', select: 'username displayName avatarUrl' },
+        });
+
+      if (updatedConv) {
+        const convPayload = {
+          ...updatedConv.toObject(),
+          conversationId: session.conversationId,
+          lastMessageId: populatedMessage,
+          lastMessageAt: callMessage.createdAt,
+          updatedAt: callMessage.createdAt,
+        };
+        io.to(`user:${session.callerId}`)
+          .to(`user:${session.calleeId}`)
+          .emit('conversation:updated', convPayload);
+      }
+    }
+
+    return populatedMessage;
+  } catch (dbError) {
+    console.error('[recordCallHistoryMessage Error]', dbError);
+    return null;
+  }
+}
 
 /**
  * Phân tích cookie string thành object key-value
@@ -66,6 +250,27 @@ export function setupSocketIO(io) {
 
     // Tự động gia nhập room cá nhân theo userId để nhận thông báo riêng
     socket.join(`user:${userId}`);
+
+    // --- Quản lý Online / Offline đa tab ---
+    let userSockets = onlineUsers.get(userId);
+    const isFirstSocket = !userSockets || userSockets.size === 0;
+
+    if (!userSockets) {
+      userSockets = new Set();
+      onlineUsers.set(userId, userSockets);
+    }
+    userSockets.add(socket.id);
+
+    // Nếu đây là socket đầu tiên của user (trước đó chưa mở tab nào) -> broadcast Online
+    if (isFirstSocket) {
+      io.emit('user:status', {
+        userId,
+        isOnline: true,
+      });
+    }
+
+    // Gửi danh sách tất cả các user đang online cho socket mới kết nối
+    socket.emit('users:online', Array.from(onlineUsers.keys()));
 
     // Gửi sự kiện chào mừng
     socket.emit('server:welcome', {
@@ -160,6 +365,7 @@ export function setupSocketIO(io) {
         }
 
         // 2. Chống lưu trùng khi client retry bằng clientTempId (Idempotency)
+        // Ưu tiên kiểm tra trước để trả về tin nhắn đã gửi thành công nếu client gửi lại (retry)
         if (clientTempId && typeof clientTempId === 'string' && clientTempId.trim().length > 0) {
           const existingMessage = await Message.findOne({
             conversationId,
@@ -169,9 +375,10 @@ export function setupSocketIO(io) {
             .populate('senderId', 'username displayName avatarUrl')
             .populate({
               path: 'replyTo',
-              select: 'content senderId type createdAt deletedForEveryoneAt',
+              select: 'content senderId type attachments createdAt deletedForEveryoneAt',
               populate: { path: 'senderId', select: 'username displayName avatarUrl' },
-            });
+            })
+            .populate('reactions.userId', 'username displayName avatarUrl');
 
           if (existingMessage) {
             if (typeof callback === 'function') {
@@ -181,7 +388,98 @@ export function setupSocketIO(io) {
           }
         }
 
-        // 3. Validation dữ liệu tin nhắn
+        // 3. Kiểm tra chặn (Block rules) đối với hội thoại 1-1
+        if (conversation.type === 'private') {
+          const otherMemberId = conversation.members.find(
+            (m) => m.toString() !== socket.user._id.toString()
+          );
+          if (otherMemberId) {
+            const blockStatus = await checkBlockBetweenUsers(socket.user._id, otherMemberId);
+            if (blockStatus.isBlockedByA) {
+              const err = {
+                success: false,
+                code: 'BLOCKED_BY_ME',
+                error: 'Bạn đã chặn người dùng này. Hãy bỏ chặn để tiếp tục nhắn tin.',
+              };
+              if (typeof callback === 'function') callback(err);
+              return socket.emit('message:error', err);
+            }
+            if (blockStatus.isBlockedByB) {
+              const err = {
+                success: false,
+                code: 'BLOCKED_BY_OTHER',
+                error: 'Bạn không thể gửi tin nhắn cho người dùng này do cài đặt chặn.',
+              };
+              if (typeof callback === 'function') callback(err);
+              return socket.emit('message:error', err);
+            }
+
+            // 1.2 Phân quyền liên lạc: Bạn bè hoặc Yêu cầu tin nhắn (Message Request)
+            const isFriend = await areFriends(socket.user._id, otherMemberId);
+            const reqStatus = conversation.messageRequest?.status || 'none';
+            const isLegacyAccepted = reqStatus === 'none' && Boolean(conversation.lastMessageId);
+
+            if (isFriend || reqStatus === 'accepted' || isLegacyAccepted) {
+              if (reqStatus === 'none') {
+                conversation.messageRequest = {
+                  status: 'accepted',
+                  acceptedAt: new Date(),
+                };
+                await conversation.save();
+              }
+            } else if (reqStatus === 'rejected') {
+              const err = {
+                success: false,
+                code: 'MESSAGE_REQUEST_REJECTED',
+                error: 'Yêu cầu tin nhắn đã bị từ chối.',
+              };
+              if (typeof callback === 'function') callback(err);
+              return socket.emit('message:error', err);
+            } else if (reqStatus === 'pending') {
+              const isRequester =
+                conversation.messageRequest.requesterId?.toString() === socket.user._id.toString();
+              if (isRequester) {
+                // Chống spam: người gửi chỉ được gửi 1 tin nhắn ban đầu trong lúc chờ duyệt
+                const msgCount = await Message.countDocuments({
+                  conversationId,
+                  senderId: socket.user._id,
+                  deletedForEveryoneAt: null,
+                });
+                if (msgCount >= 1) {
+                  const err = {
+                    success: false,
+                    code: 'MESSAGE_REQUEST_PENDING',
+                    error:
+                      'Tin nhắn đang chờ đối phương chấp nhận. Bạn không thể gửi thêm tin nhắn trước khi được duyệt.',
+                  };
+                  if (typeof callback === 'function') callback(err);
+                  return socket.emit('message:error', err);
+                }
+              } else {
+                // Người nhận nhắn lại -> tự động chấp nhận yêu cầu tin nhắn!
+                conversation.messageRequest.status = 'accepted';
+                conversation.messageRequest.acceptedAt = new Date();
+                await conversation.save();
+              }
+            } else {
+              // reqStatus === 'none' -> Khởi tạo Message Request
+              conversation.messageRequest = {
+                status: 'pending',
+                requesterId: socket.user._id,
+                recipientId: otherMemberId,
+                createdAt: new Date(),
+              };
+              await conversation.save();
+
+              io.to(`user:${otherMemberId.toString()}`).emit('message:request-received', {
+                conversationId,
+                requesterId: socket.user._id,
+              });
+            }
+          }
+        }
+
+        // 4. Validation dữ liệu tin nhắn
         if (type === 'text' && (!content || typeof content !== 'string' || content.trim().length === 0)) {
           const err = { success: false, error: 'Nội dung tin nhắn không được để trống' };
           if (typeof callback === 'function') callback(err);
@@ -194,40 +492,71 @@ export function setupSocketIO(io) {
           return socket.emit('message:error', err);
         }
 
-        // 4. Lưu tin nhắn vào MongoDB (nguồn chân lý chính thức)
-        // Không tin tưởng senderId từ client, luôn gán bằng socket.user._id
+        // 4. Kiểm tra ReplyTo (Nếu có)
+        let validatedReplyTo = null;
+        if (replyTo) {
+          if (!isValidObjectId(replyTo)) {
+            const err = { success: false, error: 'replyTo ID không hợp lệ' };
+            if (typeof callback === 'function') callback(err);
+            return socket.emit('message:error', err);
+          }
+
+          const originalMsg = await Message.findById(replyTo);
+          if (!originalMsg) {
+            const err = { success: false, error: 'Không tìm thấy tin nhắn được trả lời' };
+            if (typeof callback === 'function') callback(err);
+            return socket.emit('message:error', err);
+          }
+
+          if (originalMsg.conversationId.toString() !== conversationId.toString()) {
+            const err = { success: false, error: 'Không thể trả lời tin nhắn của cuộc trò chuyện khác' };
+            if (typeof callback === 'function') callback(err);
+            return socket.emit('message:error', err);
+          }
+
+          if (originalMsg.deletedForEveryoneAt) {
+            const err = { success: false, error: 'Không thể trả lời tin nhắn đã bị thu hồi' };
+            if (typeof callback === 'function') callback(err);
+            return socket.emit('message:error', err);
+          }
+
+          validatedReplyTo = originalMsg._id;
+        }
+
+        // 5. Lưu tin nhắn vào MongoDB (nguồn chân lý chính thức)
         const newMessage = await Message.create({
           conversationId,
           senderId: socket.user._id,
           content: content ? content.trim() : '',
           type,
           attachments,
-          replyTo: isValidObjectId(replyTo) ? replyTo : null,
+          replyTo: validatedReplyTo,
           clientTempId: clientTempId ? clientTempId.trim() : null,
           readBy: [{ userId: socket.user._id, readAt: new Date() }],
         });
 
-        // 5. Cập nhật lastMessageId & lastMessageAt của Conversation
+        // 6. Cập nhật lastMessageId & lastMessageAt của Conversation
         conversation.lastMessageId = newMessage._id;
         conversation.lastMessageAt = newMessage.createdAt;
         await conversation.save();
 
-        // 6. Populate chi tiết để gửi về client
+        // 7. Populate chi tiết để gửi về client
         const populatedMessage = await Message.findById(newMessage._id)
           .populate('senderId', 'username displayName avatarUrl')
           .populate({
             path: 'replyTo',
-            select: 'content senderId type createdAt deletedForEveryoneAt',
+            select: 'content senderId type attachments createdAt deletedForEveryoneAt',
             populate: { path: 'senderId', select: 'username displayName avatarUrl' },
-          });
+          })
+          .populate('reactions.userId', 'username displayName avatarUrl');
 
-        // 7. Phát sự kiện real-time message:new tới tất cả client trong room cuộc trò chuyện
+        // 8. Phát sự kiện real-time message:new tới tất cả client trong room cuộc trò chuyện
         io.to(`conversation:${conversationId}`).emit('message:new', {
           conversationId,
           message: populatedMessage,
         });
 
-        // 8. Cập nhật danh sách hội thoại cho tất cả thành viên (kể cả khi chưa mở room đó)
+        // 9. Cập nhật danh sách hội thoại cho tất cả thành viên
         for (const memberId of conversation.members) {
           io.to(`user:${memberId.toString()}`).emit('conversation:updated', {
             conversationId,
@@ -236,13 +565,85 @@ export function setupSocketIO(io) {
           });
         }
 
-        // 9. Xác nhận kết quả gửi thành công cho client qua acknowledgement callback
+        // 10. Xác nhận kết quả gửi thành công cho client qua acknowledgement callback
         if (typeof callback === 'function') {
           callback({ success: true, data: populatedMessage });
         }
       } catch (error) {
         console.error('[Socket message:send Error]', error);
         const err = { success: false, error: error.message || 'Lỗi gửi tin nhắn' };
+        if (typeof callback === 'function') callback(err);
+        socket.emit('message:error', err);
+      }
+    });
+
+    // -------------------------------------------------------------
+    // EVENT: message:reaction (Thả/Đổi/Hủy cảm xúc thời gian thực)
+    // -------------------------------------------------------------
+    socket.on('message:reaction', async (payload, callback) => {
+      try {
+        const { messageId, emoji } = payload || {};
+
+        if (!isValidObjectId(messageId)) {
+          const err = { success: false, error: 'messageId không hợp lệ' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        const message = await Message.findById(messageId);
+        if (!message) {
+          const err = { success: false, error: 'Không tìm thấy tin nhắn' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        // Kiểm tra quyền thành viên
+        const conversation = await Conversation.findOne({
+          _id: message.conversationId,
+          members: socket.user._id,
+        });
+        if (!conversation) {
+          const err = { success: false, error: 'Bạn không có quyền tương tác với tin nhắn này' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        if (message.deletedForEveryoneAt) {
+          const err = { success: false, error: 'Không thể thả cảm xúc vào tin nhắn đã thu hồi' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        // Xóa reaction cũ của người dùng này nếu có (Atomic Pull)
+        await Message.updateOne(
+          { _id: messageId },
+          { $pull: { reactions: { userId: socket.user._id } } }
+        );
+
+        // Nếu có emoji hợp lệ thì thêm reaction mới (Atomic Push)
+        if (emoji && typeof emoji === 'string' && ALLOWED_REACTIONS.includes(emoji.trim())) {
+          await Message.updateOne(
+            { _id: messageId },
+            { $push: { reactions: { userId: socket.user._id, emoji: emoji.trim(), createdAt: new Date() } } }
+          );
+        }
+
+        const updated = await Message.findById(messageId)
+          .populate('reactions.userId', 'username displayName avatarUrl');
+
+        // Phát sự kiện đồng bộ cho toàn bộ phòng
+        io.to(`conversation:${message.conversationId}`).emit('message:reaction', {
+          conversationId: message.conversationId,
+          messageId,
+          reactions: updated.reactions,
+        });
+
+        if (typeof callback === 'function') {
+          callback({ success: true, reactions: updated.reactions });
+        }
+      } catch (error) {
+        console.error('[Socket message:reaction Error]', error);
+        const err = { success: false, error: error.message };
         if (typeof callback === 'function') callback(err);
         socket.emit('message:error', err);
       }
@@ -276,7 +677,7 @@ export function setupSocketIO(io) {
         }
 
         if (message.deletedForEveryoneAt) {
-          const err = { success: false, error: 'Không thể chỉnh sửa tin nhắn đã bị xóa' };
+          const err = { success: false, error: 'Không thể chỉnh sửa tin nhắn đã bị thu hồi' };
           if (typeof callback === 'function') callback(err);
           return socket.emit('message:error', err);
         }
@@ -289,9 +690,10 @@ export function setupSocketIO(io) {
           .populate('senderId', 'username displayName avatarUrl')
           .populate({
             path: 'replyTo',
-            select: 'content senderId type createdAt deletedForEveryoneAt',
+            select: 'content senderId type attachments createdAt deletedForEveryoneAt',
             populate: { path: 'senderId', select: 'username displayName avatarUrl' },
-          });
+          })
+          .populate('reactions.userId', 'username displayName avatarUrl');
 
         // Phát sự kiện message:updated tới room cuộc trò chuyện
         io.to(`conversation:${message.conversationId}`).emit('message:updated', {
@@ -311,9 +713,9 @@ export function setupSocketIO(io) {
     });
 
     // -------------------------------------------------------------
-    // EVENT: message:delete (Thu hồi tin nhắn)
+    // EVENT: message:recall & message:delete (Thu hồi cho mọi người)
     // -------------------------------------------------------------
-    socket.on('message:delete', async (payload, callback) => {
+    const handleRecall = async (payload, callback) => {
       try {
         const { messageId } = payload || {};
 
@@ -337,12 +739,23 @@ export function setupSocketIO(io) {
           return socket.emit('message:error', err);
         }
 
+        if (message.deletedForEveryoneAt) {
+          const err = { success: false, error: 'Tin nhắn này đã được thu hồi trước đó' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
         message.deletedForEveryoneAt = new Date();
-        message.content = 'Tin nhắn này đã bị xóa';
+        message.content = 'Tin nhắn đã được thu hồi';
         message.attachments = [];
         await message.save();
 
-        // Phát sự kiện message:deleted tới room cuộc trò chuyện
+        // Phát sự kiện message:recalled và message:deleted tới room cuộc trò chuyện
+        io.to(`conversation:${message.conversationId}`).emit('message:recalled', {
+          conversationId: message.conversationId,
+          messageId: message._id,
+          deletedForEveryoneAt: message.deletedForEveryoneAt,
+        });
         io.to(`conversation:${message.conversationId}`).emit('message:deleted', {
           conversationId: message.conversationId,
           messageId: message._id,
@@ -353,10 +766,112 @@ export function setupSocketIO(io) {
           callback({ success: true, messageId: message._id });
         }
       } catch (error) {
-        console.error('[Socket message:delete Error]', error);
+        console.error('[Socket message:recall Error]', error);
         const err = { success: false, error: error.message };
         if (typeof callback === 'function') callback(err);
         socket.emit('message:error', err);
+      }
+    };
+
+    socket.on('message:recall', handleRecall);
+    socket.on('message:delete', handleRecall);
+
+    // -------------------------------------------------------------
+    // EVENT: message:delete-me (Xóa tin nhắn chỉ ở phía tôi)
+    // -------------------------------------------------------------
+    socket.on('message:delete-me', async (payload, callback) => {
+      try {
+        const { messageId } = payload || {};
+
+        if (!isValidObjectId(messageId)) {
+          const err = { success: false, error: 'messageId không hợp lệ' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        const message = await Message.findById(messageId);
+        if (!message) {
+          const err = { success: false, error: 'Không tìm thấy tin nhắn' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        // Kiểm tra quyền thành viên
+        const conversation = await Conversation.findOne({
+          _id: message.conversationId,
+          members: socket.user._id,
+        });
+        if (!conversation) {
+          const err = { success: false, error: 'Bạn không có quyền thực hiện thao tác này' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        await Message.updateOne(
+          { _id: messageId },
+          { $addToSet: { deletedForUsers: socket.user._id } }
+        );
+
+        // Phát tới riêng các tab của người dùng này
+        io.to(`user:${socket.user._id}`).emit('message:deleted-for-me', {
+          conversationId: message.conversationId,
+          messageId,
+        });
+
+        if (typeof callback === 'function') {
+          callback({ success: true, messageId });
+        }
+      } catch (error) {
+        console.error('[Socket message:delete-me Error]', error);
+        const err = { success: false, error: error.message };
+        if (typeof callback === 'function') callback(err);
+        socket.emit('message:error', err);
+      }
+    });
+
+    // -------------------------------------------------------------
+    // EVENT: message:read (Đánh dấu đã xem tin nhắn)
+    // -------------------------------------------------------------
+    socket.on('message:read', async (payload, callback) => {
+      try {
+        const conversationId = payload?.conversationId;
+        if (!isValidObjectId(conversationId)) return;
+
+        const conversation = await Conversation.findOne({
+          _id: conversationId,
+          members: socket.user._id,
+        });
+        if (!conversation) return;
+
+        const now = new Date();
+        await Message.updateMany(
+          {
+            conversationId,
+            'readBy.userId': { $ne: socket.user._id },
+            deletedForEveryoneAt: null,
+          },
+          {
+            $addToSet: {
+              readBy: {
+                userId: socket.user._id,
+                readAt: now,
+              },
+            },
+          }
+        );
+
+        // Phát tới tất cả client trong cuộc trò chuyện (bao gồm người gửi) để cập nhật trạng thái "Đã xem"
+        io.to(`conversation:${conversationId}`).emit('message:read', {
+          conversationId,
+          userId: socket.user._id,
+          readAt: now,
+        });
+
+        if (typeof callback === 'function') {
+          callback({ success: true, conversationId });
+        }
+      } catch (error) {
+        console.error('[Socket message:read Error]', error);
       }
     });
 
@@ -368,7 +883,6 @@ export function setupSocketIO(io) {
         const conversationId = payload?.conversationId;
         if (!isValidObjectId(conversationId)) return;
 
-        // Bắn thông báo typing tới các thành viên khác trong room
         socket.to(`conversation:${conversationId}`).emit('typing:update', {
           conversationId,
           userId: socket.user._id,
@@ -398,12 +912,553 @@ export function setupSocketIO(io) {
       }
     });
 
+    // =============================================================
+    // WEBRTC 1-1 VOICE & VIDEO CALL SIGNALING
+    // =============================================================
+
+    // 1. Bắt đầu cuộc gọi (call:start)
+    socket.on('call:start', async (payload, callback) => {
+      try {
+        const { conversationId, targetUserId, callType = 'voice', offer } = payload || {};
+        const validCallType = callType === 'video' ? 'video' : 'voice';
+
+        if (!isValidObjectId(conversationId) || !isValidObjectId(targetUserId)) {
+          const err = {
+            success: false,
+            code: 'INVALID_PARAMS',
+            error: 'Thông tin cuộc gọi không hợp lệ.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        const callerIdStr = socket.user._id.toString();
+        const calleeIdStr = targetUserId.toString();
+
+        if (callerIdStr === calleeIdStr) {
+          const err = {
+            success: false,
+            code: 'SELF_CALL',
+            error: 'Không thể tự gọi cho chính mình.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        // Kiểm tra cuộc trò chuyện tồn tại, thuộc loại 1-1 (private) và cả 2 đều là thành viên
+        const conversation = await Conversation.findById(conversationId);
+        if (!conversation || conversation.type !== 'private') {
+          const err = {
+            success: false,
+            code: 'NOT_FOUND',
+            error: 'Cuộc gọi chỉ hỗ trợ cho cuộc trò chuyện cá nhân 1-1.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        const memberIdStrs = conversation.members.map((m) => m.toString());
+        if (!memberIdStrs.includes(callerIdStr) || !memberIdStrs.includes(calleeIdStr)) {
+          const err = {
+            success: false,
+            code: 'FORBIDDEN',
+            error: 'Bạn không có quyền thực hiện cuộc gọi trong cuộc trò chuyện này.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        // Kiểm tra cài đặt chặn hai chiều (Blocking rules)
+        const blockStatus = await checkBlockBetweenUsers(callerIdStr, calleeIdStr);
+        if (blockStatus.isBlocked) {
+          const err = {
+            success: false,
+            code: 'BLOCKED',
+            error: blockStatus.isBlockedByA
+              ? 'Bạn đã chặn người dùng này. Hãy bỏ chặn để thực hiện cuộc gọi.'
+              : 'Không thể thực hiện cuộc gọi do cài đặt chặn người dùng.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        // Kiểm tra phân quyền gọi điện: Bạn bè hoặc Yêu cầu tin nhắn đã được chấp nhận
+        const isFriend = await areFriends(callerIdStr, calleeIdStr);
+        const reqStatus = conversation.messageRequest?.status || 'none';
+        const isLegacyAccepted = reqStatus === 'none' && Boolean(conversation.lastMessageId);
+
+        if (!isFriend && reqStatus !== 'accepted' && !isLegacyAccepted) {
+          const err = {
+            success: false,
+            code: 'CALL_NOT_ALLOWED',
+            error:
+              reqStatus === 'pending'
+                ? 'Không thể gọi điện khi tin nhắn chờ chưa được đối phương chấp nhận.'
+                : 'Bạn chỉ có thể gọi điện cho bạn bè hoặc người đã chấp nhận tin nhắn.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        // Kiểm tra người gọi đã đang ở trong cuộc gọi khác chưa (chống tạo phiên gọi trùng)
+        if (userActiveCall.has(callerIdStr)) {
+          const err = {
+            success: false,
+            code: 'ALREADY_IN_CALL',
+            error: 'Bạn đang trong một cuộc gọi khác.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        // Kiểm tra người nhận có đang trực tuyến không
+        const calleeSockets = onlineUsers.get(calleeIdStr);
+        if (!calleeSockets || calleeSockets.size === 0) {
+          const err = {
+            success: false,
+            code: 'OFFLINE',
+            error: 'Người nhận hiện không trực tuyến.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        // Kiểm tra người nhận có đang bận trong một cuộc gọi khác không
+        if (userActiveCall.has(calleeIdStr)) {
+          const err = {
+            success: false,
+            code: 'BUSY',
+            error: 'Người nhận đang bận trong một cuộc gọi khác.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+        const isConversationMutedForCallee = (conversation.mutedBy || []).some(
+          (id) => id.toString() === calleeIdStr
+        );
+
+          const timeoutTimer = setTimeout(async () => {
+            const timedOutSession = cleanupCallSession(callId);
+            if (timedOutSession) {
+              io.to(`user:${callerIdStr}`).emit('call:timeout', {
+                callId,
+                conversationId,
+                reason: 'Người nhận không phản hồi cuộc gọi.',
+              });
+              io.to(`user:${calleeIdStr}`).emit('call:timeout', {
+                callId,
+                conversationId,
+                reason: 'Cuộc gọi nhỡ.',
+              });
+              await recordCallHistoryMessage({
+                session: timedOutSession,
+                status: 'missed',
+                io,
+              });
+            }
+          }, CALL_RING_TIMEOUT_MS);
+
+          const session = {
+            callId,
+            conversationId: conversationId.toString(),
+            callerId: callerIdStr,
+            calleeId: calleeIdStr,
+            callerSocketId: socket.id,
+            calleeSocketId: null,
+            callType: validCallType,
+            status: 'ringing',
+            createdAt: Date.now(),
+            timeoutTimer,
+          };
+
+          activeCalls.set(callId, session);
+          userActiveCall.set(callerIdStr, callId);
+          userActiveCall.set(calleeIdStr, callId);
+
+          // Gửi tín hiệu cuộc gọi đến cho người nhận
+          io.to(`user:${calleeIdStr}`).emit('call:incoming', {
+            callId,
+            conversationId: conversationId.toString(),
+            callType: validCallType,
+            isMutedConversation: isConversationMutedForCallee,
+            caller: {
+              _id: socket.user._id,
+              username: socket.user.username,
+              displayName: socket.user.displayName,
+              avatarUrl: socket.user.avatarUrl,
+            },
+            offer: offer || null,
+          });
+
+          if (typeof callback === 'function') {
+            callback({
+              success: true,
+              callId,
+              conversationId: conversationId.toString(),
+              callType: validCallType,
+              status: 'ringing',
+            });
+          }
+        } catch (error) {
+          console.error('[Socket call:start Error]', error);
+          if (typeof callback === 'function') {
+            callback({ success: false, error: 'Không thể khởi tạo cuộc gọi.' });
+          }
+        }
+      });
+
+    // 2. Chấp nhận cuộc gọi (call:accept)
+    socket.on('call:accept', (payload, callback) => {
+      try {
+        const { callId, answer } = payload || {};
+        const session = activeCalls.get(callId);
+
+        if (!session || session.isFinalized || finalizedCalls.has(callId)) {
+          const err = { success: false, error: 'Phiên cuộc gọi không tồn tại hoặc đã kết thúc.' };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        if (session.calleeId !== userId) {
+          const err = { success: false, error: 'Bạn không có quyền chấp nhận cuộc gọi này.' };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        if (session.status !== 'ringing') {
+          const err = { success: false, error: 'Cuộc gọi đã được xử lý trước đó.' };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        if (session.timeoutTimer) {
+          clearTimeout(session.timeoutTimer);
+          session.timeoutTimer = null;
+        }
+
+        const nowMs = Date.now();
+        session.status = 'connected';
+        session.calleeSocketId = socket.id;
+        session.answeredAt = nowMs;
+        session.connectedAt = nowMs;
+
+        io.to(`user:${session.callerId}`).emit('call:accepted', {
+          callId,
+          conversationId: session.conversationId,
+          calleeId: userId,
+          answer: answer || null,
+        });
+
+        // Thông báo cho các tab khác của người nhận để ẩn popup đổ chuông
+        socket.to(`user:${session.calleeId}`).emit('call:answered-elsewhere', {
+          callId,
+        });
+
+        if (typeof callback === 'function') {
+          callback({ success: true, callId, status: 'connected' });
+        }
+      } catch (error) {
+        console.error('[Socket call:accept Error]', error);
+        if (typeof callback === 'function') {
+          callback({ success: false, error: error.message });
+        }
+      }
+    });
+
+    // 2b. Xác nhận kết nối WebRTC P2P đã thiết lập thành công (call:connected)
+    socket.on('call:connected', (payload, callback) => {
+      try {
+        const { callId } = payload || {};
+        const session = activeCalls.get(callId);
+        if (!session || session.isFinalized) {
+          if (typeof callback === 'function') callback({ success: false });
+          return;
+        }
+        if (session.callerId !== userId && session.calleeId !== userId) {
+          if (typeof callback === 'function') callback({ success: false });
+          return;
+        }
+        if (!session.webrtcConnected) {
+          session.webrtcConnected = true;
+          session.connectedAt = Date.now();
+          session.status = 'connected';
+        }
+        if (typeof callback === 'function') {
+          callback({ success: true, callId, connectedAt: session.connectedAt });
+        }
+      } catch (error) {
+        console.error('[Socket call:connected Error]', error);
+      }
+    });
+
+    // 3. Từ chối cuộc gọi (call:reject)
+    socket.on('call:reject', async (payload, callback) => {
+      try {
+        const { callId, reason } = payload || {};
+        const session = activeCalls.get(callId);
+
+        if (!session || session.isFinalized || finalizedCalls.has(callId)) {
+          if (typeof callback === 'function') callback({ success: false, error: 'Phiên gọi đã kết thúc.' });
+          return;
+        }
+
+        if (session.calleeId !== userId && session.callerId !== userId) {
+          if (typeof callback === 'function') callback({ success: false, error: 'Không có quyền thao tác.' });
+          return;
+        }
+
+        // Không cho phép từ chối cuộc gọi đã kết nối thành công
+        if (session.status === 'connected' || session.webrtcConnected) {
+          if (typeof callback === 'function') callback({ success: false, error: 'Cuộc gọi đã được kết nối.' });
+          return;
+        }
+
+        const currentSession = cleanupCallSession(callId);
+
+        const rejectPayload = {
+          callId,
+          conversationId: session.conversationId,
+          rejectedBy: userId,
+          reason: reason || 'Người nhận đã từ chối cuộc gọi.',
+        };
+
+        io.to(`user:${session.callerId}`)
+          .to(`user:${session.calleeId}`)
+          .emit('call:rejected', rejectPayload);
+
+        const callStatus = userId === session.callerId ? 'cancelled' : 'rejected';
+        await recordCallHistoryMessage({
+          session: currentSession || session,
+          status: callStatus,
+          io,
+        });
+
+        if (typeof callback === 'function') {
+          callback({ success: true, callId });
+        }
+      } catch (error) {
+        console.error('[Socket call:reject Error]', error);
+        if (typeof callback === 'function') {
+          callback({ success: false, error: error.message });
+        }
+      }
+    });
+
+    // 4. Trao đổi WebRTC SDP Offer (call:offer)
+    socket.on('call:offer', (payload) => {
+      try {
+        const { callId, offer } = payload || {};
+        const session = activeCalls.get(callId);
+        if (!session || session.isFinalized || !offer) return;
+
+        if (session.callerId !== userId && session.calleeId !== userId) return;
+
+        const targetUserId = session.callerId === userId ? session.calleeId : session.callerId;
+        io.to(`user:${targetUserId}`).emit('call:offer', {
+          callId,
+          offer,
+          fromUserId: userId,
+        });
+      } catch (error) {
+        console.error('[Socket call:offer Error]', error);
+      }
+    });
+
+    // 5. Trao đổi WebRTC SDP Answer (call:answer)
+    socket.on('call:answer', (payload) => {
+      try {
+        const { callId, answer } = payload || {};
+        const session = activeCalls.get(callId);
+        if (!session || session.isFinalized || !answer) return;
+
+        if (session.callerId !== userId && session.calleeId !== userId) return;
+
+        const targetUserId = session.callerId === userId ? session.calleeId : session.callerId;
+        io.to(`user:${targetUserId}`).emit('call:answer', {
+          callId,
+          answer,
+          fromUserId: userId,
+        });
+      } catch (error) {
+        console.error('[Socket call:answer Error]', error);
+      }
+    });
+
+    // 6. Trao đổi WebRTC ICE Candidate (call:ice-candidate)
+    socket.on('call:ice-candidate', (payload) => {
+      try {
+        const { callId, candidate } = payload || {};
+        const session = activeCalls.get(callId);
+        if (!session || session.isFinalized || !candidate) return;
+
+        if (session.callerId !== userId && session.calleeId !== userId) return;
+
+        const targetUserId = session.callerId === userId ? session.calleeId : session.callerId;
+        io.to(`user:${targetUserId}`).emit('call:ice-candidate', {
+          callId,
+          candidate,
+          fromUserId: userId,
+        });
+      } catch (error) {
+        console.error('[Socket call:ice-candidate Error]', error);
+      }
+    });
+
+    // 7. Đồng bộ trạng thái bật/tắt Micro & Camera trong cuộc gọi (call:media-toggle)
+    socket.on('call:media-toggle', (payload) => {
+      try {
+        const { callId, isAudioMuted, isVideoOff } = payload || {};
+        const session = activeCalls.get(callId);
+        if (!session || session.isFinalized) return;
+
+        if (session.callerId !== userId && session.calleeId !== userId) return;
+
+        const targetUserId = session.callerId === userId ? session.calleeId : session.callerId;
+        const togglePayload = {
+          callId,
+          fromUserId: userId,
+        };
+        if (typeof isAudioMuted === 'boolean') {
+          togglePayload.isAudioMuted = isAudioMuted;
+        }
+        if (typeof isVideoOff === 'boolean') {
+          togglePayload.isVideoOff = isVideoOff;
+        }
+        io.to(`user:${targetUserId}`).emit('call:media-toggle', togglePayload);
+      } catch (error) {
+        console.error('[Socket call:media-toggle Error]', error);
+      }
+    });
+
+    // 8. Kết thúc cuộc gọi (call:end)
+    socket.on('call:end', async (payload, callback) => {
+      try {
+        const { callId, reason, failed } = payload || {};
+        const targetCallId = callId || userActiveCall.get(userId);
+        const session = targetCallId ? activeCalls.get(targetCallId) : null;
+
+        if (!session || session.isFinalized || finalizedCalls.has(session.callId)) {
+          if (typeof callback === 'function') callback({ success: true });
+          return;
+        }
+
+        if (session.callerId !== userId && session.calleeId !== userId) {
+          if (typeof callback === 'function') callback({ success: false, error: 'Không có quyền kết thúc cuộc gọi này.' });
+          return;
+        }
+
+        const wasAcceptedOrConnected = session.status === 'connected' || Boolean(session.answeredAt);
+        const wasWebrtcConnected = Boolean(session.webrtcConnected);
+        const endedAtMs = Date.now();
+        const currentSession = cleanupCallSession(session.callId);
+
+        const endPayload = {
+          callId: session.callId,
+          conversationId: session.conversationId,
+          endedBy: userId,
+          reason: reason || 'Cuộc gọi đã kết thúc.',
+        };
+
+        io.to(`user:${session.callerId}`)
+          .to(`user:${session.calleeId}`)
+          .emit('call:ended', endPayload);
+
+        let callStatus = 'completed';
+        if (!wasAcceptedOrConnected) {
+          callStatus = userId === session.callerId ? 'cancelled' : 'rejected';
+        } else if (failed === true && !wasWebrtcConnected) {
+          callStatus = 'failed';
+        }
+
+        await recordCallHistoryMessage({
+          session: currentSession || session,
+          status: callStatus,
+          endedAtMs,
+          io,
+        });
+
+        if (typeof callback === 'function') {
+          callback({ success: true, callId: session.callId });
+        }
+      } catch (error) {
+        console.error('[Socket call:end Error]', error);
+        if (typeof callback === 'function') {
+          callback({ success: false, error: error.message });
+        }
+      }
+    });
+
     // -------------------------------------------------------------
     // EVENT: disconnect
     // -------------------------------------------------------------
-    socket.on('disconnect', (reason) => {
+    socket.on('disconnect', async (reason) => {
       console.log(`[Socket.IO] Client ngắt kết nối: ${socket.user.username} (${reason})`);
-    });
-  });
-}
 
+      const userSet = onlineUsers.get(userId);
+      if (userSet) {
+        userSet.delete(socket.id);
+      }
+
+      // Kiểm tra nếu socket đang tham gia cuộc gọi bị mất kết nối hoặc người dùng đóng hết các tab
+      const activeCallId = userActiveCall.get(userId);
+      if (activeCallId) {
+        const session = activeCalls.get(activeCallId);
+        const isCallOwnerSocket =
+          session &&
+          !session.isFinalized &&
+          !finalizedCalls.has(activeCallId) &&
+          (session.callerSocketId === socket.id ||
+            session.calleeSocketId === socket.id ||
+            !userSet ||
+            userSet.size === 0);
+
+        if (session && isCallOwnerSocket) {
+          const wasConnected = session.status === 'connected';
+          const endedAtMs = Date.now();
+          const currentSession = cleanupCallSession(activeCallId);
+          const disconnectPayload = {
+            callId: activeCallId,
+            conversationId: session.conversationId,
+            endedBy: userId,
+            reason: 'Cuộc gọi đã kết thúc do người dùng ngắt kết nối.',
+          };
+          io.to(`user:${session.callerId}`)
+            .to(`user:${session.calleeId}`)
+            .emit('call:ended', disconnectPayload);
+
+          let callStatus = 'completed';
+          if (!wasConnected) {
+            callStatus = userId === session.callerId ? 'cancelled' : 'missed';
+          }
+
+          await recordCallHistoryMessage({
+            session: currentSession || session,
+            status: callStatus,
+            endedAtMs,
+            io,
+          });
+        }
+      }
+
+          // Chỉ khi TẤT CẢ các tab của user đã đóng thì mới đánh dấu Offline và cập nhật lastSeen
+          if (!userSet || userSet.size === 0) {
+            onlineUsers.delete(userId);
+            const now = new Date();
+
+            try {
+              await User.findByIdAndUpdate(userId, { lastSeen: now });
+            } catch (dbErr) {
+              console.error('[Socket disconnect DB Error]', dbErr.message);
+            }
+
+            io.emit('user:status', {
+              userId,
+              isOnline: false,
+              lastSeen: now,
+            });
+          }
+        });
+      });
+    }

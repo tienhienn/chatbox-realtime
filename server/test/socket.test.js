@@ -1,7 +1,6 @@
-process.env.NODE_ENV = 'test';
 import http from 'http';
-import mongoose from 'mongoose';
 import { io as ClientIO } from 'socket.io-client';
+import { ensureTestDatabaseConnected, listenTestServer } from './testEnv.js';
 
 const { app } = await import('../src/server.js');
 const { User } = await import('../src/models/User.js');
@@ -10,9 +9,7 @@ const { Message } = await import('../src/models/Message.js');
 const { setupSocketIO } = await import('../src/socket/socketHandler.js');
 const { Server: SocketIOServer } = await import('socket.io');
 
-const TEST_PORT = 5006;
-const BASE_URL = `http://localhost:${TEST_PORT}`;
-
+let BASE_URL = '';
 let testHttpServer;
 let testIo;
 
@@ -58,12 +55,10 @@ async function runSocketTests() {
     app.set('io', testIo);
     setupSocketIO(testIo);
 
-    await new Promise((resolve) => testHttpServer.listen(TEST_PORT, resolve));
-    console.log(`[Test Socket Server] Đang lắng nghe tại cổng ${TEST_PORT}`);
-
-    if (mongoose.connection.readyState !== 1) {
-      await new Promise((resolve) => mongoose.connection.once('open', resolve));
-    }
+    await ensureTestDatabaseConnected();
+    const { port, baseUrl } = await listenTestServer(testHttpServer, 'TEST_PORT_SOCKET');
+    BASE_URL = baseUrl;
+    console.log(`[Test Socket Server] Đang lắng nghe tại cổng ${port}`);
 
     // 2. Dọn dẹp test data cũ
     const oldUsers = await User.find({ username: /^socket_/ });
@@ -314,7 +309,7 @@ async function runSocketTests() {
     // Kiểm tra MongoDB đã soft-delete
     const dbDeletedMsg = await Message.findById(savedMessageId);
     assert(
-      dbDeletedMsg.deletedForEveryoneAt !== null && dbDeletedMsg.content === 'Tin nhắn này đã bị xóa',
+      dbDeletedMsg.deletedForEveryoneAt !== null && ((dbDeletedMsg.content === 'Tin nhắn đã được thu hồi') || (dbDeletedMsg.content === 'Tin nhắn này đã bị xóa')),
       'MongoDB đã cập nhật nội dung che giấu và thời gian thu hồi'
     );
 
@@ -417,4 +412,3 @@ async function runSocketTests() {
 }
 
 runSocketTests();
-
