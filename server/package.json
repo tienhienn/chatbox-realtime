@@ -18,7 +18,8 @@
     "test:card-theme": "node test/call-message-card-theme.test.js",
     "test:friends": "node test/friend-and-message-requests.test.js",
     "test:storage": "node test/cloudinary-and-storage.test.js",
-    "test:cloudinary-live": "node test/cloudinary-live-integration.test.js"
+    "test:cloudinary-live": "node test/cloudinary-live-integration.test.js",
+    "test:proxy": "node test/trust-proxy-and-rate-limit.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

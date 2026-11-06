@@ -168,6 +168,34 @@ export function getCallRingTimeoutMs() {
   return Number.isFinite(val) && val > 0 ? val : 35000;
 }
 
+/**
+ * Cấu hình Trust Proxy cho Express sau Reverse Proxy (Render / Cloud PaaS)
+ * - Render sử dụng 1 reverse proxy hop ở tầng Ingress.
+ * - Mặc định trong Production: 1 hop (app.set('trust proxy', 1)).
+ * - Cho phép ghi đè qua biến môi trường TRUST_PROXY nếu cần.
+ * - Bảo vệ: Không hỗ trợ 'true' tùy tiện để chặn lỗ hổng giả mạo IP client (IP Spoofing qua leftmost header).
+ */
+function resolveTrustProxy() {
+  const raw = process.env.TRUST_PROXY;
+  if (raw !== undefined && raw !== '') {
+    const trimmed = raw.trim().toLowerCase();
+    if (trimmed === 'false' || trimmed === '0') return false;
+    if (trimmed === 'true') {
+      // Bảo vệ: Tránh 'trust proxy': true vì cho phép kẻ tấn công giả mạo leftmost IP trong chuỗi X-Forwarded-For
+      return 1;
+    }
+    const parsedNum = parseInt(trimmed, 10);
+    if (!Number.isNaN(parsedNum) && parsedNum > 0) {
+      return parsedNum;
+    }
+    return raw.trim(); // trường hợp subnet hoặc danh sách IP cụ thể
+  }
+  // Môi trường production (Render Ingress Proxy) mặc định tin cậy 1 proxy hop
+  return isProduction ? 1 : false;
+}
+
+const TRUST_PROXY = resolveTrustProxy();
+
 export const env = Object.freeze({
   NODE_ENV,
   isProduction,
@@ -187,6 +215,7 @@ export const env = Object.freeze({
   CLOUDINARY_API_SECRET,
   CLOUDINARY_DELIVERY_TYPE,
   isCloudinaryConfigured,
+  TRUST_PROXY,
   getCallRingTimeoutMs,
 });
 

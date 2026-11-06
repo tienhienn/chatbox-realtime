@@ -77,6 +77,7 @@ Tài liệu này cung cấp quy trình chuẩn để đưa ứng dụng **ChatWe
    - `CLOUDINARY_API_KEY`: API Key từ Cloudinary Dashboard.
    - `CLOUDINARY_API_SECRET`: API Secret từ Cloudinary Dashboard.
    - `CLOUDINARY_DELIVERY_TYPE`: `authenticated` (bảo vệ tệp đính kèm tin nhắn riêng tư).
+   - `TRUST_PROXY`: `1` (bắt buộc cho Render Reverse Proxy để express-rate-limit nhận diện đúng IP client, không bị lỗi `ERR_ERL_UNEXPECTED_X_FORWARDED_FOR` và chống IP Spoofing).
    - `CALL_RING_TIMEOUT_MS`: `35000` (thời gian đổ chuông cuộc gọi WebRTC, mặc định 35s).
 5. **Kiểm tra Deployment:**
    - Render sẽ tự động build và chạy service.

@@ -25,6 +25,15 @@ const { PORT, MONGODB_URI, CLIENT_URL, CLIENT_ORIGINS } = env;
 const app = express();
 const server = http.createServer(app);
 
+// 1. Cấu hình Trust Proxy cho Reverse Proxy (Render / Cloud PaaS)
+// Render sử dụng 1 reverse proxy hop ở tầng ingress. Cấu hình 1 hop giúp:
+// - express-rate-limit nhận diện chính xác IP của người dùng qua X-Forwarded-For
+// - Ngăn chặn triệt để lỗi ERR_ERL_UNEXPECTED_X_FORWARDED_FOR
+// - Chống giả mạo IP (IP Spoofing): Express chỉ tin cậy hop cuối do Render ghi nhận
+if (env.TRUST_PROXY !== false && env.TRUST_PROXY !== 0) {
+  app.set('trust proxy', env.TRUST_PROXY);
+}
+
 // 2. Cấu hình Socket.IO dùng chung HTTP server
 const io = new Server(server, {
   cors: {
@@ -54,20 +63,19 @@ app.use(cookieParser());
 // Phục vụ tệp tĩnh tải lên có kiểm tra phân quyền đối với tệp đính kèm riêng tư
 app.use('/uploads', protectUploadedFiles, express.static(env.UPLOAD_DIR));
 
-// Rate limiter chung cho toàn bộ API (bỏ qua khi đang chạy test để không ảnh hưởng bài kiểm thử tải)
-if (!env.isTest) {
-  const generalLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 300,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: {
-      success: false,
-      message: 'Quá nhiều yêu cầu từ IP này, vui lòng thử lại sau 15 phút.',
-    },
-  });
-  app.use('/api/', generalLimiter);
-}
+// Rate limiter chung cho toàn bộ API (bỏ qua khi đang chạy test để không ảnh hưởng bài kiểm thử tải trừ khi bật TEST_RATE_LIMIT)
+const generalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => env.isTest && process.env.TEST_RATE_LIMIT !== 'true',
+  message: {
+    success: false,
+    message: 'Quá nhiều yêu cầu từ IP này, vui lòng thử lại sau 15 phút.',
+  },
+});
+app.use('/api/', generalLimiter);
 
 // 4. Kết nối MongoDB qua Mongoose
 let mongoStatus = 'disconnected';
