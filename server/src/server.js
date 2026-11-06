@@ -129,8 +129,7 @@ const handleHealthCheck = (req, res) => {
       status: isDbReady ? 'connected' : mongoStatus,
       readyState: mongoose.connection.readyState,
       dbName: mongoose.connection.name || null,
-      host: mongoose.connection.host || null,
-      port: mongoose.connection.port || null,
+      provider: 'MongoDB Atlas',
     },
     clientAllowedOrigin: CLIENT_URL,
   });

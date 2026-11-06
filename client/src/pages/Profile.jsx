@@ -131,7 +131,7 @@ export default function Profile() {
   };
 
   return (
-    <div className="min-h-screen cw-bg-app cw-text-main flex flex-col justify-center items-center p-4 sm:p-6">
+    <div className="min-h-screen min-h-[100dvh] w-full max-w-full cw-bg-app cw-text-main flex flex-col justify-center items-center p-4 sm:p-6">
       <div className="w-full max-w-xl cw-surface border cw-border rounded-3xl p-6 sm:p-8 cw-card-shadow space-y-6">
         {/* Thanh điều hướng trên cùng */}
         <div className="flex items-center justify-between pb-4 border-b cw-border gap-2">

@@ -21,7 +21,8 @@
     "test:cloudinary-live": "node test/cloudinary-live-integration.test.js",
     "test:proxy": "node test/trust-proxy-and-rate-limit.test.js",
     "test:routing": "node test/frontend-url-and-api-routing.test.js",
-    "test:socket-auth": "node test/socket-cross-platform-auth.test.js"
+    "test:socket-auth": "node test/socket-cross-platform-auth.test.js",
+    "test:presence-friends": "node test/realtime-presence-and-friendship.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

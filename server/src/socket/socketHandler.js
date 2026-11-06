@@ -17,6 +17,14 @@ const CALL_RING_TIMEOUT_MS = env.getCallRingTimeoutMs();
 const onlineUsers = new Map();
 
 /**
+ * Quản lý bộ đệm ngắt kết nối (Disconnect grace period / debounce timer)
+ * Chống flapping và race condition khi refresh trang, chuyển mạng hoặc tái kết nối
+ * Map<userId, NodeJS.Timeout>
+ */
+const disconnectTimers = new Map();
+const DISCONNECT_GRACE_PERIOD_MS = 3500;
+
+/**
  * Quản lý phiên gọi WebRTC 1-1 đang hoạt động (in-memory signaling state)
  * activeCalls: Map<callId, CallSession>
  * userActiveCall: Map<userId, callId>
@@ -270,9 +278,16 @@ export function setupSocketIO(io) {
     // Tự động gia nhập room cá nhân theo userId để nhận thông báo riêng
     socket.join(`user:${userId}`);
 
+    // Hủy pending disconnect timer nếu user kết nối lại trước khi hết thời gian chờ
+    const hadPendingDisconnect = disconnectTimers.has(userId);
+    if (hadPendingDisconnect) {
+      clearTimeout(disconnectTimers.get(userId));
+      disconnectTimers.delete(userId);
+    }
+
     // --- Quản lý Online / Offline đa tab ---
     let userSockets = onlineUsers.get(userId);
-    const isFirstSocket = !userSockets || userSockets.size === 0;
+    const isFirstSocket = (!userSockets || userSockets.size === 0) && !hadPendingDisconnect;
 
     if (!userSockets) {
       userSockets = new Set();
@@ -280,7 +295,7 @@ export function setupSocketIO(io) {
     }
     userSockets.add(socket.id);
 
-    // Nếu đây là socket đầu tiên của user (trước đó chưa mở tab nào) -> broadcast Online
+    // Nếu trước đó user thực sự offline (không có socket nào và không có grace timer) -> broadcast Online
     if (isFirstSocket) {
       io.emit('user:status', {
         userId,
@@ -290,6 +305,15 @@ export function setupSocketIO(io) {
 
     // Gửi danh sách tất cả các user đang online cho socket mới kết nối
     socket.emit('users:online', Array.from(onlineUsers.keys()));
+
+    // Hỗ trợ client chủ động lấy danh sách người dùng đang online theo yêu cầu
+    socket.on('users:get-online', (callback) => {
+      const list = Array.from(onlineUsers.keys());
+      socket.emit('users:online', list);
+      if (typeof callback === 'function') {
+        callback({ success: true, userIds: list });
+      }
+    });
 
     // Gửi sự kiện chào mừng
     socket.emit('server:welcome', {
@@ -1466,8 +1490,17 @@ export function setupSocketIO(io) {
         }
       }
 
-          // Chỉ khi TẤT CẢ các tab của user đã đóng thì mới đánh dấu Offline và cập nhật lastSeen
-          if (!userSet || userSet.size === 0) {
+      // Chỉ khi TẤT CẢ các tab của user đã đóng thì mới lên lịch đánh dấu Offline sau DISCONNECT_GRACE_PERIOD_MS
+      if (!userSet || userSet.size === 0) {
+        if (disconnectTimers.has(userId)) {
+          clearTimeout(disconnectTimers.get(userId));
+        }
+
+        const timer = setTimeout(async () => {
+          disconnectTimers.delete(userId);
+          const currentSet = onlineUsers.get(userId);
+          // Kiểm tra lại: nếu user không mở lại tab/socket nào trong thời gian chờ -> đánh dấu Offline
+          if (!currentSet || currentSet.size === 0) {
             onlineUsers.delete(userId);
             const now = new Date();
 
@@ -1483,6 +1516,10 @@ export function setupSocketIO(io) {
               lastSeen: now,
             });
           }
-        });
+        }, DISCONNECT_GRACE_PERIOD_MS);
+
+        disconnectTimers.set(userId, timer);
+      }
+    });
       });
     }

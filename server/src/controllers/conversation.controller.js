@@ -61,6 +61,25 @@ export const createPrivateConversation = async (req, res, next) => {
       });
 
     const blockInfo = await checkBlockBetweenUsers(req.user._id, recipientId);
+    const isFriend = await areFriends(req.user._id, recipientId);
+
+    let friendshipStatus = isFriend ? 'friends' : 'none';
+    if (blockInfo.isBlocked) {
+      friendshipStatus = 'blocked';
+    } else if (!isFriend) {
+      const pendingReq = await FriendRequest.findOne({
+        $or: [
+          { requesterId: req.user._id, recipientId, status: 'pending' },
+          { requesterId: recipientId, recipientId: req.user._id, status: 'pending' },
+        ],
+      });
+      if (pendingReq) {
+        friendshipStatus =
+          pendingReq.requesterId.toString() === req.user._id.toString()
+            ? 'outgoing_pending'
+            : 'incoming_pending';
+      }
+    }
 
     if (conversation) {
       const convObj = conversation.toObject();
@@ -72,6 +91,8 @@ export const createPrivateConversation = async (req, res, next) => {
         isBlockedByOther: blockInfo.isBlockedByB,
         isBlocked: blockInfo.isBlocked,
       };
+      convObj.isFriend = isFriend;
+      convObj.friendshipStatus = friendshipStatus;
       return res.status(200).json({
         success: true,
         message: 'Cuộc trò chuyện đã tồn tại',
@@ -80,8 +101,6 @@ export const createPrivateConversation = async (req, res, next) => {
     }
 
     // Tạo mới nếu chưa tồn tại
-    const isFriend = await areFriends(req.user._id, recipientId);
-
     conversation = await Conversation.create({
       type: 'private',
       members: [req.user._id, recipientId],
@@ -107,6 +126,8 @@ export const createPrivateConversation = async (req, res, next) => {
       isBlockedByOther: blockInfo.isBlockedByB,
       isBlocked: blockInfo.isBlocked,
     };
+    convObj.isFriend = isFriend;
+    convObj.friendshipStatus = friendshipStatus;
 
     // Gửi thông báo real-time tới người nhận nếu là bạn bè và đang online
     const io = req.app.get('io');
