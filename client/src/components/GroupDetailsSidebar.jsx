@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Avatar from './Avatar';
+import SecureImage from './SecureImage';
+import { triggerSecureDownload } from '../services/mediaService';
 import { chatService } from '../services/chat.service';
 import { authService } from '../services/auth.service';
 import {
@@ -938,59 +940,20 @@ export default function GroupDetailsSidebar({
                 ) : (
                   <>
                     <div className="grid grid-cols-3 gap-2">
-                      {sharedImages.map((img) => {
-                        const mediaUrl = resolveMediaUrl(img.url);
-                        const downloadUrl = mediaUrl.includes('?')
-                          ? `${mediaUrl}&download=1`
-                          : `${mediaUrl}?download=1`;
-
-                        return (
-                          <div
-                            key={img._id}
-                            className="relative group/thumb aspect-square rounded-xl overflow-hidden border cw-border bg-black/5"
-                          >
-                            <img
-                              src={mediaUrl}
-                              alt={img.name || 'Ảnh đã chia sẻ'}
-                              loading="lazy"
-                              onClick={() =>
-                                onOpenLightbox({
-                                  url: mediaUrl,
-                                  downloadUrl,
-                                  name: img.name || 'Hình ảnh',
-                                })
-                              }
-                              className="w-full h-full object-cover cursor-zoom-in group-hover/thumb:scale-105 transition duration-200"
-                            />
-                            <div className="absolute inset-x-0 bottom-0 p-1 bg-gradient-to-t from-black/70 to-transparent opacity-0 group-hover/thumb:opacity-100 transition flex items-center justify-end gap-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onOpenLightbox({
-                                    url: mediaUrl,
-                                    downloadUrl,
-                                    name: img.name || 'Hình ảnh',
-                                  })
-                                }
-                                title="Xem ảnh lớn"
-                                className="p-1 rounded bg-black/60 text-white hover:bg-black"
-                              >
-                                <ZoomIn className="w-3 h-3" />
-                              </button>
-                              <a
-                                href={downloadUrl}
-                                download={img.name || 'image'}
-                                target="_blank"
-                                rel="noreferrer"
-                                title="Tải xuống"
-                                className="p-1 rounded bg-black/60 text-white hover:bg-black"
-                              >
-                                <Download className="w-3 h-3" />
-                              </a>
-                            </div>
-                          </div>
-                        );
-                      })}
+                      {sharedImages.map((img) => (
+                        <div
+                          key={img._id}
+                          className="relative aspect-square rounded-xl overflow-hidden border cw-border bg-black/5"
+                        >
+                          <SecureImage
+                            att={img}
+                            alt={img.name || 'Ảnh đã chia sẻ'}
+                            onOpenLightbox={onOpenLightbox}
+                            containerClassName="w-full h-full"
+                            className="w-full h-full object-cover cursor-zoom-in group-hover/img:scale-105 transition duration-200"
+                          />
+                        </div>
+                      ))}
                     </div>
 
                     {hasMoreImages && (
@@ -1071,17 +1034,15 @@ export default function GroupDetailsSidebar({
                               </div>
                             </div>
 
-                            <a
-                              href={downloadUrl}
-                              download={fileItem.name}
-                              target="_blank"
-                              rel="noreferrer"
+                            <button
+                              type="button"
+                              onClick={() => triggerSecureDownload(fileItem)}
                               title="Tải xuống"
                               aria-label={`Tải xuống ${fileItem.name}`}
-                              className="p-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white transition shrink-0"
+                              className="p-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white transition shrink-0 cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5" />
-                            </a>
+                            </button>
                           </div>
                         );
                       })}

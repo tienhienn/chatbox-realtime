@@ -2,7 +2,7 @@ import { verifyToken } from '../utils/token.js';
 import { env } from '../config/env.js';
 import { User } from '../models/User.js';
 import { Conversation } from '../models/Conversation.js';
-import { Message } from '../models/Message.js';
+import { Message, normalizeAttachments } from '../models/Message.js';
 import { areFriends } from '../models/Friendship.js';
 import { isValidObjectId } from '../middleware/validate.js';
 import { checkBlockBetweenUsers } from '../controllers/user.controller.js';
@@ -572,7 +572,7 @@ export function setupSocketIO(io) {
           senderId: socket.user._id,
           content: content ? content.trim() : '',
           type,
-          attachments,
+          attachments: normalizeAttachments(attachments),
           replyTo: validatedReplyTo,
           clientTempId: clientTempId ? clientTempId.trim() : null,
           readBy: [{ userId: socket.user._id, readAt: new Date() }],

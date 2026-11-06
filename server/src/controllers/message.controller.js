@@ -1,4 +1,4 @@
-import { Message } from '../models/Message.js';
+import { Message, normalizeAttachments } from '../models/Message.js';
 import { Conversation } from '../models/Conversation.js';
 import { areFriends } from '../models/Friendship.js';
 import { isValidObjectId } from '../middleware/validate.js';
@@ -279,7 +279,7 @@ export const createMessage = async (req, res, next) => {
       senderId: req.user._id,
       content: content ? content.trim() : '',
       type,
-      attachments,
+      attachments: normalizeAttachments(attachments),
       replyTo: replyTo || null,
       clientTempId: clientTempId ? clientTempId.trim() : null,
       readBy: [{ userId: req.user._id, readAt: new Date() }],
