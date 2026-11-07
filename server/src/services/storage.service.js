@@ -142,28 +142,75 @@ class StorageService {
   }
 
   /**
-   * Tạo URL ký số có giới hạn thời gian (Signed URL có expiration 5 phút qua __cld_token__)
-   * Đảm bảo URL hết hạn sau đúng thời gian cấu hình (mặc định 300s = 5 phút)
+   * Tạo URL ký số có giới hạn thời gian (Signed URL có expiration 5 phút qua private_download_url)
+   * Tương thích 100% với Cloudinary Free và mọi gói tài khoản (không phụ thuộc Edge Token Auth / __cld_token__)
+   * Xác thực bằng HMAC SHA-1 signature và expires_at
    */
-  generateSignedUrl(publicId, { resourceType = 'image', deliveryType = 'authenticated', expiresIn = 300, downloadName } = {}) {
+  generateSignedUrl(
+    publicId,
+    {
+      resourceType = 'image',
+      deliveryType = 'authenticated',
+      expiresIn = 300,
+      expiresAt: customExpiresAt,
+      download = false,
+      downloadName,
+      format,
+    } = {}
+  ) {
     if (!this.isCloudinaryActive()) return null;
+
+    // Nếu là public upload (như avatar), trả về secure URL thông thường
+    if (deliveryType === 'upload') {
+      return cloudinary.url(publicId, {
+        resource_type: resourceType,
+        type: 'upload',
+        secure: true,
+      });
+    }
+
+    // Thời gian hết hạn Unix timestamp (mặc định 300s = 5 phút)
+    const now = Math.floor(Date.now() / 1000);
+    const expiresAt =
+      typeof customExpiresAt === 'number'
+        ? customExpiresAt
+        : now + (Number.isFinite(expiresIn) ? expiresIn : 300);
+
+    let cleanPublicId = publicId;
+    let ext = (format || '').toLowerCase();
+
+    if (resourceType === 'image') {
+      const match = cleanPublicId.match(/\.([a-zA-Z0-9]+)$/);
+      if (match) {
+        if (!ext) ext = match[1].toLowerCase();
+        cleanPublicId = cleanPublicId.slice(0, -match[0].length);
+      }
+      if (!ext && downloadName && downloadName.includes('.')) {
+        const parts = downloadName.split('.');
+        ext = parts[parts.length - 1].toLowerCase();
+      }
+      if (!ext) ext = 'png';
+    } else {
+      // Đối với tài nguyên raw, nếu publicId đã có phần mở rộng thì format nên để rỗng
+      if (cleanPublicId.includes('.')) {
+        ext = '';
+      } else if (!ext && downloadName && downloadName.includes('.')) {
+        const parts = downloadName.split('.');
+        ext = parts[parts.length - 1].toLowerCase();
+      }
+    }
 
     const options = {
       resource_type: resourceType,
       type: deliveryType,
-      sign_url: true,
-      secure: true,
-      auth_token: {
-        key: env.CLOUDINARY_API_SECRET,
-        duration: expiresIn,
-      },
+      expires_at: expiresAt,
     };
 
-    if (downloadName) {
-      options.flags = `attachment:${encodeURIComponent(downloadName)}`;
+    if (download) {
+      options.attachment = true;
     }
 
-    return cloudinary.url(publicId, options);
+    return cloudinary.utils.private_download_url(cleanPublicId, ext, options);
   }
 
   /**

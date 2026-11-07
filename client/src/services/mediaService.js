@@ -70,11 +70,30 @@ export async function triggerSecureDownload(att) {
 
   const resolved = await getSecureMedia(att.url);
   const targetUrl = resolved?.downloadUrl || resolveMediaUrl(att.url);
+  const fileName = att.name || resolved?.name || 'download';
 
-  // Mở tab mới hoặc tạo thẻ a ẩn để kích hoạt tải xuống
+  try {
+    const response = await fetch(targetUrl);
+    if (response.ok) {
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      return;
+    }
+  } catch (err) {
+    // Fallback qua liên kết trực tiếp nếu fetch bị chặn
+  }
+
+  // Mở tab mới hoặc tạo thẻ a ẩn để kích hoạt tải xuống dự phòng
   const link = document.createElement('a');
   link.href = targetUrl;
-  link.download = att.name || 'download';
+  link.download = fileName;
   link.target = '_blank';
   link.rel = 'noreferrer noopener';
   document.body.appendChild(link);

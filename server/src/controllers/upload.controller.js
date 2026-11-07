@@ -281,6 +281,8 @@ export const getSecureAsset = async (req, res, next) => {
         resourceType,
         deliveryType,
         expiresIn: 300, // 5 phút hiệu lực
+        downloadName,
+        download: false,
       });
 
       const downloadSignedUrl = storageService.generateSignedUrl(publicId, {
@@ -288,6 +290,7 @@ export const getSecureAsset = async (req, res, next) => {
         deliveryType,
         expiresIn: 300,
         downloadName,
+        download: true,
       });
 
       // Nếu client yêu cầu JSON thông tin Signed URL (để gán vào <img src> hoặc <a href> tránh lỗi 401 trên cross-site)
@@ -301,6 +304,29 @@ export const getSecureAsset = async (req, res, next) => {
           deliveryType,
           expiresIn: 300,
         });
+      }
+
+      // Hỗ trợ stream trực tiếp từ backend khi có yêu cầu ?stream=1
+      if (req.query.stream === '1') {
+        try {
+          const targetUrl = req.query.download === '1' ? downloadSignedUrl : signedUrl;
+          const upstreamRes = await fetch(targetUrl);
+          if (upstreamRes.ok) {
+            const contentType =
+              upstreamRes.headers.get('content-type') ||
+              (resourceType === 'image' ? 'image/jpeg' : 'application/octet-stream');
+            res.setHeader('Content-Type', contentType);
+            const disposition =
+              req.query.download === '1'
+                ? `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`
+                : `inline; filename*=UTF-8''${encodeURIComponent(downloadName)}`;
+            res.setHeader('Content-Disposition', disposition);
+            const arrayBuffer = await upstreamRes.arrayBuffer();
+            return res.status(200).send(Buffer.from(arrayBuffer));
+          }
+        } catch (streamErr) {
+          console.error('[Secure Stream Error]', streamErr.message);
+        }
       }
 
       if (req.query.download === '1') {
