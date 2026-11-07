@@ -381,13 +381,12 @@ async function runLiveCloudinaryTest() {
     });
     assert(memberRes.status === 302, 'Thành viên hợp lệ nhận phản hồi chuyển hướng (302 Redirect)');
     const redirectUrl = memberRes.headers.get('location') || '';
-    assert(redirectUrl.includes('res.cloudinary.com'), 'URL chuyển hướng trỏ tới Cloudinary CDN');
-    assert(redirectUrl.includes('__cld_token__='), 'Signed URL Cloudinary chứa token xác thực (__cld_token__)');
+    assert(redirectUrl.includes('cloudinary.com'), 'URL chuyển hướng trỏ tới Cloudinary');
+    assert(redirectUrl.includes('expires_at='), 'Signed URL Cloudinary chứa tham số thời hạn expires_at');
 
     // Case 8.5: Kiểm tra thời hạn hiệu lực của Signed URL (phải hết hạn sau ~300 giây)
-    const tokenPart = redirectUrl.split('__cld_token__=')[1] || '';
-    const expMatch = tokenPart.match(/exp=(\d+)/);
-    assert(Boolean(expMatch), 'Token chứa tham số thời hạn exp');
+    const expMatch = redirectUrl.match(/expires_at=(\d+)/);
+    assert(Boolean(expMatch), 'URL chứa tham số thời hạn expires_at');
     if (expMatch) {
       const expTimestamp = parseInt(expMatch[1], 10);
       const currentTimestamp = Math.floor(Date.now() / 1000);
@@ -397,6 +396,12 @@ async function runLiveCloudinaryTest() {
         `Thời hạn Signed URL được thiết lập chính xác ~300 giây (${remainingSeconds}s còn lại)`
       );
     }
+
+    // Tải bytes thực tế từ Cloudinary
+    const cldImgFetch = await fetch(redirectUrl);
+    assert(cldImgFetch.status === 200, 'Cloudinary phản hồi HTTP 200 OK khi tải ảnh');
+    const cldBytes = await cldImgFetch.arrayBuffer();
+    assert(cldBytes.byteLength > 0, `Tải thành công bytes ảnh thật từ Cloudinary (${cldBytes.byteLength} bytes)`);
 
     // Case 8.6: Kiểm tra tải file đính kèm với ?download=1
     const downloadSep = uploadedDocData.url.includes('?') ? '&' : '?';
