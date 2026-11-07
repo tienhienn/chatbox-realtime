@@ -9,7 +9,7 @@ import Avatar from '../components/Avatar';
 import ThemeSwitcher from '../components/ThemeSwitcher';
 import ConfirmDialog from '../components/ConfirmDialog';
 import SecureImage from '../components/SecureImage';
-import { triggerSecureDownload } from '../services/mediaService';
+import { triggerSecureDownload, invalidateSecureMedia, clearSecureMediaCache } from '../services/mediaService';
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
@@ -637,8 +637,14 @@ export default function ChatApp() {
     const handleMessageRecalled = ({ messageId, deletedForEveryoneAt }) => {
       const currentConv = activeConversationRef.current;
       if (currentConv) {
-        setMessages((prev) =>
-          prev.map((m) =>
+        setMessages((prev) => {
+          const recalled = prev.find((m) => m._id === messageId);
+          if (recalled?.attachments?.length) {
+            recalled.attachments.forEach((att) => {
+              invalidateSecureMedia(att.url);
+            });
+          }
+          return prev.map((m) =>
             m._id === messageId
               ? {
                 ...m,
@@ -647,8 +653,8 @@ export default function ChatApp() {
                 attachments: [],
               }
               : m
-          )
-        );
+          );
+        });
       }
       setConversations((prev) =>
         prev.map((c) =>
@@ -735,6 +741,7 @@ export default function ChatApp() {
         setActiveConversation(null);
         setShowMobileChat(false);
       }
+      clearSecureMediaCache(user?._id);
       showToast('Bạn đã rời hoặc không còn là thành viên của nhóm này.', 'warning');
     };
 
@@ -4270,6 +4277,7 @@ export default function ChatApp() {
                                               key={attIdx}
                                               att={att}
                                               alt={att.name || 'Hình ảnh đính kèm'}
+                                              currentUserId={user?._id}
                                               onOpenLightbox={(media) => {
                                                 setLightboxMedia(media);
                                                 setLightboxZoom(1);
@@ -4311,7 +4319,7 @@ export default function ChatApp() {
                                             </div>
                                             <button
                                               type="button"
-                                              onClick={() => triggerSecureDownload(att)}
+                                              onClick={() => triggerSecureDownload(att, user?._id)}
                                               aria-label={`Tải xuống ${att.name || 'tệp'}`}
                                               title="Tải xuống"
                                               className={`px-2.5 py-1.5 rounded-lg font-medium flex items-center gap-1 transition shrink-0 cursor-pointer ${isMine

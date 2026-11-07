@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { authService } from '../services/auth.service';
 import { connectSocket, disconnectSocket, setupSocketLifecycle } from '../services/socket';
 import { setAuthToken, clearAuthToken, getAuthToken } from '../utils/tokenStorage';
+import { clearSecureMediaCache } from '../services/mediaService';
 
 const AuthContext = createContext(null);
 
@@ -31,6 +32,7 @@ export function AuthProvider({ children }) {
         }
       } catch (err) {
         if (isMounted) {
+          clearSecureMediaCache();
           setUser(null);
           // Nếu phiên không hợp lệ thì xóa token cũ
           clearAuthToken();
@@ -86,6 +88,7 @@ export function AuthProvider({ children }) {
     try {
       await authService.logout();
     } finally {
+      clearSecureMediaCache();
       clearAuthToken();
       disconnectSocket();
       setUser(null);

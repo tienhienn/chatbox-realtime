@@ -171,10 +171,20 @@ class StorageService {
 
     // Thời gian hết hạn Unix timestamp (mặc định 300s = 5 phút)
     const now = Math.floor(Date.now() / 1000);
+    // Nhóm theo time-bucket 120s để URL có tính ổn định (deterministic), cho phép Browser Disk Cache tái sử dụng
+    const bucketStep = 120;
+    const bucketTime = Math.floor(now / bucketStep) * bucketStep;
+    const isNegativeExpire = Number.isFinite(expiresIn) && expiresIn <= 0;
+
     const expiresAt =
       typeof customExpiresAt === 'number'
         ? customExpiresAt
-        : now + (Number.isFinite(expiresIn) ? expiresIn : 300);
+        : isNegativeExpire
+        ? now + expiresIn
+        : bucketTime + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 300);
+
+    const timestamp =
+      typeof customExpiresAt === 'number' || isNegativeExpire ? now : bucketTime;
 
     let cleanPublicId = publicId;
     let ext = (format || '').toLowerCase();
@@ -204,6 +214,7 @@ class StorageService {
       resource_type: resourceType,
       type: deliveryType,
       expires_at: expiresAt,
+      timestamp,
     };
 
     if (download) {

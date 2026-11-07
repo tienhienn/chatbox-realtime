@@ -948,6 +948,7 @@ export default function GroupDetailsSidebar({
                           <SecureImage
                             att={img}
                             alt={img.name || 'Ảnh đã chia sẻ'}
+                            currentUserId={currentUser?._id}
                             onOpenLightbox={onOpenLightbox}
                             containerClassName="w-full h-full"
                             className="w-full h-full object-cover cursor-zoom-in group-hover/img:scale-105 transition duration-200"
@@ -1036,7 +1037,7 @@ export default function GroupDetailsSidebar({
 
                             <button
                               type="button"
-                              onClick={() => triggerSecureDownload(fileItem)}
+                              onClick={() => triggerSecureDownload(fileItem, currentUser?._id)}
                               title="Tải xuống"
                               aria-label={`Tải xuống ${fileItem.name}`}
                               className="p-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white transition shrink-0 cursor-pointer"
