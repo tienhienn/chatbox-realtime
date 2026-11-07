@@ -277,6 +277,11 @@ export const getSecureAsset = async (req, res, next) => {
 
     // Phục vụ tệp dựa trên phương thức lưu trữ
     if (storageService.isCloudinaryActive()) {
+      const now = Math.floor(Date.now() / 1000);
+      const bucketTime = Math.floor(now / 120) * 120;
+      const actualExpiresAt = bucketTime + 300;
+      const remainingExpiresIn = Math.max(30, actualExpiresAt - now);
+
       const signedUrl = storageService.generateSignedUrl(publicId, {
         resourceType,
         deliveryType,
@@ -295,6 +300,8 @@ export const getSecureAsset = async (req, res, next) => {
 
       // Nếu client yêu cầu JSON thông tin Signed URL (để gán vào <img src> hoặc <a href> tránh lỗi 401 trên cross-site)
       if (req.query.json === '1' || req.headers.accept?.includes('application/json')) {
+        res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
         return res.status(200).json({
           success: true,
           url: req.query.download === '1' ? downloadSignedUrl : signedUrl,
@@ -303,6 +310,7 @@ export const getSecureAsset = async (req, res, next) => {
           resourceType,
           deliveryType,
           expiresIn: 300,
+          expiresAt: actualExpiresAt,
         });
       }
 
@@ -328,6 +336,9 @@ export const getSecureAsset = async (req, res, next) => {
           console.error('[Secure Stream Error]', streamErr.message);
         }
       }
+
+      res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
 
       if (req.query.download === '1') {
         res.setHeader(
