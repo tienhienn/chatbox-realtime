@@ -2187,6 +2187,54 @@ export default function ChatApp() {
     }
   }, [showToast]);
 
+  const [cameraFacingMode, setCameraFacingMode] = useState('user');
+
+  const handleSwitchCamera = useCallback(async () => {
+    if (!localStreamRef.current) return;
+    const currentVideoTrack = localStreamRef.current.getVideoTracks()[0];
+    if (!currentVideoTrack) {
+      showToast('Không tìm thấy camera để chuyển đổi.', 'warning');
+      return;
+    }
+
+    const nextFacingMode = cameraFacingMode === 'user' ? 'environment' : 'user';
+
+    try {
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: nextFacingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+      });
+
+      const newVideoTrack = newStream.getVideoTracks()[0];
+      if (newVideoTrack) {
+        if (peerConnectionRef.current) {
+          const sender = peerConnectionRef.current
+            .getSenders()
+            .find((s) => s.track && s.track.kind === 'video');
+          if (sender) {
+            await sender.replaceTrack(newVideoTrack);
+          }
+        }
+
+        currentVideoTrack.stop();
+        localStreamRef.current.removeTrack(currentVideoTrack);
+        localStreamRef.current.addTrack(newVideoTrack);
+        setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
+        setCameraFacingMode(nextFacingMode);
+        showToast(
+          `Đã chuyển sang camera ${nextFacingMode === 'user' ? 'trước' : 'sau'}.`,
+          'info'
+        );
+      }
+    } catch (err) {
+      console.warn('[WebRTC] Switch camera error:', err);
+      showToast('Thiết bị không hỗ trợ đổi camera hoặc camera sau không khả dụng.', 'warning');
+    }
+  }, [cameraFacingMode, showToast]);
+
   // Lắng nghe các sự kiện thời gian thực cho cuộc gọi WebRTC qua Socket.IO
   useEffect(() => {
     const handleCallIncoming = ({
@@ -5991,6 +6039,7 @@ export default function ChatApp() {
           onEndCall={() => handleEndCall('Người dùng đã kết thúc cuộc gọi.')}
           onToggleAudio={handleToggleAudio}
           onToggleVideo={handleToggleVideo}
+          onSwitchCamera={handleSwitchCamera}
           localStream={localStream}
           remoteStream={remoteStream}
         />

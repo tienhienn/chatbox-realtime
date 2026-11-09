@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Avatar from './Avatar';
 import { getWebRTCIceServers } from '../config/env';
 import {
@@ -14,6 +14,7 @@ import {
   Move,
   Wifi,
   Loader2,
+  RotateCcw,
 } from 'lucide-react';
 
 export { getWebRTCIceServers };
@@ -29,14 +30,15 @@ function formatCallDuration(seconds = 0) {
 }
 
 const PIP_CORNERS = [
-  'bottom-4 right-4',
-  'bottom-4 left-4',
-  'top-4 right-4',
-  'top-4 left-4',
+  'top-4 right-4 sm:top-6 sm:right-6',
+  'top-4 left-4 sm:top-6 sm:left-6',
+  'bottom-28 right-4 sm:bottom-32 sm:right-6',
+  'bottom-28 left-4 sm:bottom-32 sm:left-6',
 ];
 
 /**
  * Giao diện Cuộc gọi Thoại & Video thời gian thực (WebRTC 1-1 Call Overlay)
+ * Hỗ trợ tối ưu iOS Safari, Mobile In-app Browser, Picture-in-Picture đồng thời 2 luồng
  */
 export default function CallOverlay({
   callState,
@@ -45,6 +47,7 @@ export default function CallOverlay({
   onEndCall,
   onToggleAudio,
   onToggleVideo,
+  onSwitchCamera,
   localStream,
   remoteStream,
 }) {
@@ -53,6 +56,7 @@ export default function CallOverlay({
   const [pipCornerIndex, setPipCornerIndex] = useState(0);
   const [pipOffset, setPipOffset] = useState({ x: 0, y: 0 });
   const [isDraggingPip, setIsDraggingPip] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
   const dragStartRef = useRef({ x: 0, y: 0, origX: 0, origY: 0 });
   const localVideoRef = useRef(null);
@@ -76,13 +80,15 @@ export default function CallOverlay({
     return () => clearInterval(timer);
   }, [callState?.status, callState?.connectedAt]);
 
-  // Gắn luồng media (MediaStream) của bản thân vào thẻ video preview
+  // Gắn luồng media của bản thân vào thẻ video preview (luôn giữ video mounted)
   useEffect(() => {
     if (localVideoRef.current && localStream) {
       if (localVideoRef.current.srcObject !== localStream) {
         localVideoRef.current.srcObject = localStream;
       }
-      localVideoRef.current.play().catch(() => {});
+      localVideoRef.current.play().catch((err) => {
+        console.warn('[CallOverlay] Local video play error:', err?.message);
+      });
     }
   }, [localStream, callState?.status, minimized, callState?.isVideoOff, callState?.callType]);
 
@@ -92,7 +98,17 @@ export default function CallOverlay({
       if (remoteVideoRef.current.srcObject !== remoteStream) {
         remoteVideoRef.current.srcObject = remoteStream;
       }
-      remoteVideoRef.current.play().catch(() => {});
+      const playPromise = remoteVideoRef.current.play();
+      if (playPromise !== undefined) {
+        playPromise
+          .then(() => setAutoplayBlocked(false))
+          .catch((playErr) => {
+            console.warn('[CallOverlay] Remote video play was deferred/blocked by browser:', playErr?.name);
+            if (playErr?.name === 'NotAllowedError') {
+              setAutoplayBlocked(true);
+            }
+          });
+      }
     }
     if (miniRemoteVideoRef.current && remoteStream) {
       if (miniRemoteVideoRef.current.srcObject !== remoteStream) {
@@ -104,9 +120,17 @@ export default function CallOverlay({
       if (remoteAudioRef.current.srcObject !== remoteStream) {
         remoteAudioRef.current.srcObject = remoteStream;
       }
-      remoteAudioRef.current.play().catch((playErr) => {
-        console.warn('[CallOverlay] Remote audio autoplay deferred/blocked:', playErr?.message);
-      });
+      const audioPromise = remoteAudioRef.current.play();
+      if (audioPromise !== undefined) {
+        audioPromise
+          .then(() => setAutoplayBlocked(false))
+          .catch((playErr) => {
+            console.warn('[CallOverlay] Remote audio autoplay deferred/blocked:', playErr?.name);
+            if (playErr?.name === 'NotAllowedError') {
+              setAutoplayBlocked(true);
+            }
+          });
+      }
     }
   }, [
     remoteStream,
@@ -115,6 +139,21 @@ export default function CallOverlay({
     callState?.remoteVideoOff,
     callState?.callType,
   ]);
+
+  // Mở khóa âm thanh / video thủ công nếu iOS Safari chặn autoplay
+  const handleUnlockAutoplay = useCallback(async () => {
+    try {
+      if (remoteVideoRef.current) {
+        await remoteVideoRef.current.play();
+      }
+      if (remoteAudioRef.current) {
+        await remoteAudioRef.current.play();
+      }
+      setAutoplayBlocked(false);
+    } catch (err) {
+      console.warn('[CallOverlay] Manual unlock error:', err);
+    }
+  }, []);
 
   // Xử lý kéo thả cửa sổ Picture-in-Picture (PiP)
   const handlePipPointerDown = (e) => {
@@ -260,6 +299,8 @@ export default function CallOverlay({
               ref={miniRemoteVideoRef}
               autoPlay
               playsInline
+              webkit-playsinline="true"
+              x5-playsinline="true"
               muted
               className="w-full h-full object-cover"
             />
@@ -315,12 +356,12 @@ export default function CallOverlay({
 
   return (
     <div
-      className="fixed inset-0 bg-slate-950/95 backdrop-blur-md z-50 flex flex-col justify-between p-3 sm:p-6 text-white select-none"
+      className="fixed inset-0 bg-slate-950/95 backdrop-blur-md z-50 flex flex-col justify-between p-3 sm:p-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] text-white select-none"
       role="dialog"
       aria-modal="true"
       aria-label={isVideoCall ? 'Gọi video' : 'Gọi thoại'}
     >
-      {/* Thẻ audio ẩn đảm bảo âm thanh luôn phát ổn định */}
+      {/* Thẻ audio ẩn đảm bảo âm thanh luôn phát ổn định kể cả khi video bị tắt */}
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
       {/* Thanh thông tin phía trên */}
@@ -368,36 +409,61 @@ export default function CallOverlay({
           onClick={() => setMinimized(true)}
           aria-label="Thu nhỏ cửa sổ cuộc gọi"
           title="Thu nhỏ"
-          className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition"
+          className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
         >
           <Minimize2 className="w-4 h-4" />
         </button>
       </div>
 
       {/* Khu vực hiển thị chính (Remote Video Stream hoặc Avatar/Fallback) */}
-      <div className="flex-1 flex items-center justify-center relative my-3 sm:my-4 overflow-hidden rounded-3xl bg-slate-900/90 border border-white/10 shadow-2xl">
-        {hasActiveRemoteVideo ? (
-          <div className="relative w-full h-full flex items-center justify-center bg-slate-950">
-            <video
-              ref={remoteVideoRef}
-              autoPlay
-              playsInline
-              className="w-full h-full object-contain"
-            />
-
-            {/* Nhãn tên đối phương và trạng thái micro trên nền video */}
-            <div className="absolute bottom-4 left-4 flex items-center gap-2 px-3.5 py-1.5 rounded-2xl bg-slate-950/70 backdrop-blur-md border border-white/10">
-              <span className="text-xs font-semibold text-white">{peerName}</span>
-              {remoteAudioMuted && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-amber-300 font-medium">
-                  <MicOff className="w-3.5 h-3.5" />
-                  <span>Đã tắt micro</span>
-                </span>
-              )}
-            </div>
+      <div className="flex-1 flex items-center justify-center relative my-2 sm:my-4 overflow-hidden rounded-3xl bg-slate-900 border border-white/10 shadow-2xl">
+        {/* Nút bấm giải cứu nếu iOS Safari chặn autoplay */}
+        {autoplayBlocked && (
+          <div className="absolute inset-0 z-40 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <button
+              type="button"
+              onClick={handleUnlockAutoplay}
+              className="px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs sm:text-sm flex items-center gap-2.5 shadow-2xl animate-pulse cursor-pointer border border-white/20 active:scale-95 transition"
+            >
+              <Volume2 className="w-5 h-5" />
+              <span>Chạm để bật Video & Âm thanh</span>
+            </button>
           </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center text-center p-6 space-y-4">
+        )}
+
+        {/* Thẻ remote video luôn được mount sẵn trong DOM để iOS Safari không bị mất pipeline */}
+        {isVideoCall && (
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            webkit-playsinline="true"
+            x5-playsinline="true"
+            controls={false}
+            disablePictureInPicture
+            disableRemotePlayback
+            className={`w-full h-full object-cover sm:object-contain transition-opacity duration-300 ${
+              hasActiveRemoteVideo ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none absolute'
+            }`}
+          />
+        )}
+
+        {/* Nhãn tên đối phương và trạng thái micro đè lên video */}
+        {hasActiveRemoteVideo && (
+          <div className="absolute bottom-4 left-4 z-20 flex items-center gap-2 px-3.5 py-1.5 rounded-2xl bg-slate-950/70 backdrop-blur-md border border-white/10">
+            <span className="text-xs font-semibold text-white">{peerName}</span>
+            {remoteAudioMuted && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-amber-300 font-medium">
+                <MicOff className="w-3.5 h-3.5" />
+                <span>Đã tắt micro</span>
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Giao diện Placeholder khi video chưa sẵn sàng hoặc đã tắt camera */}
+        {!hasActiveRemoteVideo && (
+          <div className="flex flex-col items-center justify-center text-center p-6 space-y-4 z-10">
             <div className="relative">
               {status !== 'connected' && (
                 <span className="absolute -inset-3 rounded-full bg-blue-500/20 animate-ping" />
@@ -412,7 +478,12 @@ export default function CallOverlay({
                   remoteVideoOff && isVideoCall ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-xs text-slate-200">
                       <VideoOff className="w-3.5 h-3.5 text-slate-400" />
-                      <span>Người dùng đã tắt camera</span>
+                      <span>Đối phương đã tắt camera</span>
+                    </span>
+                  ) : !remoteStream ? (
+                    <span className="inline-flex items-center gap-2 text-blue-300">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Đang kết nối hình ảnh...</span>
                     </span>
                   ) : (
                     `Đang trò chuyện • ${formatCallDuration(durationSec)}`
@@ -420,7 +491,7 @@ export default function CallOverlay({
                 ) : status === 'connecting' ? (
                   <span className="inline-flex items-center gap-2 text-blue-300">
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Đang kết nối...</span>
+                    <span>Đang kết nối cuộc gọi...</span>
                   </span>
                 ) : (
                   'Đang đổ chuông...'
@@ -437,7 +508,7 @@ export default function CallOverlay({
           </div>
         )}
 
-        {/* Khung hình camera của bản thân (Draggable / Repositionable Picture-in-Picture) */}
+        {/* Khung hình camera của bản thân (PiP - luôn hiển thị đồng thời khi gọi video) */}
         {isVideoCall && (
           <div
             onPointerDown={handlePipPointerDown}
@@ -447,27 +518,35 @@ export default function CallOverlay({
               transform: `translate(${pipOffset.x}px, ${pipOffset.y}px)`,
               touchAction: 'none',
             }}
-            className={`absolute ${PIP_CORNERS[pipCornerIndex]} z-20 w-36 sm:w-52 aspect-video rounded-2xl overflow-hidden border-2 border-white/25 bg-slate-950 shadow-2xl transition-shadow ${
+            className={`absolute ${PIP_CORNERS[pipCornerIndex]} z-30 w-28 sm:w-44 aspect-[3/4] sm:aspect-video rounded-2xl overflow-hidden border-2 border-white/25 bg-slate-950 shadow-2xl transition-shadow select-none ${
               isDraggingPip ? 'cursor-grabbing ring-2 ring-blue-400' : 'cursor-grab'
             }`}
           >
-            {localStream && !isVideoOff ? (
-              <video
-                ref={localVideoRef}
-                autoPlay
-                playsInline
-                muted
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center text-xs text-slate-400 gap-1.5 bg-slate-900">
+            {/* Local video luôn được mount trong DOM */}
+            <video
+              ref={localVideoRef}
+              autoPlay
+              playsInline
+              webkit-playsinline="true"
+              x5-playsinline="true"
+              muted
+              controls={false}
+              disablePictureInPicture
+              disableRemotePlayback
+              className={`w-full h-full object-cover transition-opacity duration-300 ${
+                localStream && !isVideoOff ? 'opacity-100' : 'opacity-0 pointer-events-none absolute'
+              }`}
+            />
+
+            {(!localStream || isVideoOff) && (
+              <div className="w-full h-full flex flex-col items-center justify-center text-xs text-slate-400 gap-1.5 bg-slate-900 p-2 text-center">
                 <VideoOff className="w-5 h-5 text-slate-500" />
-                <span>Đã tắt camera</span>
+                <span className="text-[10px] sm:text-xs">Đã tắt camera</span>
               </div>
             )}
 
-            <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex items-center justify-between">
-              <span className="px-2 py-0.5 rounded bg-black/60 text-[10px] font-medium text-white flex items-center gap-1">
+            <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex items-center justify-between pointer-events-none">
+              <span className="px-1.5 py-0.5 rounded bg-black/60 text-[10px] font-medium text-white flex items-center gap-1">
                 <span>Bạn</span>
                 {isAudioMuted && <MicOff className="w-2.5 h-2.5 text-amber-400" />}
               </span>
@@ -477,7 +556,7 @@ export default function CallOverlay({
                 onClick={handleCyclePipCorner}
                 title="Đổi góc hiển thị camera"
                 aria-label="Đổi góc hiển thị camera"
-                className="p-1 rounded-lg bg-black/60 hover:bg-black/80 text-slate-200 transition"
+                className="p-1 rounded-lg bg-black/60 hover:bg-black/80 text-slate-200 transition pointer-events-auto cursor-pointer"
               >
                 <Move className="w-3 h-3" />
               </button>
@@ -486,38 +565,53 @@ export default function CallOverlay({
         )}
       </div>
 
-      {/* Thanh điều khiển cuộc gọi phía dưới */}
-      <div className="flex items-center justify-center gap-3 sm:gap-4 z-20 pb-1 sm:pb-2">
+      {/* Thanh điều khiển cuộc gọi phía dưới (Tương thích iPhone Safe Area) */}
+      <div className="flex items-center justify-center gap-2.5 sm:gap-4 z-20 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1">
         <button
           type="button"
           onClick={onToggleAudio}
           aria-label={isAudioMuted ? 'Bật micro' : 'Tắt micro'}
           title={isAudioMuted ? 'Bật micro' : 'Tắt micro'}
-          className={`px-4 py-3.5 sm:p-4 rounded-2xl font-medium text-xs flex flex-col items-center gap-1.5 transition active:scale-95 ${
+          className={`px-3.5 py-3 sm:px-4 sm:py-3.5 rounded-2xl font-medium text-xs flex flex-col items-center gap-1.5 transition active:scale-95 cursor-pointer ${
             isAudioMuted
               ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
               : 'bg-white/10 hover:bg-white/20 text-white border border-white/10'
           }`}
         >
           {isAudioMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-          <span className="text-[11px]">{isAudioMuted ? 'Bật micro' : 'Tắt micro'}</span>
+          <span className="text-[10px] sm:text-[11px]">{isAudioMuted ? 'Bật mic' : 'Tắt mic'}</span>
         </button>
 
         {isVideoCall && (
-          <button
-            type="button"
-            onClick={onToggleVideo}
-            aria-label={isVideoOff ? 'Bật camera' : 'Tắt camera'}
-            title={isVideoOff ? 'Bật camera' : 'Tắt camera'}
-            className={`px-4 py-3.5 sm:p-4 rounded-2xl font-medium text-xs flex flex-col items-center gap-1.5 transition active:scale-95 ${
-              isVideoOff
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                : 'bg-white/10 hover:bg-white/20 text-white border border-white/10'
-            }`}
-          >
-            {isVideoOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
-            <span className="text-[11px]">{isVideoOff ? 'Bật camera' : 'Tắt camera'}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={onToggleVideo}
+              aria-label={isVideoOff ? 'Bật camera' : 'Tắt camera'}
+              title={isVideoOff ? 'Bật camera' : 'Tắt camera'}
+              className={`px-3.5 py-3 sm:px-4 sm:py-3.5 rounded-2xl font-medium text-xs flex flex-col items-center gap-1.5 transition active:scale-95 cursor-pointer ${
+                isVideoOff
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  : 'bg-white/10 hover:bg-white/20 text-white border border-white/10'
+              }`}
+            >
+              {isVideoOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+              <span className="text-[10px] sm:text-[11px]">{isVideoOff ? 'Bật cam' : 'Tắt cam'}</span>
+            </button>
+
+            {onSwitchCamera && (
+              <button
+                type="button"
+                onClick={onSwitchCamera}
+                aria-label="Đổi camera trước/sau"
+                title="Đổi camera trước/sau"
+                className="px-3.5 py-3 sm:px-4 sm:py-3.5 rounded-2xl font-medium text-xs flex flex-col items-center gap-1.5 bg-white/10 hover:bg-white/20 text-white border border-white/10 transition active:scale-95 cursor-pointer"
+              >
+                <RotateCcw className="w-5 h-5" />
+                <span className="text-[10px] sm:text-[11px]">Đổi cam</span>
+              </button>
+            )}
+          </>
         )}
 
         <button
@@ -525,10 +619,10 @@ export default function CallOverlay({
           onClick={onEndCall}
           aria-label="Kết thúc cuộc gọi"
           title="Kết thúc cuộc gọi"
-          className="px-6 py-3.5 sm:py-4 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs flex flex-col items-center gap-1.5 shadow-lg shadow-rose-600/30 transition active:scale-95"
+          className="px-5 py-3 sm:px-6 sm:py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs flex flex-col items-center gap-1.5 shadow-lg shadow-rose-600/30 transition active:scale-95 cursor-pointer"
         >
           <PhoneOff className="w-5 h-5" />
-          <span className="text-[11px]">Kết thúc cuộc gọi</span>
+          <span className="text-[10px] sm:text-[11px]">Kết thúc</span>
         </button>
       </div>
     </div>

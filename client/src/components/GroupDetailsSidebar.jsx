@@ -68,6 +68,11 @@ export default function GroupDetailsSidebar({
   refreshTrigger = 0,
 }) {
   const isGroup = conversation?.type === 'group';
+  const isCurrentMember =
+    isGroup &&
+    (conversation?.members || []).some(
+      (m) => (m._id || m).toString() === currentUser?._id?.toString()
+    );
   const isCurrentAdmin =
     isGroup &&
     (conversation?.admins || []).some(
@@ -525,7 +530,7 @@ export default function GroupDetailsSidebar({
                 isOnline={!isGroup ? isOtherOnline : undefined}
               />
 
-              {isGroup && isCurrentAdmin && (
+              {isGroup && isCurrentMember && (
                 <>
                   <input
                     ref={avatarInputRef}
@@ -538,8 +543,8 @@ export default function GroupDetailsSidebar({
                     type="button"
                     onClick={() => avatarInputRef.current?.click()}
                     aria-label="Đổi ảnh đại diện nhóm"
-                    title="Đổi ảnh đại diện"
-                    className="absolute -bottom-1 -right-1 p-2 rounded-full cw-btn-primary shadow-md hover:scale-105 transition"
+                    title="Đổi ảnh đại diện (Dành cho mọi thành viên nhóm)"
+                    className="absolute -bottom-1 -right-1 p-2 rounded-full cw-btn-primary shadow-md hover:scale-105 transition cursor-pointer"
                   >
                     <Camera className="w-3.5 h-3.5" />
                   </button>
@@ -547,7 +552,7 @@ export default function GroupDetailsSidebar({
               )}
             </div>
 
-            {/* Nếu quản trị viên vừa chọn ảnh đại diện mới -> hiển thị nút Lưu / Hủy */}
+            {/* Nếu thành viên vừa chọn ảnh đại diện mới -> hiển thị nút Lưu / Hủy */}
             {selectedAvatarFile && (
               <div className="w-full p-2.5 rounded-xl cw-surface border cw-border space-y-2 text-xs">
                 <p className="font-medium cw-text-main truncate">

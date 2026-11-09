@@ -562,13 +562,15 @@ export const updateConversation = async (req, res, next) => {
       });
     }
 
-    // Nếu là nhóm, chỉ admin mới được đổi tên / avatar
+    // Phân quyền cập nhật thông tin nhóm (Yêu cầu Phần C):
+    // 1. Mọi thành viên đang thuộc nhóm (isMember) đều có quyền thay đổi ảnh đại diện nhóm (avatarUrl)
+    // 2. Chỉ quản trị viên nhóm (isAdmin) mới có quyền thay đổi tên nhóm (name)
     if (conversation.type === 'group') {
       const isAdmin = conversation.admins.some((a) => a.toString() === req.user._id.toString());
-      if (!isAdmin) {
+      if (name !== undefined && !isAdmin) {
         return res.status(403).json({
           success: false,
-          message: 'Chỉ quản trị viên nhóm mới có quyền cập nhật thông tin nhóm.',
+          message: 'Chỉ quản trị viên nhóm mới có quyền thay đổi tên nhóm.',
         });
       }
     }
