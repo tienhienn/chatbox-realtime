@@ -34,6 +34,7 @@ import {
   Phone,
   Video,
   AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 
 function getFileExtensionBadge(filename = '') {
@@ -58,6 +59,7 @@ export default function GroupDetailsSidebar({
   onlineUserIds,
   onConversationUpdated,
   onLeaveGroupSuccess,
+  onDeleteConversationSuccess,
   onOpenLightbox,
   onToggleBlockUser,
   onStartCall,
@@ -392,6 +394,39 @@ export default function GroupDetailsSidebar({
         } catch (err) {
           showToast(
             err.response?.data?.message || 'Không thể rời khỏi nhóm.',
+            'error'
+          );
+        }
+      },
+    });
+  };
+
+  // Xóa cuộc trò chuyện khỏi danh sách của riêng người dùng này (Delete for me)
+  const handleDeleteConversationForMe = () => {
+    if (!conversation?._id) return;
+    setConfirmDialog({
+      open: true,
+      title: 'Xóa cuộc trò chuyện?',
+      description: isGroup
+        ? 'Cuộc trò chuyện nhóm này sẽ bị xóa khỏi danh sách của bạn và lịch sử tin nhắn cũ sẽ không còn hiển thị ở phía bạn. Bạn vẫn là thành viên của nhóm và các thành viên khác không bị ảnh hưởng.'
+        : 'Cuộc trò chuyện này sẽ bị xóa khỏi danh sách của bạn và lịch sử tin nhắn cũ sẽ không còn hiển thị ở phía bạn. Đối phương vẫn giữ nguyên cuộc trò chuyện này.',
+      confirmText: 'Xóa cuộc trò chuyện',
+      variant: 'danger',
+      onConfirm: async () => {
+        setConfirmDialog((prev) => ({ ...prev, open: false }));
+        try {
+          const res = await chatService.deleteConversationForMe(conversation._id);
+          if (res.success) {
+            if (typeof onDeleteConversationSuccess === 'function') {
+              onDeleteConversationSuccess(conversation._id);
+            }
+            if (typeof onClose === 'function') {
+              onClose();
+            }
+          }
+        } catch (err) {
+          showToast(
+            err.response?.data?.message || 'Không thể xóa cuộc trò chuyện.',
             'error'
           );
         }
@@ -1066,20 +1101,29 @@ export default function GroupDetailsSidebar({
           </div>
 
           {/* ========================================================== */}
-          {/* 6. RỜI KHỎI NHÓM                                           */}
+          {/* 6. QUẢN LÝ CUỘC TRÒ CHUYỆN: XÓA & RỜI NHÓM                 */}
           {/* ========================================================== */}
-          {isGroup && (
-            <div className="pt-2">
+          <div className="pt-2 space-y-2">
+            <button
+              type="button"
+              onClick={handleDeleteConversationForMe}
+              className="w-full py-2.5 px-4 rounded-2xl text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Xóa cuộc trò chuyện</span>
+            </button>
+
+            {isGroup && (
               <button
                 type="button"
                 onClick={handleLeaveGroup}
-                className="w-full py-2.5 px-4 rounded-2xl text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 flex items-center justify-center gap-2 transition"
+                className="w-full py-2.5 px-4 rounded-2xl text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 flex items-center justify-center gap-2 transition cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Rời khỏi nhóm</span>
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </aside>
     </>

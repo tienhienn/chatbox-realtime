@@ -174,4 +174,10 @@ export const chatService = {
     const res = await api.get(`/conversations/${conversationId}/messages/search?${params.toString()}`);
     return res.data;
   },
+
+  // Xóa cuộc trò chuyện khỏi danh sách của riêng tôi (Delete for me)
+  async deleteConversationForMe(conversationId) {
+    const res = await api.delete(`/conversations/${conversationId}/for-me`);
+    return res.data;
+  },
 };

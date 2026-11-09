@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { resolveMediaUrl } from '../utils/formatters';
+import { resolveMediaUrl, formatShortPresence } from '../utils/formatters';
 
 const SIZE_CLASSES = {
   xs: 'w-6 h-6 text-[10px]',
@@ -29,6 +29,7 @@ export default function Avatar({
   name = 'Người dùng',
   size = 'md',
   isOnline = false,
+  lastSeen = null,
   showStatus = false,
   statusColor = 'bg-emerald-500',
   className = '',
@@ -42,6 +43,10 @@ export default function Avatar({
 
   const sizeClass = SIZE_CLASSES[size] || SIZE_CLASSES.md;
   const dotClass = DOT_CLASSES[size] || DOT_CLASSES.md;
+
+  // Trạng thái offline ngắn hạn (< 60 phút): hiển thị badge ngắn như "1m", "27m", "59m"
+  const shortPresence = !isOnline && lastSeen ? formatShortPresence(lastSeen, false) : null;
+  const isMinuteBadge = shortPresence && shortPresence.endsWith('m');
 
   return (
     <div className={`relative inline-flex shrink-0 select-none ${className}`}>
@@ -61,15 +66,30 @@ export default function Avatar({
         </div>
       )}
 
-      {(showStatus || isOnline) && (
+      {/* Trạng thái Online: Chấm tròn xanh lục */}
+      {isOnline && (
         <span
-          className={`${dotClass} rounded-full absolute bottom-0 right-0 border-white dark:border-slate-900 ${
-            showStatus ? statusColor : 'bg-emerald-500'
-          }`}
-          title={isOnline ? 'Đang hoạt động' : undefined}
+          className={`${dotClass} rounded-full absolute bottom-0 right-0 border-white dark:border-slate-900 bg-emerald-500 shadow-xs`}
+          title="Đang hoạt động"
+        />
+      )}
+
+      {/* Trạng thái Vừa offline 1-59 phút: Badge nhỏ gọn ở góc avatar (ví dụ "27m") */}
+      {!isOnline && isMinuteBadge && (
+        <span
+          className="absolute -bottom-1 -right-1 px-1 min-w-[17px] text-[9px] font-bold leading-tight text-center rounded-full bg-slate-700/90 text-white dark:bg-slate-800 dark:text-slate-200 border border-white dark:border-slate-900 shadow-xs select-none pointer-events-none"
+          title={`Hoạt động ${shortPresence} trước`}
+        >
+          {shortPresence}
+        </span>
+      )}
+
+      {/* Chấm trạng thái tĩnh khác nếu showStatus được kích hoạt */}
+      {!isOnline && !isMinuteBadge && showStatus && (
+        <span
+          className={`${dotClass} rounded-full absolute bottom-0 right-0 border-white dark:border-slate-900 ${statusColor}`}
         />
       )}
     </div>
   );
 }
-
