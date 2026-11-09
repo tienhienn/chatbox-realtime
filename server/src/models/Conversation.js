@@ -70,6 +70,20 @@ const conversationSchema = new mongoose.Schema(
         partialFilterExpression: { type: 'private', privateKey: { $type: 'string' } },
       },
     },
+    // Lưu vết xóa/ẩn cuộc trò chuyện theo từng người dùng (Delete conversation for me)
+    clearedBy: [
+      {
+        userId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'User',
+          required: true,
+        },
+        clearedAt: {
+          type: Date,
+          default: Date.now,
+        },
+      },
+    ],
     // Trạng thái yêu cầu tin nhắn ("Tin nhắn chờ" - Message Request) cho hội thoại 1-1
     messageRequest: {
       status: {
@@ -121,6 +135,9 @@ conversationSchema.pre('validate', function () {
 
 // Index phục vụ lấy danh sách hội thoại của một user xếp theo tin nhắn mới nhất
 conversationSchema.index({ members: 1, lastMessageAt: -1, updatedAt: -1 });
+
+// Index phục vụ lọc trạng thái xóa cuộc trò chuyện ở phía cá nhân
+conversationSchema.index({ 'clearedBy.userId': 1 });
 
 // Index chống tạo trùng nhóm khi client gửi cùng một clientRequestId
 conversationSchema.index(

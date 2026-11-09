@@ -23,6 +23,7 @@ import {
   formatSidebarTimeVN,
   formatDateSeparatorVN,
   formatLastSeenVN,
+  formatConversationPresence,
   formatCallDurationVN,
   isSameCalendarDay,
 } from '../utils/formatters';
@@ -323,6 +324,37 @@ export default function ChatApp() {
   const scrollToBottom = useCallback((smooth = true) => {
     messagesEndRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
   }, []);
+
+  const messagesContainerRef = useRef(null);
+  const [showMobileSearchBar, setShowMobileSearchBar] = useState(false);
+  const [isMobileSearchActive, setIsMobileSearchActive] = useState(false);
+
+  const handleMessagesScroll = useCallback(
+    (e) => {
+      const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+      const isAtBottom = scrollHeight - scrollTop - clientHeight < 80;
+      const isNearTop = scrollTop < 50;
+
+      if (isNearTop) {
+        setShowMobileSearchBar(true);
+      } else if (isAtBottom && !messageSearchQuery.trim() && !isMobileSearchActive) {
+        setShowMobileSearchBar(false);
+      }
+    },
+    [messageSearchQuery, isMobileSearchActive]
+  );
+
+  const handleDeleteConversationSuccess = useCallback((conversationId) => {
+    setConversations((prev) => prev.filter((c) => c._id !== conversationId));
+    if (activeConversationRef.current?._id === conversationId) {
+      setActiveConversation(null);
+      setShowMobileChat(false);
+      setShowDetailsSidebar(false);
+      setMessages([]);
+    }
+    clearSecureMediaCache(user?._id);
+    showToast('Đã xóa cuộc trò chuyện khỏi danh sách của bạn.', 'info');
+  }, [user?._id, showToast]);
 
   const scrollToMessage = useCallback(
     (messageId) => {
@@ -2155,6 +2187,54 @@ export default function ChatApp() {
     }
   }, [showToast]);
 
+  const [cameraFacingMode, setCameraFacingMode] = useState('user');
+
+  const handleSwitchCamera = useCallback(async () => {
+    if (!localStreamRef.current) return;
+    const currentVideoTrack = localStreamRef.current.getVideoTracks()[0];
+    if (!currentVideoTrack) {
+      showToast('Không tìm thấy camera để chuyển đổi.', 'warning');
+      return;
+    }
+
+    const nextFacingMode = cameraFacingMode === 'user' ? 'environment' : 'user';
+
+    try {
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: nextFacingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+      });
+
+      const newVideoTrack = newStream.getVideoTracks()[0];
+      if (newVideoTrack) {
+        if (peerConnectionRef.current) {
+          const sender = peerConnectionRef.current
+            .getSenders()
+            .find((s) => s.track && s.track.kind === 'video');
+          if (sender) {
+            await sender.replaceTrack(newVideoTrack);
+          }
+        }
+
+        currentVideoTrack.stop();
+        localStreamRef.current.removeTrack(currentVideoTrack);
+        localStreamRef.current.addTrack(newVideoTrack);
+        setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
+        setCameraFacingMode(nextFacingMode);
+        showToast(
+          `Đã chuyển sang camera ${nextFacingMode === 'user' ? 'trước' : 'sau'}.`,
+          'info'
+        );
+      }
+    } catch (err) {
+      console.warn('[WebRTC] Switch camera error:', err);
+      showToast('Thiết bị không hỗ trợ đổi camera hoặc camera sau không khả dụng.', 'warning');
+    }
+  }, [cameraFacingMode, showToast]);
+
   // Lắng nghe các sự kiện thời gian thực cho cuộc gọi WebRTC qua Socket.IO
   useEffect(() => {
     const handleCallIncoming = ({
@@ -2981,11 +3061,22 @@ export default function ChatApp() {
   }, [messageSearchQuery, activeConversation]);
 
   // -------------------------------------------------------------
+  // 12.5. Tự động cập nhật nhãn thời gian hoạt động định kỳ (A3.6: không cần F5)
+  // -------------------------------------------------------------
+  const [presenceTick, setPresenceTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setPresenceTick((t) => t + 1);
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // -------------------------------------------------------------
   // 13. Thông tin hiển thị cuộc trò chuyện & Bộ lọc thanh bên
   // -------------------------------------------------------------
   const getConversationMeta = useCallback(
     (conv) => {
-      if (!conv) return { name: '', avatar: '', status: '', isOnline: false };
+      if (!conv) return { name: '', avatar: '', status: '', isOnline: false, lastSeen: null };
       if (conv.type === 'group') {
         const members = conv.members || [];
         const onlineCount = members.filter((m) => {
@@ -3001,27 +3092,28 @@ export default function ChatApp() {
           avatar: conv.avatarUrl || '',
           status: `${members.length} thành viên • ${onlineCount} đang hoạt động`,
           isOnline: onlineCount > 0,
+          lastSeen: null,
         };
       }
 
       const otherUser =
         conv.members?.find((m) => (m._id || m).toString() !== user?._id?.toString()) ||
         conv.members?.[0];
-      const isOnline = otherUser ? onlineUserIds.has(otherUser._id.toString()) : false;
+      const otherUserIdStr = otherUser?._id ? otherUser._id.toString() : '';
+      const isOnline = otherUserIdStr ? onlineUserIds.has(otherUserIdStr) : false;
 
-      const statusText = isOnline
-        ? 'Đang hoạt động'
-        : formatLastSeenVN(otherUser?.lastSeen);
+      const statusText = formatConversationPresence(otherUser?.lastSeen, isOnline);
 
       return {
         name: otherUser?.displayName || otherUser?.username || 'Người dùng',
         avatar: otherUser?.avatarUrl || '',
         status: statusText,
         isOnline,
+        lastSeen: otherUser?.lastSeen || null,
         otherUser,
       };
     },
-    [onlineUserIds, user?._id, socketStatus]
+    [onlineUserIds, user?._id, socketStatus, presenceTick]
   );
 
   const filteredConversations = useMemo(() => {
@@ -3619,6 +3711,7 @@ export default function ChatApp() {
                     name={meta.name}
                     size="lg"
                     isOnline={meta.isOnline}
+                    lastSeen={meta.lastSeen}
                   />
 
                   <div className="flex-1 min-w-0">
@@ -3830,6 +3923,7 @@ export default function ChatApp() {
                     name={activeMeta.name}
                     size="md"
                     isOnline={activeMeta.isOnline}
+                    lastSeen={activeMeta.lastSeen}
                   />
 
                   <div className="min-w-0 flex-1">
@@ -3885,7 +3979,7 @@ export default function ChatApp() {
                               ? 'Đang có cuộc gọi'
                               : 'Gọi thoại (WebRTC)'
                       }
-                      className="inline-flex items-center gap-1.5 p-2.5 lg:px-3 lg:py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 p-2 sm:p-2.5 lg:px-3 lg:py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
                     >
                       <Phone className="w-4 h-4 cw-text-primary shrink-0" />
                       <span className="hidden xl:inline">Gọi thoại</span>
@@ -3909,7 +4003,7 @@ export default function ChatApp() {
                               ? 'Đang có cuộc gọi'
                               : 'Gọi video (WebRTC)'
                       }
-                      className="inline-flex items-center gap-1.5 p-2.5 lg:px-3 lg:py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 p-2 sm:p-2.5 lg:px-3 lg:py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
                     >
                       <Video className="w-4 h-4 cw-text-primary shrink-0" />
                       <span className="hidden xl:inline">Gọi video</span>
@@ -3922,7 +4016,7 @@ export default function ChatApp() {
                   onClick={() => setShowSearchMessagesModal(true)}
                   aria-label="Tìm kiếm tin nhắn"
                   title="Tìm kiếm tin nhắn trong cuộc trò chuyện"
-                  className="inline-flex items-center justify-center p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0"
+                  className="hidden sm:inline-flex items-center justify-center p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0"
                 >
                   <Search className="w-4 h-4 cw-text-primary shrink-0" />
                 </button>
@@ -3940,7 +4034,7 @@ export default function ChatApp() {
                       ? `Xem thông tin nhóm (${activeConversation.members?.length || 0} thành viên)`
                       : 'Xem thông tin cuộc trò chuyện'
                   }
-                  className={`inline-flex items-center gap-1.5 p-2.5 lg:px-3 lg:py-2 rounded-xl border text-xs font-medium transition shrink-0 ${showDetailsSidebar
+                  className={`hidden sm:inline-flex items-center gap-1.5 p-2.5 lg:px-3 lg:py-2 rounded-xl border text-xs font-medium transition shrink-0 ${showDetailsSidebar
                       ? 'cw-soft-blue cw-text-primary border-blue-500/30 font-semibold'
                       : 'cw-surface-secondary hover:bg-blue-500/10 cw-text-main cw-border'
                     }`}
@@ -3962,6 +4056,90 @@ export default function ChatApp() {
                 )}
               </div>
             </header>
+
+            {/* Mobile In-Chat Search Bar (Phần A2: hiện khi cuộn lên gần đầu hoặc đang tìm kiếm) */}
+            {(showMobileSearchBar || isMobileSearchActive || messageSearchQuery.trim()) && (
+              <div className="sm:hidden w-full px-3 py-2 bg-slate-100/95 dark:bg-slate-900/95 backdrop-blur-md border-b cw-border shrink-0 z-10 transition-all duration-200">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 cw-text-secondary absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={messageSearchQuery}
+                      onFocus={() => setIsMobileSearchActive(true)}
+                      onChange={(e) => {
+                        setMessageSearchQuery(e.target.value);
+                        if (!isMobileSearchActive) setIsMobileSearchActive(true);
+                      }}
+                      placeholder="Tìm kiếm trong cuộc trò chuyện"
+                      className="w-full cw-input rounded-xl py-2 pl-9 pr-8 text-xs placeholder:cw-text-secondary focus:outline-hidden"
+                    />
+                    {messageSearchQuery.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setMessageSearchQuery('')}
+                        aria-label="Xóa từ khóa tìm kiếm"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 cw-text-secondary hover:cw-text-main rounded-full"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobileSearchActive(false);
+                      setShowMobileSearchBar(false);
+                      setMessageSearchQuery('');
+                    }}
+                    className="px-2.5 py-1.5 text-xs font-medium cw-text-secondary hover:cw-text-main shrink-0"
+                  >
+                    Đóng
+                  </button>
+                </div>
+
+                {/* Kết quả tìm kiếm nhanh trên mobile */}
+                {(isMobileSearchActive || messageSearchQuery.trim()) && messageSearchQuery.trim().length > 0 && (
+                  <div className="mt-2 max-h-60 overflow-y-auto divide-y cw-border rounded-xl cw-surface border cw-border shadow-md">
+                    {isSearchingMessages ? (
+                      <div className="py-4 text-center text-xs cw-text-secondary flex items-center justify-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin cw-text-primary" />
+                        <span>Đang tìm kiếm...</span>
+                      </div>
+                    ) : messageSearchResults.length === 0 ? (
+                      <div className="py-4 text-center text-xs cw-text-secondary">
+                        Không tìm thấy tin nhắn nào khớp với &quot;{messageSearchQuery}&quot;
+                      </div>
+                    ) : (
+                      messageSearchResults.map((m) => (
+                        <button
+                          key={m._id}
+                          type="button"
+                          onClick={() => {
+                            scrollToMessage(m._id);
+                            setIsMobileSearchActive(false);
+                            setShowMobileSearchBar(false);
+                          }}
+                          className="w-full text-left p-2.5 hover:bg-blue-500/10 transition space-y-1"
+                        >
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-semibold cw-text-primary">
+                              {m.senderId?.displayName || m.senderId?.username}
+                            </span>
+                            <span className="cw-text-secondary text-[10px]">
+                              {formatTimeVN(m.createdAt)}
+                            </span>
+                          </div>
+                          <p className="text-xs cw-text-main line-clamp-2 leading-relaxed">
+                            {m.content}
+                          </p>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Thanh thông báo kết bạn theo ngữ cảnh (Contextual Friendship Banner) */}
             {showFriendshipBanner && (
@@ -4046,6 +4224,8 @@ export default function ChatApp() {
 
             {/* Vùng danh sách tin nhắn */}
             <div
+              ref={messagesContainerRef}
+              onScroll={handleMessagesScroll}
               className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-2"
               onClick={() => {
                 if (activeMenuMsgId) setActiveMenuMsgId(null);
@@ -4955,6 +5135,7 @@ export default function ChatApp() {
         onlineUserIds={onlineUserIds}
         onConversationUpdated={handleConversationUpdatedFromSidebar}
         onLeaveGroupSuccess={handleLeaveGroupSuccess}
+        onDeleteConversationSuccess={handleDeleteConversationSuccess}
         onOpenLightbox={(media) => {
           setLightboxMedia(media);
           setLightboxZoom(1);
@@ -5858,6 +6039,7 @@ export default function ChatApp() {
           onEndCall={() => handleEndCall('Người dùng đã kết thúc cuộc gọi.')}
           onToggleAudio={handleToggleAudio}
           onToggleVideo={handleToggleVideo}
+          onSwitchCamera={handleSwitchCamera}
           localStream={localStream}
           remoteStream={remoteStream}
         />

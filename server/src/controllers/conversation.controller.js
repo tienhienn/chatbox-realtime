@@ -347,7 +347,18 @@ export const getConversations = async (req, res, next) => {
         },
       });
 
-    const conversationIds = conversations.map((c) => c._id);
+    // Lọc bỏ những cuộc trò chuyện đã bị người dùng xóa ở phía cá nhân (Delete for me)
+    // mà chưa có tin nhắn mới nào xuất hiện sau thời điểm xóa
+    const visibleConversations = conversations.filter((conv) => {
+      const clearedEntry = (conv.clearedBy || []).find(
+        (c) => c.userId?.toString() === myIdStr
+      );
+      if (!clearedEntry || !clearedEntry.clearedAt) return true;
+      if (!conv.lastMessageAt) return false;
+      return new Date(conv.lastMessageAt) > new Date(clearedEntry.clearedAt);
+    });
+
+    const conversationIds = visibleConversations.map((c) => c._id);
 
     // Tính toán số tin nhắn chưa đọc cho từng conversation bằng aggregation tối ưu
     const unreadAgg = await Message.aggregate([
@@ -372,7 +383,7 @@ export const getConversations = async (req, res, next) => {
       unreadMap[item._id.toString()] = item.count;
     });
 
-    const conversationsWithUnread = conversations.map((conv) => {
+    const conversationsWithUnread = visibleConversations.map((conv) => {
       const convObj = conv.toObject();
       convObj.unreadCount = unreadMap[conv._id.toString()] || 0;
       convObj.isMuted = (conv.mutedBy || []).some((id) => id.toString() === myIdStr);
@@ -551,13 +562,15 @@ export const updateConversation = async (req, res, next) => {
       });
     }
 
-    // Nếu là nhóm, chỉ admin mới được đổi tên / avatar
+    // Phân quyền cập nhật thông tin nhóm (Yêu cầu Phần C):
+    // 1. Mọi thành viên đang thuộc nhóm (isMember) đều có quyền thay đổi ảnh đại diện nhóm (avatarUrl)
+    // 2. Chỉ quản trị viên nhóm (isAdmin) mới có quyền thay đổi tên nhóm (name)
     if (conversation.type === 'group') {
       const isAdmin = conversation.admins.some((a) => a.toString() === req.user._id.toString());
-      if (!isAdmin) {
+      if (name !== undefined && !isAdmin) {
         return res.status(403).json({
           success: false,
-          message: 'Chỉ quản trị viên nhóm mới có quyền cập nhật thông tin nhóm.',
+          message: 'Chỉ quản trị viên nhóm mới có quyền thay đổi tên nhóm.',
         });
       }
     }
@@ -1221,6 +1234,82 @@ export const rejectMessageRequest = async (req, res, next) => {
       success: true,
       message: 'Đã từ chối yêu cầu tin nhắn.',
       conversationId: id,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Xóa cuộc trò chuyện khỏi danh sách của riêng người dùng (Delete conversation for me)
+ * - Người dùng A xóa thì chỉ A không thấy, B vẫn thấy bình thường.
+ * - Không xóa document Conversation hay Message.
+ * - Ẩn lịch sử cũ phía người xóa; khi có tin nhắn mới thì hội thoại xuất hiện lại.
+ */
+export const deleteConversationForMe = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user._id;
+
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'ID cuộc trò chuyện không hợp lệ.',
+      });
+    }
+
+    const conversation = await Conversation.findById(id);
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy cuộc trò chuyện.',
+      });
+    }
+
+    const isMember = conversation.members.some(
+      (m) => m.toString() === userId.toString()
+    );
+    if (!isMember) {
+      return res.status(403).json({
+        success: false,
+        message: 'Bạn không có quyền thao tác trên cuộc trò chuyện này.',
+      });
+    }
+
+    const now = new Date();
+
+    // 1. Cập nhật mốc clearedAt trong Conversation cho riêng userId này
+    await Conversation.updateOne(
+      { _id: id },
+      {
+        $pull: { clearedBy: { userId } },
+      }
+    );
+
+    await Conversation.updateOne(
+      { _id: id },
+      {
+        $push: { clearedBy: { userId, clearedAt: now } },
+      }
+    );
+
+    // 2. Thêm userId vào deletedForUsers của tất cả tin nhắn hiện có trong hội thoại này
+    await Message.updateMany(
+      {
+        conversationId: id,
+        createdAt: { $lte: now },
+        deletedForUsers: { $ne: userId },
+      },
+      {
+        $addToSet: { deletedForUsers: userId },
+      }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Đã xóa cuộc trò chuyện khỏi danh sách của bạn.',
+      conversationId: id,
+      clearedAt: now,
     });
   } catch (error) {
     next(error);

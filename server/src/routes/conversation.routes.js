@@ -13,6 +13,7 @@ import {
   getMessageRequests,
   acceptMessageRequest,
   rejectMessageRequest,
+  deleteConversationForMe,
 } from '../controllers/conversation.controller.js';
 import { getMessages, createMessage, searchMessages } from '../controllers/message.controller.js';
 import { protect } from '../middleware/auth.js';
@@ -36,6 +37,8 @@ router.delete('/:id/mute', setConversationMute);
 router.get('/:id/attachments', getConversationAttachments);
 router.post('/:id/members', addMembers);
 router.delete('/:id/members/:userId', removeMember);
+router.delete('/:id/for-me', deleteConversationForMe);
+router.delete('/:id/clear', deleteConversationForMe);
 
 // Messages nested under Conversation
 router.get('/:id/messages/search', searchMessages);

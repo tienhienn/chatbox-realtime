@@ -1,4 +1,4 @@
-import { BACKEND_ORIGIN } from '../config/env';
+import { BACKEND_ORIGIN } from '../config/env.js';
 
 /**
  * Chuẩn hóa đường dẫn tệp phương tiện (hình ảnh, ảnh đại diện, tệp đính kèm)
@@ -129,6 +129,41 @@ export function formatDateSeparatorVN(dateInput) {
 }
 
 /**
+ * Định dạng nhãn thời gian offline ngắn gọn (dưới 1 giờ) hiển thị badge góc Avatar (ví dụ "27m"):
+ * - Nếu đang online: trả về null
+ * - Nếu offline dưới 1 phút: trả về 'vừa xong'
+ * - Nếu offline từ 1 đến 59 phút: trả về '1m', '2m', '27m', '59m'
+ * - Nếu offline >= 60 phút hoặc không có lastSeen: trả về null (ẩn số phút)
+ */
+export function formatShortPresence(dateInput, isOnline = false) {
+  if (isOnline || !dateInput) return null;
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return null;
+
+  const diffMs = Date.now() - d.getTime();
+  if (diffMs < 0) return null;
+  const diffMin = Math.floor(diffMs / 60000);
+
+  if (diffMin < 1) {
+    return 'vừa xong';
+  }
+  if (diffMin < 60) {
+    return `${diffMin}m`;
+  }
+  return null;
+}
+
+/**
+ * Định dạng dòng trạng thái chi tiết của cuộc trò chuyện (header chat hoặc sidebar preview):
+ * - Đang online: "Đang hoạt động"
+ * - Offline: Sử dụng formatLastSeenVN (Vừa mới truy cập / X phút trước / X giờ trước / Hoạt động lúc HH:mm ngày DD-MM)
+ */
+export function formatConversationPresence(dateInput, isOnline = false) {
+  if (isOnline) return 'Đang hoạt động';
+  return formatLastSeenVN(dateInput);
+}
+
+/**
  * Định dạng trạng thái hoạt động gần nhất bằng tiếng Việt tự nhiên
  */
 export function formatLastSeenVN(dateInput) {
@@ -137,6 +172,7 @@ export function formatLastSeenVN(dateInput) {
   if (Number.isNaN(d.getTime())) return 'Ngoại tuyến';
 
   const diffMs = Date.now() - d.getTime();
+  if (diffMs < 0) return 'Ngoại tuyến';
   const diffMin = Math.floor(diffMs / 60000);
 
   if (diffMin < 1) return 'Vừa mới truy cập';
@@ -145,10 +181,9 @@ export function formatLastSeenVN(dateInput) {
   const diffHours = Math.floor(diffMin / 60);
   if (diffHours < 24) return `Hoạt động ${diffHours} giờ trước`;
 
-  return `Hoạt động lúc ${formatTimeVN(d)} ngày ${d.toLocaleDateString('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-  })}`;
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  return `Hoạt động lúc ${formatTimeVN(d)} ngày ${day}-${month}`;
 }
 
 /**

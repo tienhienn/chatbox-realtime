@@ -43,10 +43,22 @@ export const getMessages = async (req, res, next) => {
       deletedForUsers: { $ne: req.user._id },
     };
 
+    // Kiểm tra nếu người dùng từng xóa cuộc trò chuyện này ở phía cá nhân
+    const userCleared = (conversation.clearedBy || []).find(
+      (c) => c.userId?.toString() === req.user._id.toString()
+    );
+    if (userCleared?.clearedAt) {
+      query.createdAt = { $gt: userCleared.clearedAt };
+    }
+
     if (cursor) {
       const cursorDate = new Date(cursor);
       if (!isNaN(cursorDate.getTime())) {
-        query.createdAt = direction === 'after' ? { $gt: cursorDate } : { $lt: cursorDate };
+        if (direction === 'after') {
+          query.createdAt = { ...(query.createdAt || {}), $gt: cursorDate };
+        } else {
+          query.createdAt = { ...(query.createdAt || {}), $lt: cursorDate };
+        }
       }
     }
 
@@ -741,6 +753,13 @@ export const searchMessages = async (req, res, next) => {
       deletedForUsers: { $ne: req.user._id },
       content: { $regex: escapedQuery, $options: 'i' },
     };
+
+    const userCleared = (conversation.clearedBy || []).find(
+      (c) => c.userId?.toString() === req.user._id.toString()
+    );
+    if (userCleared?.clearedAt) {
+      filter.createdAt = { $gt: userCleared.clearedAt };
+    }
 
     const total = await Message.countDocuments(filter);
     const messages = await Message.find(filter)
