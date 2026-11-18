@@ -1707,6 +1707,38 @@ export default function ChatApp() {
     [cleanupCallSessionState]
   );
 
+  // Ghi nhận trạng thái chẩn đoán an toàn của kết nối WebRTC (không in SDP, IP hay secrets)
+  const logSafeWebRTCDiagnostics = useCallback(async (pc, eventName) => {
+    try {
+      if (!pc) return;
+      const stats = await pc.getStats();
+      let selectedPair = null;
+      let localCandidate = null;
+      let remoteCandidate = null;
+
+      stats.forEach((report) => {
+        if (report.type === 'transport' && report.selectedCandidatePairId) {
+          selectedPair = stats.get(report.selectedCandidatePairId);
+        } else if (report.type === 'candidate-pair' && (report.selected || report.state === 'succeeded')) {
+          selectedPair = report;
+        }
+      });
+
+      if (selectedPair) {
+        localCandidate = stats.get(selectedPair.localCandidateId);
+        remoteCandidate = stats.get(selectedPair.remoteCandidateId);
+      }
+
+      const localType = localCandidate?.candidateType || 'unknown'; // host | srflx | prflx | relay
+      const remoteType = remoteCandidate?.candidateType || 'unknown';
+      const protocol = selectedPair?.protocol || localCandidate?.protocol || 'udp';
+
+      console.info(
+        `[WebRTC Diagnostics] [${eventName}] Connection: ${pc.connectionState}, ICE: ${pc.iceConnectionState}, Pair: [${localType} <-> ${remoteType}] via ${protocol}`
+      );
+    } catch (_) {}
+  }, []);
+
   const createPeerConnection = useCallback(
     (callId) => {
       if (pcRef.current) {
@@ -1753,6 +1785,7 @@ export default function ChatApp() {
 
       pc.onconnectionstatechange = () => {
         const state = pc.connectionState;
+        logSafeWebRTCDiagnostics(pc, `connectionState:${state}`);
         if (state === 'connected') {
           const activeId = currentCallIdRef.current || callId;
           if (activeId && !callConnectedEmittedRef.current) {
@@ -1777,6 +1810,7 @@ export default function ChatApp() {
 
       pc.oniceconnectionstatechange = () => {
         const iceState = pc.iceConnectionState;
+        logSafeWebRTCDiagnostics(pc, `iceConnectionState:${iceState}`);
         if (iceState === 'connected' || iceState === 'completed') {
           const activeId = currentCallIdRef.current || callId;
           if (activeId && !callConnectedEmittedRef.current) {
@@ -1812,7 +1846,7 @@ export default function ChatApp() {
       pcRef.current = pc;
       return pc;
     },
-    [handleEndCall, showToast]
+    [handleEndCall, logSafeWebRTCDiagnostics, showToast]
   );
 
   // Gắn sự kiện lắng nghe khi thiết bị phần cứng (camera/micro) bị ngắt đột ngột
