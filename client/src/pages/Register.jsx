@@ -23,6 +23,7 @@ export default function Register() {
     confirmPassword: '',
   });
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const { register } = useAuth();
@@ -71,7 +72,7 @@ export default function Register() {
     } catch (err) {
       setError(
         err.response?.data?.message ||
-          'Đăng ký tài khoản thất bại. Vui lòng kiểm tra lại thông tin.'
+        'Đăng ký tài khoản thất bại. Vui lòng kiểm tra lại thông tin.'
       );
     } finally {
       setSubmitting(false);
@@ -223,16 +224,28 @@ export default function Register() {
               <Lock className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 id="reg-confirm-password"
-                type={showPassword ? 'text' : 'password'}
+                type={showConfirmPassword ? 'text' : 'password'}
                 autoComplete="new-password"
                 value={formData.confirmPassword}
                 onChange={(e) =>
                   setFormData({ ...formData, confirmPassword: e.target.value })
                 }
                 placeholder="Nhập lại mật khẩu"
-                className="w-full cw-input rounded-xl py-2.5 pl-10 pr-4 text-sm"
+                className="w-full cw-input rounded-xl py-2.5 pl-10 pr-10 text-sm"
                 disabled={submitting}
               />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((v) => !v)}
+                aria-label={showConfirmPassword ? 'Ẩn xác nhận mật khẩu' : 'Hiện xác nhận mật khẩu'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 cw-text-secondary hover:cw-text-main p-1 rounded-lg"
+              >
+                {showConfirmPassword ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
             </div>
           </div>
 

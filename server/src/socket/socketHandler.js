@@ -593,8 +593,12 @@ export function setupSocketIO(io) {
           })
           .populate('reactions.userId', 'username displayName avatarUrl');
 
-        // 8. Phát sự kiện real-time message:new tới tất cả client trong room cuộc trò chuyện
-        io.to(`conversation:${conversationId}`).emit('message:new', {
+        // 8. Phát sự kiện real-time message:new tới room cuộc trò chuyện VÀ tới từng user socket room của thành viên (Socket.IO tự động deduplicate)
+        let messageEmitter = io.to(`conversation:${conversationId}`);
+        for (const memberId of conversation.members) {
+          messageEmitter = messageEmitter.to(`user:${memberId.toString()}`);
+        }
+        messageEmitter.emit('message:new', {
           conversationId,
           message: populatedMessage,
         });
@@ -605,6 +609,7 @@ export function setupSocketIO(io) {
             conversationId,
             lastMessageId: populatedMessage,
             lastMessageAt: populatedMessage.createdAt,
+            senderId: socket.userId,
           });
         }
 
