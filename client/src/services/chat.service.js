@@ -180,4 +180,10 @@ export const chatService = {
     const res = await api.delete(`/conversations/${conversationId}/for-me`);
     return res.data;
   },
+
+  // Lấy cấu hình STUN/TURN servers cho WebRTC từ Backend
+  async getIceServers() {
+    const res = await api.get('/webrtc/ice-servers');
+    return res.data;
+  },
 };

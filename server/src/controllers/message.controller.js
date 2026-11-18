@@ -317,15 +317,22 @@ export const createMessage = async (req, res, next) => {
     // Phát sự kiện Socket.IO nếu có instance io
     const io = req.app?.get('io');
     if (io) {
-      io.to(`conversation:${conversationId}`).emit('message:new', {
+      // Dùng chained .to() để tự động khử trùng lặp: gửi tới room cuộc trò chuyện VÀ tới từng user socket room của thành viên
+      let messageEmitter = io.to(`conversation:${conversationId}`);
+      for (const memberId of conversation.members) {
+        messageEmitter = messageEmitter.to(`user:${memberId.toString()}`);
+      }
+      messageEmitter.emit('message:new', {
         conversationId,
         message: newMessage,
       });
+
       for (const memberId of conversation.members) {
         io.to(`user:${memberId.toString()}`).emit('conversation:updated', {
           conversationId,
           lastMessageId: newMessage,
           lastMessageAt: newMessage.createdAt,
+          senderId: req.user._id,
         });
       }
     }

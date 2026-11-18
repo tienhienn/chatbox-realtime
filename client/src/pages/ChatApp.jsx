@@ -303,6 +303,9 @@ export default function ChatApp() {
   const callStateRef = useRef(null);
   callStateRef.current = callState;
   const iceCandidateQueueRef = useRef([]);
+  const pendingLocalIceCandidatesRef = useRef([]);
+  const isSwitchingCameraRef = useRef(false);
+  const iceServersConfigRef = useRef(null);
   const isEndingCallRef = useRef(false);
   const callConnectedEmittedRef = useRef(false);
 
@@ -459,6 +462,21 @@ export default function ChatApp() {
     };
   }, []);
 
+  // Tải cấu hình ICE/TURN servers từ backend phục vụ WebRTC P2P/Relay
+  useEffect(() => {
+    if (!user?._id) return;
+    chatService
+      .getIceServers()
+      .then((data) => {
+        if (data?.iceServers && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+          iceServersConfigRef.current = data.iceServers;
+        }
+      })
+      .catch((err) => {
+        console.warn('[WebRTC] Không thể lấy cấu hình ICE từ máy chủ, dùng STUN fallback:', err?.message);
+      });
+  }, [user?._id]);
+
   // -------------------------------------------------------------
   // 2. Tải danh sách cuộc trò chuyện, tin nhắn chờ & lời mời kết bạn
   // -------------------------------------------------------------
@@ -601,7 +619,9 @@ export default function ChatApp() {
           return deduplicateAndSortMessages([...prev, { ...message, status: 'sent' }]);
         });
 
-        if (message.senderId?._id !== user?._id && message.senderId !== user?._id) {
+        const senderIdStr = String(message.senderId?._id || message.senderId || '');
+        const currentUserIdStr = String(user?._id || '');
+        if (senderIdStr && currentUserIdStr && senderIdStr !== currentUserIdStr) {
           socket.emit('message:read', { conversationId });
           chatService.markAsRead(conversationId).catch(() => { });
         }
@@ -621,12 +641,14 @@ export default function ChatApp() {
         }
 
         const isCurrentActive = currentConv && currentConv._id === conversationId;
-        const isMyMsg = (message.senderId?._id || message.senderId) === user?._id;
+        const senderIdStr = String(message.senderId?._id || message.senderId || '');
+        const currentUserIdStr = String(user?._id || '');
+        const isMyMsg = Boolean(senderIdStr && currentUserIdStr && senderIdStr === currentUserIdStr);
 
         const updated = {
           ...found,
           lastMessageId: message,
-          lastMessageAt: message.createdAt,
+          lastMessageAt: message.createdAt || new Date().toISOString(),
           unreadCount: isCurrentActive || isMyMsg ? 0 : (found.unreadCount || 0) + 1,
         };
 
@@ -729,13 +751,19 @@ export default function ChatApp() {
 
     const handleConversationUpdated = (updatedConv) => {
       const convId = updatedConv.conversationId || updatedConv._id;
-      setConversations((prev) =>
-        prev.map((c) =>
-          c._id === convId
-            ? reconcileConversation(c, updatedConv)
-            : c
-        )
-      );
+      setConversations((prev) => {
+        const found = prev.find((c) => c._id === convId);
+        if (!found) {
+          fetchConversations();
+          return prev;
+        }
+        const reconciled = reconcileConversation(found, updatedConv);
+        const rest = prev.filter((c) => c._id !== convId);
+        if (updatedConv.lastMessageAt || updatedConv.lastMessageId) {
+          return [reconciled, ...rest];
+        }
+        return prev.map((c) => (c._id === convId ? reconciled : c));
+      });
       if (
         activeConversationRef.current?._id === updatedConv._id ||
         activeConversationRef.current?._id === updatedConv.conversationId
@@ -1646,6 +1674,8 @@ export default function ChatApp() {
     }
 
     iceCandidateQueueRef.current = [];
+    pendingLocalIceCandidatesRef.current = [];
+    isSwitchingCameraRef.current = false;
     currentCallIdRef.current = null;
     isEndingCallRef.current = false;
     callConnectedEmittedRef.current = false;
@@ -1686,17 +1716,26 @@ export default function ChatApp() {
         pcRef.current = null;
       }
 
+      const configuredIceServers =
+        iceServersConfigRef.current && iceServersConfigRef.current.length > 0
+          ? iceServersConfigRef.current
+          : getWebRTCIceServers();
+
       const pc = new RTCPeerConnection({
-        iceServers: getWebRTCIceServers(),
+        iceServers: configuredIceServers,
       });
 
       pc.onicecandidate = (event) => {
+        if (!event.candidate) return;
         const activeId = currentCallIdRef.current || callId;
-        if (event.candidate && activeId) {
+        if (activeId) {
           socket.emit('call:ice-candidate', {
             callId: activeId,
             candidate: event.candidate,
           });
+        } else {
+          // Lưu lại candidate phát sinh sớm trong lúc chờ server ack callId
+          pendingLocalIceCandidatesRef.current.push(event.candidate);
         }
       };
 
@@ -1926,6 +1965,7 @@ export default function ChatApp() {
       localStreamRef.current = stream;
       setLocalStream(stream);
 
+      pendingLocalIceCandidatesRef.current = [];
       const pc = createPeerConnection();
 
       setCallState({
@@ -1961,6 +2001,18 @@ export default function ChatApp() {
             } else {
               currentCallIdRef.current = ack.callId;
               setCallState((prev) => (prev ? { ...prev, callId: ack.callId } : null));
+
+              // Phát ngay toàn bộ ICE candidates được tạo ra trong lúc thương lượng ban đầu
+              if (pendingLocalIceCandidatesRef.current.length > 0) {
+                pendingLocalIceCandidatesRef.current.forEach((candidate) => {
+                  socket.emit('call:ice-candidate', {
+                    callId: ack.callId,
+                    candidate,
+                  });
+                });
+                pendingLocalIceCandidatesRef.current = [];
+              }
+
               if (cameraFallbackOff) {
                 socket.emit('call:media-toggle', { callId: ack.callId, isVideoOff: true });
               }
@@ -2190,6 +2242,7 @@ export default function ChatApp() {
   const [cameraFacingMode, setCameraFacingMode] = useState('user');
 
   const handleSwitchCamera = useCallback(async () => {
+    if (isSwitchingCameraRef.current) return;
     if (!localStreamRef.current) return;
     const currentVideoTrack = localStreamRef.current.getVideoTracks()[0];
     if (!currentVideoTrack) {
@@ -2197,6 +2250,7 @@ export default function ChatApp() {
       return;
     }
 
+    isSwitchingCameraRef.current = true;
     const nextFacingMode = cameraFacingMode === 'user' ? 'environment' : 'user';
 
     try {
@@ -2210,8 +2264,11 @@ export default function ChatApp() {
 
       const newVideoTrack = newStream.getVideoTracks()[0];
       if (newVideoTrack) {
-        if (peerConnectionRef.current) {
-          const sender = peerConnectionRef.current
+        // Đồng bộ trạng thái tắt camera nếu người dùng đang tắt camera trong cuộc gọi
+        newVideoTrack.enabled = !callStateRef.current?.isVideoOff;
+
+        if (pcRef.current) {
+          const sender = pcRef.current
             .getSenders()
             .find((s) => s.track && s.track.kind === 'video');
           if (sender) {
@@ -2232,6 +2289,8 @@ export default function ChatApp() {
     } catch (err) {
       console.warn('[WebRTC] Switch camera error:', err);
       showToast('Thiết bị không hỗ trợ đổi camera hoặc camera sau không khả dụng.', 'warning');
+    } finally {
+      isSwitchingCameraRef.current = false;
     }
   }, [cameraFacingMode, showToast]);
 
@@ -2755,6 +2814,16 @@ export default function ChatApp() {
     };
 
     setMessages((prev) => [...prev, optimisticMessage]);
+    setConversations((prev) => {
+      const found = prev.find((c) => c._id === activeConversation._id);
+      if (!found) return prev;
+      const updated = {
+        ...found,
+        lastMessageId: optimisticMessage,
+        lastMessageAt: optimisticMessage.createdAt,
+      };
+      return [updated, ...prev.filter((c) => c._id !== activeConversation._id)];
+    });
     setInputText('');
     clearSelectedImage();
     clearSelectedDoc();
@@ -2777,13 +2846,16 @@ export default function ChatApp() {
           m.clientTempId === clientTempId ? { ...serverMessage, status: 'sent' } : m
         )
       );
-      setConversations((prev) =>
-        prev.map((c) =>
-          c._id === activeConversation._id
-            ? { ...c, lastMessageId: serverMessage, lastMessageAt: serverMessage.createdAt }
-            : c
-        )
-      );
+      setConversations((prev) => {
+        const found = prev.find((c) => c._id === activeConversation._id);
+        if (!found) return prev;
+        const updated = {
+          ...found,
+          lastMessageId: serverMessage,
+          lastMessageAt: serverMessage.createdAt,
+        };
+        return [updated, ...prev.filter((c) => c._id !== activeConversation._id)];
+      });
       if (activeConversation.type === 'private' && !activeConversation.isFriend) {
         if (!activeConversation.messageRequest || activeConversation.messageRequest?.status === 'none') {
           setActiveConversation((prev) =>
@@ -4380,7 +4452,7 @@ export default function ChatApp() {
                             </div>
                           )}
 
-                          <div className="relative">
+                          <div className="relative min-w-0 max-w-full">
                               {msg.type === 'call' ? (
                                 <CallMessageCard
                                   message={msg}
@@ -4396,7 +4468,7 @@ export default function ChatApp() {
                               ) : (
                                 /* Bong bóng tin nhắn */
                                 <div
-                                  className={`rounded-2xl px-4 py-2.5 text-sm transition ${isMine
+                                  className={`rounded-2xl px-4 py-2.5 text-sm transition min-w-0 max-w-full [overflow-wrap:anywhere] [word-break:break-word] ${isMine
                                       ? `cw-bubble-own ${!isSameGroupAsNext ? 'rounded-br-xs' : ''
                                       }`
                                       : `cw-bubble-other ${!isSameGroupAsNext ? 'rounded-bl-xs' : ''
@@ -4518,7 +4590,7 @@ export default function ChatApp() {
 
                                   {/* Nội dung văn bản */}
                                   {msg.content && (
-                                    <p className="whitespace-pre-wrap break-words leading-relaxed">
+                                    <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] [word-break:break-word] leading-relaxed select-text">
                                       {msg.content}
                                     </p>
                                   )}
