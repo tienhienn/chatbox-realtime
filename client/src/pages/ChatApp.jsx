@@ -14,6 +14,7 @@ import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
 import CallMessageCard from '../components/CallMessageCard';
+import { soundService } from '../services/sound.service';
 import { reconcileConversation } from '../utils/conversationUtils';
 import {
   resolveMediaUrl,
@@ -67,6 +68,8 @@ import {
   Video,
   UserCheck,
   Clock,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 
 const COMMON_EMOJIS = [
@@ -309,6 +312,38 @@ export default function ChatApp() {
   const isEndingCallRef = useRef(false);
   const callConnectedEmittedRef = useRef(false);
 
+  // Quản lý âm thanh thông báo và nhạc chuông
+  const [isSoundEnabled, setIsSoundEnabled] = useState(() => soundService.isSoundEnabled());
+
+  useEffect(() => {
+    const unsubscribe = soundService.subscribe((enabled) => {
+      setIsSoundEnabled(enabled);
+    });
+    return () => {
+      unsubscribe();
+      soundService.stopAll();
+    };
+  }, []);
+
+  // Quản lý phát/dừng nhạc chuông và âm báo theo trạng thái cuộc gọi
+  useEffect(() => {
+    if (!callState) {
+      soundService.stopCallRingtones();
+      return;
+    }
+
+    if (callState.status === 'ringing') {
+      if (callState.direction === 'incoming') {
+        soundService.playIncomingRingtone();
+      } else if (callState.direction === 'outgoing') {
+        soundService.playOutgoingRingback();
+      }
+    } else if (callState.status === 'connecting' || callState.status === 'connected') {
+      // Dừng ngay lập tức toàn bộ nhạc chuông khi cuộc gọi chuyển sang kết nối hoặc đã kết nối (không lọt vào micro)
+      soundService.stopCallRingtones();
+    }
+  }, [callState?.status, callState?.direction]);
+
   // Thông báo nổi (Toasts)
   const [toasts, setToasts] = useState([]);
 
@@ -323,6 +358,15 @@ export default function ChatApp() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3500);
   }, []);
+
+  const handleToggleSound = useCallback(() => {
+    const nextState = soundService.toggleSound();
+    setIsSoundEnabled(nextState);
+    showToast(
+      nextState ? 'Đã bật âm thanh thông báo.' : 'Đã tắt âm thanh thông báo.',
+      'info'
+    );
+  }, [showToast]);
 
   const scrollToBottom = useCallback((smooth = true) => {
     messagesEndRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
@@ -655,6 +699,17 @@ export default function ChatApp() {
         const rest = prev.filter((c) => c._id !== conversationId);
         return [updated, ...rest];
       });
+
+      // Phát âm báo tin nhắn mới nếu không phải tin do mình gửi, không phải tin nhắn cuộc gọi và không đang trong cuộc gọi
+      const senderIdStr = String(message.senderId?._id || message.senderId || '');
+      const currentUserIdStr = String(user?._id || '');
+      const isMyMsg = Boolean(senderIdStr && currentUserIdStr && senderIdStr === currentUserIdStr);
+      const isCallMsg = message.type === 'call';
+      const isInCall = Boolean(callStateRef.current);
+
+      if (!isMyMsg && !isCallMsg && !isInCall) {
+        soundService.playMessageNotification(message._id || message.clientTempId);
+      }
     };
 
     const handleMessageRead = ({ conversationId, userId, readAt }) => {
@@ -1679,6 +1734,7 @@ export default function ChatApp() {
     currentCallIdRef.current = null;
     isEndingCallRef.current = false;
     callConnectedEmittedRef.current = false;
+    soundService.stopCallRingtones();
     setCallState(null);
   }, []);
 
@@ -1698,6 +1754,7 @@ export default function ChatApp() {
     (reason = 'Cuộc gọi đã kết thúc.', isFailure = false) => {
       if (isEndingCallRef.current) return;
       isEndingCallRef.current = true;
+      soundService.playCallEnd();
       const callId = currentCallIdRef.current || callStateRef.current?.callId;
       if (callId) {
         socket.emit('call:end', { callId, reason, failed: Boolean(isFailure) });
@@ -2082,6 +2139,9 @@ export default function ChatApp() {
     const currentCall = callStateRef.current;
     if (!currentCall || currentCall.direction !== 'incoming' || !currentCall.callId) return;
 
+    // Dừng nhạc chuông ngay khi người dùng bấm chấp nhận cuộc gọi
+    soundService.stopCallRingtones();
+
     const isVideo = currentCall.callType === 'video';
 
     if (!navigator?.mediaDevices?.getUserMedia) {
@@ -2218,6 +2278,7 @@ export default function ChatApp() {
 
   const handleRejectCall = useCallback(() => {
     const currentCall = callStateRef.current;
+    soundService.playCallEnd();
     if (currentCall?.callId) {
       socket.emit('call:reject', { callId: currentCall.callId });
     }
@@ -2450,24 +2511,28 @@ export default function ChatApp() {
 
     const handleCallRejected = ({ callId, reason }) => {
       if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      soundService.playCallEnd();
       showToast(reason || 'Cuộc gọi đã bị từ chối.', 'info');
       cleanupCallSessionState();
     };
 
     const handleCallEnded = ({ callId, reason }) => {
       if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      soundService.playCallEnd();
       showToast(reason || 'Cuộc gọi đã kết thúc.', 'info');
       cleanupCallSessionState();
     };
 
     const handleCallTimeout = ({ callId, reason }) => {
       if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      soundService.playCallEnd();
       showToast(reason || 'Cuộc gọi nhỡ hoặc không có phản hồi.', 'warning');
       cleanupCallSessionState();
     };
 
     const handleCallAnsweredElsewhere = ({ callId }) => {
       if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
+      soundService.stopCallRingtones();
       cleanupCallSessionState();
     };
 
@@ -3591,8 +3656,22 @@ export default function ChatApp() {
           </button>
         </div>
 
-        {/* Nhóm dưới: Giao diện Sáng/Tối, Hồ sơ, Trạng thái hệ thống, Đăng xuất */}
+        {/* Nhóm dưới: Âm thanh, Giao diện Sáng/Tối, Hồ sơ, Trạng thái hệ thống, Đăng xuất */}
         <div className="flex flex-col items-center gap-2 w-full px-2">
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            aria-label={isSoundEnabled ? 'Tắt âm thông báo' : 'Bật âm thông báo'}
+            title={isSoundEnabled ? 'Tắt âm thông báo' : 'Bật âm thông báo'}
+            className={`w-11 h-11 rounded-2xl transition flex items-center justify-center cursor-pointer ${
+              isSoundEnabled
+                ? 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+                : 'text-amber-500 hover:text-amber-600 hover:bg-amber-500/10'
+            }`}
+          >
+            {isSoundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+          </button>
+
           <ThemeSwitcher
             placement="right-end"
             buttonClassName="w-11 h-11 rounded-2xl cw-text-secondary hover:cw-text-main hover:bg-blue-500/10 transition flex items-center justify-center"
@@ -3966,6 +4045,20 @@ export default function ChatApp() {
             }`}
           >
             <UserPlus className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            aria-label={isSoundEnabled ? 'Tắt âm thông báo' : 'Bật âm thông báo'}
+            title={isSoundEnabled ? 'Tắt âm thông báo' : 'Bật âm thông báo'}
+            className={`p-2.5 rounded-xl transition flex items-center justify-center cursor-pointer ${
+              isSoundEnabled
+                ? 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+                : 'text-amber-500 hover:text-amber-600 hover:bg-amber-500/10'
+            }`}
+          >
+            {isSoundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
           </button>
 
           <ThemeSwitcher

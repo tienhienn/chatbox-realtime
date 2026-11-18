@@ -9,8 +9,10 @@
  * 6. Kiểm tra dọn dẹp queue khi cuộc gọi bị hủy/từ chối/mất mạng
  */
 import http from 'http';
+import { Server as SocketIOServer } from 'socket.io';
 import { io as ClientIO } from 'socket.io-client';
 import { ensureTestDatabaseConnected, listenTestServer } from './testEnv.js';
+import { setupSocketIO } from '../src/socket/socketHandler.js';
 
 const { app } = await import('../src/server.js');
 const { User } = await import('../src/models/User.js');
@@ -61,9 +63,15 @@ async function runTests() {
 
   await ensureTestDatabaseConnected();
   testServer = http.createServer(app);
+  const testIo = new SocketIOServer(testServer, {
+    cors: { origin: '*', credentials: true },
+  });
+  app.set('io', testIo);
+  setupSocketIO(testIo);
+
   const serverInfo = await listenTestServer(testServer);
   BASE_URL = serverInfo.apiBaseUrl;
-  SOCKET_URL = serverInfo.socketBaseUrl;
+  SOCKET_URL = serverInfo.baseUrl;
 
   const testSuffix = Date.now();
   const userCallerData = {
@@ -98,14 +106,19 @@ async function runTests() {
   const convId = convRes.data?.conversation?._id;
   assert(convRes.status === 201 && convId, 'Khởi tạo cuộc trò chuyện 1-1 thành công');
 
+  // Cho phép gọi điện bằng cách đặt trạng thái chấp nhận tin nhắn
+  await Conversation.findByIdAndUpdate(convId, { 'messageRequest.status': 'accepted' });
+
   // Thiết lập kết nối Socket.IO cho cả 2 bên
   const socketCaller = ClientIO(SOCKET_URL, {
-    auth: { token: `Bearer ${tokenCaller}` },
+    auth: { token: tokenCaller },
     transports: ['websocket'],
+    forceNew: true,
   });
   const socketCallee = ClientIO(SOCKET_URL, {
-    auth: { token: `Bearer ${tokenCallee}` },
+    auth: { token: tokenCallee },
     transports: ['websocket'],
+    forceNew: true,
   });
 
   await Promise.all([
