@@ -1,10 +1,11 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { chatService } from '../services/chat.service';
 import Avatar from '../components/Avatar';
 import ThemeSwitcher from '../components/ThemeSwitcher';
 import { formatFileSize } from '../utils/formatters';
+import { soundService } from '../services/sound.service';
 import {
   User,
   Mail,
@@ -17,6 +18,8 @@ import {
   Camera,
   Upload,
   X,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 
 export default function Profile() {
@@ -38,6 +41,24 @@ export default function Profile() {
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [isSoundEnabled, setIsSoundEnabled] = useState(() => soundService.isSoundEnabled());
+  const [isRingtoneEnabled, setIsRingtoneEnabled] = useState(() => soundService.isRingtoneEnabled());
+  const [soundVolume, setSoundVolume] = useState(() => soundService.getVolume());
+  const [isPreviewingRingtone, setIsPreviewingRingtone] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = soundService.subscribe((_, state) => {
+      if (state) {
+        setIsSoundEnabled(state.soundEnabled);
+        setIsRingtoneEnabled(state.ringtoneEnabled);
+        setSoundVolume(state.volume);
+      }
+    });
+    return () => {
+      unsubscribe();
+      soundService.stopCallRingtones();
+    };
+  }, []);
 
   const handleAvatarFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -348,6 +369,120 @@ export default function Profile() {
               </span>
             </div>
             <ThemeSwitcher variant="segmented" />
+          </div>
+
+          {/* Tùy chọn âm thanh thông báo & nhạc chuông */}
+          <div className="pt-3 border-t cw-border space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-semibold cw-text-main block">
+                  Âm thanh thông báo tổng thể
+                </span>
+                <span className="text-[11px] cw-text-secondary">
+                  Bật hoặc tắt tất cả âm báo tin nhắn và cuộc gọi
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextState = soundService.toggleSound();
+                  setIsSoundEnabled(nextState);
+                  if (!nextState) setIsPreviewingRingtone(false);
+                }}
+                className={`px-4 py-2 rounded-xl border cw-border transition flex items-center gap-2 text-xs font-medium cursor-pointer ${
+                  isSoundEnabled
+                    ? 'cw-soft-blue cw-text-primary'
+                    : 'text-slate-500 bg-slate-100 dark:bg-slate-800'
+                }`}
+              >
+                {isSoundEnabled ? (
+                  <>
+                    <Volume2 className="w-4 h-4 text-blue-500" />
+                    <span>Đang bật âm thanh</span>
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="w-4 h-4 text-slate-400" />
+                    <span>Đã tắt âm thanh</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-semibold cw-text-main block">
+                  Nhạc chuông cuộc gọi đến (Piano)
+                </span>
+                <span className="text-[11px] cw-text-secondary">
+                  Giai điệu Piano lãng mạn, lặp mượt khi có cuộc gọi đến
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!isSoundEnabled || !isRingtoneEnabled}
+                  onClick={() => {
+                    if (isPreviewingRingtone) {
+                      soundService.stopCallRingtones();
+                      setIsPreviewingRingtone(false);
+                    } else {
+                      soundService.playIncomingRingtone();
+                      setIsPreviewingRingtone(true);
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl border cw-border cw-surface-secondary hover:bg-blue-500/10 text-xs font-medium cw-text-main transition disabled:opacity-40 cursor-pointer"
+                >
+                  {isPreviewingRingtone ? 'Dừng nghe thử' : 'Nghe thử'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!isSoundEnabled}
+                  onClick={() => {
+                    const nextState = soundService.toggleRingtone();
+                    setIsRingtoneEnabled(nextState);
+                    if (!nextState) setIsPreviewingRingtone(false);
+                  }}
+                  className={`px-3.5 py-2 rounded-xl border cw-border transition text-xs font-medium disabled:opacity-40 cursor-pointer ${
+                    isRingtoneEnabled && isSoundEnabled
+                      ? 'cw-soft-blue cw-text-primary'
+                      : 'text-slate-500 bg-slate-100 dark:bg-slate-800'
+                  }`}
+                >
+                  {isRingtoneEnabled ? 'Đang bật chuông' : 'Đã tắt chuông'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-semibold cw-text-main block">
+                  Âm lượng ({Math.round(soundVolume * 100)}%)
+                </span>
+                <span className="text-[11px] cw-text-secondary">
+                  Điều chỉnh mức âm lượng nhạc chuông và tin nhắn
+                </span>
+              </div>
+              <div className="flex items-center gap-3 w-full sm:w-52">
+                <VolumeX className="w-3.5 h-3.5 cw-text-secondary shrink-0" />
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={soundVolume}
+                  disabled={!isSoundEnabled}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    soundService.setVolume(val);
+                    setSoundVolume(val);
+                  }}
+                  aria-label="Âm lượng thông báo"
+                  className="w-full accent-blue-500 cursor-pointer disabled:opacity-40"
+                />
+                <Volume2 className="w-3.5 h-3.5 cw-text-secondary shrink-0" />
+              </div>
+            </div>
           </div>
 
           {/* Nút hành động */}
