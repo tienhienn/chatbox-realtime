@@ -81,6 +81,25 @@ export default function AdminDashboard() {
     }
   }, [searchParams, activeSection]);
 
+  // Đóng mobile drawer khi nhấn Escape và khóa cuộn nền khi drawer đang mở
+  useEffect(() => {
+    if (!mobileDrawerOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setMobileDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileDrawerOpen]);
+
   // Overview state
   const [overview, setOverview] = useState(null);
   const [loadingOverview, setLoadingOverview] = useState(true);
@@ -580,7 +599,8 @@ export default function AdminDashboard() {
   const turn = overview?.turnStatus;
 
   const renderSidebarContent = (isMobile = false) => (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full overflow-hidden">
+      {/* A. Header cố định phía trên */}
       <div className="h-16 px-4 flex items-center justify-between border-b cw-border shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
@@ -588,7 +608,7 @@ export default function AdminDashboard() {
           </div>
           {(!sidebarCollapsed || isMobile) && (
             <div className="min-w-0">
-              <div className="text-sm font-bold cw-text-main truncate">ChatWeb Admin</div>
+              <div className="text-sm font-bold cw-text-main truncate">ChatWeb Admin Control</div>
               <div className="text-[11px] cw-text-secondary truncate">@{user?.username}</div>
             </div>
           )}
@@ -597,7 +617,8 @@ export default function AdminDashboard() {
           <button
             type="button"
             onClick={() => setMobileDrawerOpen(false)}
-            className="p-1.5 rounded-lg hover:bg-slate-500/10 cw-text-secondary"
+            className="p-1.5 rounded-lg hover:bg-slate-500/10 cw-text-secondary cursor-pointer"
+            aria-label="Đóng menu"
           >
             <X className="w-5 h-5" />
           </button>
@@ -617,7 +638,8 @@ export default function AdminDashboard() {
         )}
       </div>
 
-      <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+      {/* B. Navigation cuộn độc lập khi vượt chiều cao */}
+      <nav className="flex-1 min-h-0 p-3 space-y-1 overflow-y-auto overflow-x-hidden">
         {SIDEBAR_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = activeSection === item.id;
@@ -657,11 +679,11 @@ export default function AdminDashboard() {
     SIDEBAR_ITEMS.find((i) => i.id === activeSection)?.label || 'Tổng quan';
 
   return (
-    <div className="min-h-screen cw-bg-app cw-text-main flex">
+    <div className="h-screen h-[100dvh] w-full overflow-hidden cw-bg-app cw-text-main flex">
       {/* Desktop Fixed Left Sidebar */}
       <aside
-        className={`hidden md:flex flex-col cw-surface border-r cw-border sticky top-0 h-screen shrink-0 transition-all duration-200 ${
-          sidebarCollapsed ? 'w-[72px]' : 'w-64'
+        className={`hidden md:flex flex-col cw-surface border-r cw-border h-full shrink-0 transition-all duration-200 ${
+          sidebarCollapsed ? 'w-[72px]' : 'w-[260px]'
         }`}
       >
         {renderSidebarContent(false)}
@@ -680,9 +702,9 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-20 cw-surface border-b cw-border h-16 px-4 sm:px-6 flex items-center justify-between gap-3 backdrop-blur-md">
+      {/* Main Content Area (cuộn độc lập bên phải) */}
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+        <header className="cw-surface border-b cw-border h-16 px-4 sm:px-6 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -712,7 +734,8 @@ export default function AdminDashboard() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+          <main className="p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
           {feedback && (
             <div
               className={`px-4 py-3 rounded-2xl border flex items-center gap-2.5 text-sm font-medium ${
@@ -1819,7 +1842,8 @@ export default function AdminDashboard() {
               )}
             </div>
           )}
-        </main>
+          </main>
+        </div>
       </div>
 
       {/* Modal cấp quyền nhắn tin liên tục (Trusted Tester) */}
