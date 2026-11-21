@@ -7,23 +7,79 @@ import { env } from '../config/env.js';
 
 const router = express.Router();
 
-// Rate limiter riêng cho Authentication chống brute-force
-const authLimiter = rateLimit({
+function formatRateLimitMessage(retryAfterSeconds) {
+  if (retryAfterSeconds >= 60) {
+    const mins = Math.ceil(retryAfterSeconds / 60);
+    return `Bạn đã thử đăng nhập quá nhiều lần. Vui lòng thử lại sau ${mins} phút.`;
+  }
+  return `Bạn đã thử đăng nhập quá nhiều lần. Vui lòng thử lại sau ${retryAfterSeconds} giây.`;
+}
+
+function buildRateLimitHandler(customMessageFn) {
+  return (req, res, next, options) => {
+    const resetTimeMs = req.rateLimit?.resetTime
+      ? new Date(req.rateLimit.resetTime).getTime()
+      : Date.now() + options.windowMs;
+    const retryAfterSeconds = Math.max(1, Math.ceil((resetTimeMs - Date.now()) / 1000));
+    res.set('Retry-After', String(retryAfterSeconds));
+    return res.status(429).json({
+      success: false,
+      code: 'RATE_LIMITED',
+      retryAfterSeconds,
+      message: customMessageFn(retryAfterSeconds),
+    });
+  };
+}
+
+const shouldSkipRateLimit = () => env.isTest && process.env.TEST_RATE_LIMIT !== 'true';
+
+// 1. Limiter IP rộng cho đăng nhập: chỉ đếm các lần thất bại để tránh khóa nhầm khi dùng chung Wi-Fi
+const loginIpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 30,
+  max: () => Number(process.env.LOGIN_IP_MAX_FAILURES || 100),
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: () => env.isTest && process.env.TEST_RATE_LIMIT !== 'true',
-  message: {
-    success: false,
-    message: 'Bạn đã thực hiện quá nhiều yêu cầu xác thực. Vui lòng thử lại sau 15 phút.',
-  },
+  keyGenerator: (req) => req.ip,
+  skip: shouldSkipRateLimit,
+  handler: buildRateLimitHandler(formatRateLimitMessage),
 });
 
-router.post('/register', authLimiter, validateRegister, register);
-router.post('/login', authLimiter, validateLogin, login);
+// 2. Limiter chặt theo (IP + định danh đăng nhập): chống brute-force từng tài khoản (kể cả Admin, không miễn trừ)
+const loginAccountIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => Number(process.env.LOGIN_ACCOUNT_MAX_FAILURES || 10),
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => {
+    const identifier = String(req.body?.login || '').trim().toLowerCase().slice(0, 100);
+    return `${req.ip}:${identifier || 'anonymous'}`;
+  },
+  skip: shouldSkipRateLimit,
+  handler: buildRateLimitHandler(formatRateLimitMessage),
+});
+
+// 3. Limiter riêng cho đăng ký tài khoản
+const registerLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => Number(process.env.REGISTER_IP_MAX || 20),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.ip,
+  skip: shouldSkipRateLimit,
+  handler: buildRateLimitHandler(
+    (sec) =>
+      `Bạn đã gửi quá nhiều yêu cầu đăng ký. Vui lòng thử lại sau ${Math.max(
+        1,
+        Math.ceil(sec / 60)
+      )} phút.`
+  ),
+});
+
+router.post('/register', registerLimiter, validateRegister, register);
+router.post('/login', loginIpLimiter, loginAccountIpLimiter, validateLogin, login);
 router.post('/logout', logout);
 router.get('/me', protect, getMe);
 
 export default router;
-
