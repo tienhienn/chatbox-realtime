@@ -7,7 +7,7 @@ const router = express.Router();
 
 router.use(protect);
 
-// Giới hạn tần suất xin ICE/TURN credentials theo user để chống spam lạm dụng TURN
+// Giới hạn tần suất xin/gia hạn ICE/TURN credentials theo user để chống spam lạm dụng TURN
 const iceServersLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 30,
@@ -22,5 +22,6 @@ const iceServersLimiter = rateLimit({
 });
 
 router.get('/ice-servers', iceServersLimiter, getIceServers);
+router.post('/ice-servers/refresh', iceServersLimiter, getIceServers);
 
 export default router;

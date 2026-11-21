@@ -53,6 +53,60 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    role: {
+      type: String,
+      enum: ['user', 'admin'],
+      default: 'user',
+      index: true,
+    },
+    accountStatus: {
+      type: String,
+      enum: ['active', 'suspended'],
+      default: 'active',
+      index: true,
+    },
+    suspendedReason: {
+      type: String,
+      default: '',
+      maxlength: 300,
+    },
+    suspendedAt: {
+      type: Date,
+      default: null,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    callPermission: {
+      type: String,
+      enum: ['blocked', 'limited', 'allowed'],
+      default: 'limited',
+    },
+    voiceCallEnabled: {
+      type: Boolean,
+      default: true,
+    },
+    videoCallEnabled: {
+      type: Boolean,
+      default: true,
+    },
+    maxCallMinutes: {
+      type: Number,
+      default: 5,
+      min: 0,
+      max: 1440,
+    },
+    dailyCallMinutes: {
+      type: Number,
+      default: 15,
+      min: 0,
+      max: 1440,
+    },
+    dailyCallUsage: {
+      dateKey: { type: String, default: '' },
+      usedSeconds: { type: Number, default: 0, min: 0 },
+    },
     blockedUsers: [
       {
         type: mongoose.Schema.Types.ObjectId,

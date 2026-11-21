@@ -70,6 +70,16 @@ export const login = async (req, res, next) => {
       });
     }
 
+    if (user.accountStatus === 'suspended') {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_SUSPENDED',
+        message: user.suspendedReason
+          ? `Tài khoản của bạn đã bị khóa: ${user.suspendedReason}`
+          : 'Tài khoản của bạn đã bị khóa bởi quản trị viên.',
+      });
+    }
+
     // Cập nhật lastSeen
     user.lastSeen = new Date();
     await user.save({ validateBeforeSave: false });

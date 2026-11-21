@@ -1,0 +1,49 @@
+import api from './api';
+
+export const adminService = {
+  async getOverview() {
+    const res = await api.get('/admin/overview');
+    return res.data;
+  },
+
+  async getUsers(params = {}) {
+    const query = new URLSearchParams();
+    if (params.search) query.set('search', params.search);
+    if (params.status) query.set('status', params.status);
+    if (params.callPermission) query.set('callPermission', params.callPermission);
+    if (params.page) query.set('page', String(params.page));
+    if (params.limit) query.set('limit', String(params.limit));
+    const res = await api.get(`/admin/users?${query.toString()}`);
+    return res.data;
+  },
+
+  async updateUserStatus(userId, accountStatus, reason = '') {
+    const res = await api.patch(`/admin/users/${userId}/status`, { accountStatus, reason });
+    return res.data;
+  },
+
+  async updateUserCallPolicy(userId, policy) {
+    const res = await api.patch(`/admin/users/${userId}/call-policy`, policy);
+    return res.data;
+  },
+
+  async getActiveCalls() {
+    const res = await api.get('/admin/calls/active');
+    return res.data;
+  },
+
+  async terminateCall(callId, reason = '') {
+    const res = await api.post(`/admin/calls/${callId}/terminate`, { reason });
+    return res.data;
+  },
+
+  async updateSystemSettings(settings) {
+    const res = await api.patch('/admin/system/settings', settings);
+    return res.data;
+  },
+
+  async getAuditLogs(page = 1, limit = 20) {
+    const res = await api.get(`/admin/audit-logs?page=${page}&limit=${limit}`);
+    return res.data;
+  },
+};

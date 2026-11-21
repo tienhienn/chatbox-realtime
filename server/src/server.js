@@ -18,6 +18,7 @@ import messageRoutes from './routes/message.routes.js';
 import uploadRoutes from './routes/upload.routes.js';
 import friendRoutes from './routes/friend.routes.js';
 import webrtcRoutes from './routes/webrtc.routes.js';
+import adminRoutes from './routes/admin.routes.js';
 import { protectUploadedFiles } from './middleware/upload.js';
 import { setupSocketIO } from './socket/socketHandler.js';
 
@@ -147,6 +148,7 @@ app.use('/api/messages', messageRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/friends', friendRoutes);
 app.use('/api/webrtc', webrtcRoutes);
+app.use('/api/admin', adminRoutes);
 
 // 7. Khởi tạo Socket.IO Handlers & Middleware xác thực
 setupSocketIO(io);

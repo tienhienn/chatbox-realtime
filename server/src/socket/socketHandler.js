@@ -3,9 +3,16 @@ import { env } from '../config/env.js';
 import { User } from '../models/User.js';
 import { Conversation } from '../models/Conversation.js';
 import { Message, normalizeAttachments } from '../models/Message.js';
+import { CallSession } from '../models/CallSession.js';
 import { areFriends } from '../models/Friendship.js';
 import { isValidObjectId } from '../middleware/validate.js';
 import { checkBlockBetweenUsers } from '../controllers/user.controller.js';
+import {
+  getSystemSettings,
+  evaluatePairCallEligibility,
+  recordCallUsageSeconds,
+  revokeSessionTurnCredentials,
+} from '../services/callPolicy.service.js';
 
 const ALLOWED_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡'];
 const CALL_RING_TIMEOUT_MS = env.getCallRingTimeoutMs();
@@ -47,6 +54,172 @@ function cleanupCallSession(callId) {
     userActiveCall.delete(session.calleeId);
   }
   return session;
+}
+
+export function getOnlineUsersCount() {
+  return onlineUsers.size;
+}
+
+/**
+ * Cập nhật CallSession trong MongoDB, cộng dồn thời lượng vào hạn mức ngày của 2 bên
+ * và thu hồi TURN credentials riêng của phiên gọi này.
+ */
+async function finalizeCallPersistence({
+  session,
+  dbStatus = 'ended',
+  endedAtMs = Date.now(),
+  reason = '',
+  terminatedBy = null,
+}) {
+  if (!session || !session.callId) return null;
+
+  const connectionStartMs = session.connectedAt || session.answeredAt || null;
+  let durationSeconds = 0;
+  if (
+    connectionStartMs &&
+    endedAtMs >= connectionStartMs &&
+    ['ended', 'timeout_limit', 'terminated_by_admin'].includes(dbStatus)
+  ) {
+    durationSeconds = Math.max(0, Math.floor((endedAtMs - connectionStartMs) / 1000));
+  }
+
+  try {
+    const updatedDoc = await CallSession.findOneAndUpdate(
+      {
+        callId: session.callId,
+        status: { $in: ['ringing', 'connected'] },
+      },
+      {
+        $set: {
+          status: dbStatus,
+          endedAt: new Date(endedAtMs),
+          durationSeconds,
+          endReason: reason || '',
+          terminatedBy: terminatedBy || null,
+        },
+      },
+      { new: true }
+    );
+
+    if (updatedDoc) {
+      if (durationSeconds > 0) {
+        await Promise.all([
+          recordCallUsageSeconds(updatedDoc.callerId, durationSeconds),
+          recordCallUsageSeconds(updatedDoc.calleeId, durationSeconds),
+        ]);
+      }
+      await revokeSessionTurnCredentials(updatedDoc);
+    }
+
+    return updatedDoc;
+  } catch (err) {
+    console.error('[CallSession Persistence Error]', err?.message);
+    return null;
+  }
+}
+
+/**
+ * Kết thúc cưỡng bức một cuộc gọi đang diễn ra (hết giờ, admin ngắt, hoặc khóa tài khoản)
+ */
+export async function terminateCallSessionUnified({
+  io,
+  callId,
+  dbStatus = 'terminated_by_admin',
+  reason = 'Cuộc gọi đã bị kết thúc bởi hệ thống.',
+  code = 'CALL_TERMINATED',
+  terminatedBy = null,
+}) {
+  const endedAtMs = Date.now();
+  let session = cleanupCallSession(callId);
+
+  if (!session) {
+    const dbDoc = await CallSession.findOne({ callId });
+    if (!dbDoc || !['ringing', 'connected'].includes(dbDoc.status)) {
+      return null;
+    }
+    session = {
+      callId: dbDoc.callId,
+      conversationId: dbDoc.conversationId.toString(),
+      callerId: dbDoc.callerId.toString(),
+      calleeId: dbDoc.calleeId.toString(),
+      callType: dbDoc.callType,
+      status: dbDoc.status,
+      createdAt: dbDoc.startedAt ? dbDoc.startedAt.getTime() : endedAtMs,
+      answeredAt: dbDoc.answeredAt ? dbDoc.answeredAt.getTime() : null,
+      connectedAt: dbDoc.connectedAt ? dbDoc.connectedAt.getTime() : null,
+    };
+  }
+
+  const wasConnected =
+    session.status === 'connected' || Boolean(session.answeredAt) || Boolean(session.connectedAt);
+
+  if (io) {
+    io.to(`user:${session.callerId}`)
+      .to(`user:${session.calleeId}`)
+      .emit('call:ended', {
+        callId: session.callId,
+        conversationId: session.conversationId,
+        endedBy: terminatedBy ? String(terminatedBy) : null,
+        reason,
+        code,
+      });
+  }
+
+  const historyStatus = wasConnected ? 'completed' : 'cancelled';
+  await finalizeCallPersistence({
+    session,
+    dbStatus,
+    endedAtMs,
+    reason,
+    terminatedBy,
+  });
+  await recordCallHistoryMessage({
+    session,
+    status: historyStatus,
+    endedAtMs,
+    io,
+  });
+
+  return session;
+}
+
+/**
+ * Ngắt kết nối toàn bộ phiên của tài khoản bị khóa và kết thúc cuộc gọi đang chạy (nếu có)
+ */
+export async function forceDisconnectUser(io, targetUserId, reason = 'Tài khoản đã bị khóa.') {
+  if (!io || !targetUserId) return;
+  const uidStr = targetUserId.toString();
+
+  // 1. Kết thúc mọi cuộc gọi đang diễn ra của tài khoản này
+  const activeCallDocs = await CallSession.find({
+    status: { $in: ['ringing', 'connected'] },
+    $or: [{ callerId: uidStr }, { calleeId: uidStr }],
+  }).select('callId');
+
+  const inMemoryCallId = userActiveCall.get(uidStr);
+  const callIds = new Set(activeCallDocs.map((d) => d.callId));
+  if (inMemoryCallId) callIds.add(inMemoryCallId);
+
+  for (const cId of callIds) {
+    await terminateCallSessionUnified({
+      io,
+      callId: cId,
+      dbStatus: 'terminated_by_admin',
+      reason: 'Cuộc gọi đã kết thúc do tài khoản bị khóa.',
+      code: 'ACCOUNT_SUSPENDED',
+    });
+  }
+
+  // 2. Phát thông báo khóa tài khoản và ngắt toàn bộ socket của user
+  io.to(`user:${uidStr}`).emit('account:suspended', {
+    message: reason,
+  });
+
+  setTimeout(() => {
+    try {
+      io.in(`user:${uidStr}`).disconnectSockets(true);
+    } catch (_) {}
+  }, 150);
 }
 
 const finalizedCalls = new Set();
@@ -213,6 +386,54 @@ function parseCookies(cookieHeader) {
  * Cấu hình Socket.IO Server và các sự kiện Real-time
  */
 export function setupSocketIO(io) {
+  // Bộ quét định kỳ (Server-clock authoritative): tự động ngắt cuộc gọi hết thời gian hoặc treo sau restart
+  const callSweeperTimer = setInterval(async () => {
+    try {
+      const now = new Date();
+      // 1. Ngắt các cuộc gọi đã kết nối nhưng vượt quá expiresAt
+      const expiredCalls = await CallSession.find({
+        status: 'connected',
+        expiresAt: { $lte: now },
+      })
+        .select('callId')
+        .lean();
+
+      for (const doc of expiredCalls) {
+        await terminateCallSessionUnified({
+          io,
+          callId: doc.callId,
+          dbStatus: 'timeout_limit',
+          reason: 'Cuộc gọi đã kết thúc do hết thời gian tối đa cho phép.',
+          code: 'CALL_TIME_LIMIT_REACHED',
+        });
+      }
+
+      // 2. Dọn các cuộc gọi ringing bị treo quá lâu (ví dụ sau khi server khởi động lại)
+      const staleRingingCutoff = new Date(now.getTime() - (CALL_RING_TIMEOUT_MS + 10000));
+      const staleRingingCalls = await CallSession.find({
+        status: 'ringing',
+        startedAt: { $lte: staleRingingCutoff },
+      })
+        .select('callId')
+        .lean();
+
+      for (const doc of staleRingingCalls) {
+        await terminateCallSessionUnified({
+          io,
+          callId: doc.callId,
+          dbStatus: 'missed',
+          reason: 'Cuộc gọi nhỡ hoặc hết thời gian chờ.',
+          code: 'CALL_TIMEOUT',
+        });
+      }
+    } catch (_) {
+      // Bỏ qua nếu DB chưa sẵn sàng trong lúc tắt/khởi động
+    }
+  }, 3000);
+  if (typeof callSweeperTimer.unref === 'function') {
+    callSweeperTimer.unref();
+  }
+
   // 1. Socket Authentication Middleware
   io.use(async (socket, next) => {
     try {
@@ -253,6 +474,16 @@ export function setupSocketIO(io) {
           `[Socket.IO Auth Warning] Handshake từ chối (Socket: ${socket.id}): Người dùng với ID "${decoded.id}" không tồn tại`
         );
         return next(new Error('Authentication error: Người dùng không tồn tại'));
+      }
+
+      const currentVersion = user.tokenVersion || 0;
+      const tokenVersion = typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0;
+      if (tokenVersion !== currentVersion) {
+        return next(new Error('Authentication error: Phiên đăng nhập đã bị vô hiệu hóa'));
+      }
+
+      if (user.accountStatus === 'suspended') {
+        return next(new Error('Authentication error: Tài khoản của bạn đã bị khóa'));
       }
 
       // Gắn user đã được xác thực an toàn vào socket instance
@@ -1087,10 +1318,90 @@ export function setupSocketIO(io) {
           return;
         }
 
+        // Kiểm tra phân quyền gọi, hạn mức ngày, giới hạn đồng thời & chống spam qua MongoDB
+        const [freshCaller, freshCallee, systemSettings] = await Promise.all([
+          User.findById(callerIdStr),
+          User.findById(calleeIdStr),
+          getSystemSettings(),
+        ]);
+
+        const eligibility = evaluatePairCallEligibility(
+          freshCaller,
+          freshCallee,
+          validCallType,
+          systemSettings
+        );
+        if (!eligibility.allowed) {
+          const err = {
+            success: false,
+            code: eligibility.code,
+            error: eligibility.reason,
+            resetAt: eligibility.resetAt || null,
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        // Kiểm tra CallSession đang chạy trong MongoDB (chống vượt giới hạn nhiều tab/thiết bị hoặc sau restart)
+        const existingDbCall = await CallSession.findOne({
+          status: { $in: ['ringing', 'connected'] },
+          $or: [
+            { callerId: callerIdStr },
+            { calleeId: callerIdStr },
+            { callerId: calleeIdStr },
+            { calleeId: calleeIdStr },
+          ],
+        }).select('callerId calleeId');
+
+        if (existingDbCall) {
+          const isCallerBusy =
+            existingDbCall.callerId.toString() === callerIdStr ||
+            existingDbCall.calleeId.toString() === callerIdStr;
+          const err = {
+            success: false,
+            code: isCallerBusy ? 'ALREADY_IN_CALL' : 'BUSY',
+            error: isCallerBusy
+              ? 'Bạn đang trong một cuộc gọi khác.'
+              : 'Người nhận đang bận trong một cuộc gọi khác.',
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
+        // Chống spam khởi tạo cuộc gọi (mặc định tối đa 5 lần trong 10 phút)
+        const rateCount = Math.max(1, Number(systemSettings?.callInitRateLimitCount) || 5);
+        const rateWindowMin = Math.max(1, Number(systemSettings?.callInitRateLimitWindowMinutes) || 10);
+        const windowStart = new Date(Date.now() - rateWindowMin * 60 * 1000);
+        const recentCallCount = await CallSession.countDocuments({
+          callerId: callerIdStr,
+          startedAt: { $gte: windowStart },
+        });
+        if (recentCallCount >= rateCount) {
+          const err = {
+            success: false,
+            code: 'CALL_RATE_LIMITED',
+            error: `Bạn đã khởi tạo cuộc gọi quá ${rateCount} lần trong ${rateWindowMin} phút. Vui lòng thử lại sau.`,
+          };
+          if (typeof callback === 'function') callback(err);
+          return;
+        }
+
         const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
         const isConversationMutedForCallee = (conversation.mutedBy || []).some(
           (id) => id.toString() === calleeIdStr
         );
+        const maxAllowedSeconds = eligibility.maxAllowedSeconds;
+
+        await CallSession.create({
+          callId,
+          conversationId,
+          callerId: callerIdStr,
+          calleeId: calleeIdStr,
+          callType: validCallType,
+          status: 'ringing',
+          startedAt: new Date(),
+          maxAllowedSeconds,
+        });
 
           const timeoutTimer = setTimeout(async () => {
             const timedOutSession = cleanupCallSession(callId);
@@ -1104,6 +1415,12 @@ export function setupSocketIO(io) {
                 callId,
                 conversationId,
                 reason: 'Cuộc gọi nhỡ.',
+              });
+              await finalizeCallPersistence({
+                session: timedOutSession,
+                dbStatus: 'missed',
+                endedAtMs: Date.now(),
+                reason: 'Người nhận không phản hồi cuộc gọi.',
               });
               await recordCallHistoryMessage({
                 session: timedOutSession,
@@ -1123,6 +1440,8 @@ export function setupSocketIO(io) {
             callType: validCallType,
             status: 'ringing',
             createdAt: Date.now(),
+            maxAllowedSeconds,
+            expiresAt: null,
             timeoutTimer,
           };
 
@@ -1135,6 +1454,7 @@ export function setupSocketIO(io) {
             callId,
             conversationId: conversationId.toString(),
             callType: validCallType,
+            maxAllowedSeconds,
             isMutedConversation: isConversationMutedForCallee,
             caller: {
               _id: socket.user._id,
@@ -1152,6 +1472,7 @@ export function setupSocketIO(io) {
               conversationId: conversationId.toString(),
               callType: validCallType,
               status: 'ringing',
+              maxAllowedSeconds,
             });
           }
         } catch (error) {
@@ -1163,10 +1484,34 @@ export function setupSocketIO(io) {
       });
 
     // 2. Chấp nhận cuộc gọi (call:accept)
-    socket.on('call:accept', (payload, callback) => {
+    socket.on('call:accept', async (payload, callback) => {
       try {
         const { callId, answer } = payload || {};
-        const session = activeCalls.get(callId);
+        let session = activeCalls.get(callId);
+
+        // Hỗ trợ khôi phục session từ MongoDB nếu server vừa restart
+        if (!session && callId) {
+          const dbDoc = await CallSession.findOne({ callId, status: 'ringing' });
+          if (dbDoc) {
+            session = {
+              callId: dbDoc.callId,
+              conversationId: dbDoc.conversationId.toString(),
+              callerId: dbDoc.callerId.toString(),
+              calleeId: dbDoc.calleeId.toString(),
+              callerSocketId: null,
+              calleeSocketId: null,
+              callType: dbDoc.callType,
+              status: 'ringing',
+              createdAt: dbDoc.startedAt ? dbDoc.startedAt.getTime() : Date.now(),
+              maxAllowedSeconds: dbDoc.maxAllowedSeconds || 300,
+              expiresAt: null,
+              timeoutTimer: null,
+            };
+            activeCalls.set(callId, session);
+            userActiveCall.set(session.callerId, callId);
+            userActiveCall.set(session.calleeId, callId);
+          }
+        }
 
         if (!session || session.isFinalized || finalizedCalls.has(callId)) {
           const err = { success: false, error: 'Phiên cuộc gọi không tồn tại hoặc đã kết thúc.' };
@@ -1186,22 +1531,69 @@ export function setupSocketIO(io) {
           return;
         }
 
+        // Xác thực lại quyền gọi của cả 2 bên ngay thời điểm bắt máy
+        const [freshCaller, freshCallee, systemSettings] = await Promise.all([
+          User.findById(session.callerId),
+          User.findById(session.calleeId),
+          getSystemSettings(),
+        ]);
+
+        const eligibility = evaluatePairCallEligibility(
+          freshCaller,
+          freshCallee,
+          session.callType,
+          systemSettings
+        );
+        if (!eligibility.allowed) {
+          await terminateCallSessionUnified({
+            io,
+            callId,
+            dbStatus: 'terminated_by_admin',
+            reason: eligibility.reason,
+            code: eligibility.code,
+          });
+          if (typeof callback === 'function') {
+            callback({ success: false, code: eligibility.code, error: eligibility.reason });
+          }
+          return;
+        }
+
         if (session.timeoutTimer) {
           clearTimeout(session.timeoutTimer);
           session.timeoutTimer = null;
         }
 
         const nowMs = Date.now();
+        const maxAllowedSeconds = eligibility.maxAllowedSeconds;
+        const expiresAtMs = nowMs + maxAllowedSeconds * 1000;
+
         session.status = 'connected';
         session.calleeSocketId = socket.id;
         session.answeredAt = nowMs;
         session.connectedAt = nowMs;
+        session.maxAllowedSeconds = maxAllowedSeconds;
+        session.expiresAt = expiresAtMs;
+
+        await CallSession.findOneAndUpdate(
+          { callId, status: 'ringing' },
+          {
+            $set: {
+              status: 'connected',
+              answeredAt: new Date(nowMs),
+              connectedAt: new Date(nowMs),
+              maxAllowedSeconds,
+              expiresAt: new Date(expiresAtMs),
+            },
+          }
+        );
 
         io.to(`user:${session.callerId}`).emit('call:accepted', {
           callId,
           conversationId: session.conversationId,
           calleeId: userId,
           answer: answer || null,
+          maxAllowedSeconds,
+          expiresAt: expiresAtMs,
         });
 
         // Thông báo cho các tab khác của người nhận để ẩn popup đổ chuông
@@ -1210,7 +1602,13 @@ export function setupSocketIO(io) {
         });
 
         if (typeof callback === 'function') {
-          callback({ success: true, callId, status: 'connected' });
+          callback({
+            success: true,
+            callId,
+            status: 'connected',
+            maxAllowedSeconds,
+            expiresAt: expiresAtMs,
+          });
         }
       } catch (error) {
         console.error('[Socket call:accept Error]', error);
@@ -1282,6 +1680,12 @@ export function setupSocketIO(io) {
           .emit('call:rejected', rejectPayload);
 
         const callStatus = userId === session.callerId ? 'cancelled' : 'rejected';
+        await finalizeCallPersistence({
+          session: currentSession || session,
+          dbStatus: callStatus,
+          endedAtMs: Date.now(),
+          reason: rejectPayload.reason,
+        });
         await recordCallHistoryMessage({
           session: currentSession || session,
           status: callStatus,
@@ -1305,6 +1709,7 @@ export function setupSocketIO(io) {
         const { callId, offer } = payload || {};
         const session = activeCalls.get(callId);
         if (!session || session.isFinalized || !offer) return;
+        if (session.expiresAt && Date.now() > session.expiresAt) return;
 
         if (session.callerId !== userId && session.calleeId !== userId) return;
 
@@ -1325,6 +1730,7 @@ export function setupSocketIO(io) {
         const { callId, answer } = payload || {};
         const session = activeCalls.get(callId);
         if (!session || session.isFinalized || !answer) return;
+        if (session.expiresAt && Date.now() > session.expiresAt) return;
 
         if (session.callerId !== userId && session.calleeId !== userId) return;
 
@@ -1345,6 +1751,7 @@ export function setupSocketIO(io) {
         const { callId, candidate } = payload || {};
         const session = activeCalls.get(callId);
         if (!session || session.isFinalized || !candidate) return;
+        if (session.expiresAt && Date.now() > session.expiresAt) return;
 
         if (session.callerId !== userId && session.calleeId !== userId) return;
 
@@ -1419,12 +1826,21 @@ export function setupSocketIO(io) {
           .emit('call:ended', endPayload);
 
         let callStatus = 'completed';
+        let dbStatus = 'ended';
         if (!wasAcceptedOrConnected) {
           callStatus = userId === session.callerId ? 'cancelled' : 'rejected';
+          dbStatus = callStatus;
         } else if (failed === true && !wasWebrtcConnected) {
           callStatus = 'failed';
+          dbStatus = 'failed';
         }
 
+        await finalizeCallPersistence({
+          session: currentSession || session,
+          dbStatus,
+          endedAtMs,
+          reason: endPayload.reason,
+        });
         await recordCallHistoryMessage({
           session: currentSession || session,
           status: callStatus,
@@ -1482,10 +1898,18 @@ export function setupSocketIO(io) {
             .emit('call:ended', disconnectPayload);
 
           let callStatus = 'completed';
+          let dbStatus = 'ended';
           if (!wasConnected) {
             callStatus = userId === session.callerId ? 'cancelled' : 'missed';
+            dbStatus = callStatus;
           }
 
+          await finalizeCallPersistence({
+            session: currentSession || session,
+            dbStatus,
+            endedAtMs,
+            reason: disconnectPayload.reason,
+          });
           await recordCallHistoryMessage({
             session: currentSession || session,
             status: callStatus,
