@@ -23,7 +23,11 @@ export const getCookieOptions = () => {
 };
 
 export const sendTokenCookie = (res, user) => {
-  const token = signToken({ id: user._id, username: user.username });
+  const token = signToken({
+    id: user._id,
+    username: user.username,
+    tokenVersion: user.tokenVersion || 0,
+  });
   res.cookie('token', token, getCookieOptions());
   return token;
 };

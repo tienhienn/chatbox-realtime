@@ -490,9 +490,18 @@ export default function ChatApp() {
       console.warn(`[Socket.IO ChatApp] Lỗi kết nối: ${err?.message || 'Không thể kết nối'}`);
     };
 
+    const handleAccountSuspended = ({ message }) => {
+      cleanupCallSessionState();
+      showToast(message || 'Tài khoản của bạn đã bị khóa bởi quản trị viên.', 'error');
+      setTimeout(() => {
+        logout();
+      }, 800);
+    };
+
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
     socket.on('connect_error', handleConnectError);
+    socket.on('account:suspended', handleAccountSuspended);
 
     if (socket.connected) {
       setSocketStatus('connected');
@@ -503,6 +512,7 @@ export default function ChatApp() {
       socket.off('connect', handleConnect);
       socket.off('disconnect', handleDisconnect);
       socket.off('connect_error', handleConnectError);
+      socket.off('account:suspended', handleAccountSuspended);
     };
   }, []);
 
@@ -2087,11 +2097,27 @@ export default function ChatApp() {
           },
           (ack) => {
             if (!ack?.success) {
-              showToast(ack?.error || 'Không thể bắt đầu cuộc gọi.', 'error');
+              let errMsg = ack?.error || 'Không thể bắt đầu cuộc gọi.';
+              if (ack?.code === 'DAILY_QUOTA_EXCEEDED' && ack?.resetAt) {
+                const resetTime = new Date(ack.resetAt).toLocaleTimeString('vi-VN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+                errMsg = `${errMsg} (Được phép gọi lại lúc ${resetTime})`;
+              }
+              showToast(errMsg, 'error');
               cleanupCallSessionState();
             } else {
               currentCallIdRef.current = ack.callId;
-              setCallState((prev) => (prev ? { ...prev, callId: ack.callId } : null));
+              setCallState((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      callId: ack.callId,
+                      maxAllowedSeconds: ack.maxAllowedSeconds || prev.maxAllowedSeconds || null,
+                    }
+                  : null
+              );
 
               // Phát ngay toàn bộ ICE candidates được tạo ra trong lúc thương lượng ban đầu
               if (pendingLocalIceCandidatesRef.current.length > 0) {
@@ -2167,8 +2193,9 @@ export default function ChatApp() {
           ? {
               audio: true,
               video: {
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
+                width: { ideal: 640, max: 1280 },
+                height: { ideal: 480, max: 720 },
+                frameRate: { ideal: 24, max: 30 },
                 facingMode: 'user',
               },
             }
@@ -2397,6 +2424,7 @@ export default function ChatApp() {
       callType,
       caller,
       offer,
+      maxAllowedSeconds: payloadMaxAllowedSeconds,
     }) => {
       if (callStateRef.current) {
         socket.emit('call:reject', {
@@ -2421,10 +2449,11 @@ export default function ChatApp() {
         remoteVideoOff: incomingType !== 'video',
         iceConnectionState: 'new',
         offer: offer || null,
+        maxAllowedSeconds: payloadMaxAllowedSeconds || null,
       });
     };
 
-    const handleCallAccepted = async ({ callId, answer }) => {
+    const handleCallAccepted = async ({ callId, answer, maxAllowedSeconds, expiresAt }) => {
       if (!currentCallIdRef.current || currentCallIdRef.current !== callId) return;
 
       setCallState((prev) =>
@@ -2433,6 +2462,8 @@ export default function ChatApp() {
             ...prev,
             status: 'connecting',
             connectedAt: prev.connectedAt || Date.now(),
+            maxAllowedSeconds: maxAllowedSeconds || prev.maxAllowedSeconds || null,
+            expiresAt: expiresAt || prev.expiresAt || null,
           }
           : null
       );
@@ -2979,14 +3010,32 @@ export default function ChatApp() {
         prev.map((m) => (m.clientTempId === clientTempId ? { ...m, status: 'failed' } : m))
       );
       setSending(false);
-      const errMsg = err?.response?.data?.message || err?.message;
-      if (errMsg) showToast(errMsg, 'error');
+      const errMsg = err?.response?.data?.message || err?.message || err?.error;
+      const errCode = err?.response?.data?.code || err?.code;
+      if (errCode === 'SPAM_COOLDOWN' || errCode === 'MESSAGE_RESTRICTED' || errCode === 'RATE_LIMIT_DOS') {
+        showToast(errMsg || 'Bạn gửi tin nhắn quá nhanh. Vui lòng đợi trước khi thử lại.', 'warning');
+      } else if (errMsg) {
+        showToast(errMsg, 'error');
+      }
     };
+
+    const NON_RETRYABLE_CODES = new Set([
+      'SPAM_COOLDOWN',
+      'MESSAGE_RESTRICTED',
+      'ACCOUNT_SUSPENDED',
+      'RATE_LIMIT_DOS',
+      'BLOCKED_BY_ME',
+      'BLOCKED_BY_OTHER',
+      'MESSAGE_REQUEST_PENDING',
+      'MESSAGE_REQUEST_REJECTED',
+    ]);
 
     if (socket.connected) {
       socket.emit('message:send', payload, (ack) => {
         if (ack?.success && ack.data) {
           markSuccess(ack.data);
+        } else if (ack?.code && NON_RETRYABLE_CODES.has(ack.code)) {
+          markFailed(ack);
         } else {
           chatService
             .sendMessage(activeConversation._id, payload)
@@ -3656,8 +3705,20 @@ export default function ChatApp() {
           </button>
         </div>
 
-        {/* Nhóm dưới: Âm thanh, Giao diện Sáng/Tối, Hồ sơ, Trạng thái hệ thống, Đăng xuất */}
+        {/* Nhóm dưới: Quản trị, Âm thanh, Giao diện Sáng/Tối, Hồ sơ, Trạng thái hệ thống, Đăng xuất */}
         <div className="flex flex-col items-center gap-2 w-full px-2">
+          {user?.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => navigate('/admin')}
+              aria-label="Trang quản trị Admin"
+              title="Trang quản trị Admin"
+              className="w-11 h-11 rounded-2xl text-blue-600 dark:text-blue-400 hover:bg-blue-500/15 transition flex items-center justify-center cursor-pointer"
+            >
+              <Shield className="w-5 h-5" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleToggleSound}
@@ -4046,6 +4107,18 @@ export default function ChatApp() {
           >
             <UserPlus className="w-5 h-5" />
           </button>
+
+          {user?.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => navigate('/admin')}
+              aria-label="Trang quản trị Admin"
+              title="Trang quản trị Admin"
+              className="p-2.5 rounded-xl text-blue-600 dark:text-blue-400 hover:bg-blue-500/15 transition flex items-center justify-center cursor-pointer"
+            >
+              <Shield className="w-5 h-5" />
+            </button>
+          )}
 
           <button
             type="button"

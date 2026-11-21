@@ -1,19 +1,38 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import ThemeSwitcher from '../components/ThemeSwitcher';
 import { MessageSquare, Lock, User, AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
 
+function formatCooldownVN(seconds) {
+  if (seconds >= 60) {
+    const mins = Math.floor(seconds / 60);
+    const rem = seconds % 60;
+    return rem > 0 ? `${mins} phút ${rem} giây` : `${mins} phút`;
+  }
+  return `${seconds} giây`;
+}
+
 export default function Login() {
   const [formData, setFormData] = useState({ login: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const { login } = useAuth();
   const navigate = useNavigate();
 
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return undefined;
+    const timer = setInterval(() => {
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownSeconds]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting || cooldownSeconds > 0) return;
     setError('');
 
     if (!formData.login.trim() || !formData.password) {
@@ -26,9 +45,22 @@ export default function Login() {
       await login(formData);
       navigate('/');
     } catch (err) {
-      setError(
-        err.response?.data?.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.'
-      );
+      if (err.response?.status === 429) {
+        const retryHeader = parseInt(err.response?.headers?.['retry-after'], 10);
+        const retryBody = Number(err.response?.data?.retryAfterSeconds);
+        const waitSec =
+          Number.isFinite(retryBody) && retryBody > 0
+            ? retryBody
+            : Number.isFinite(retryHeader) && retryHeader > 0
+            ? retryHeader
+            : 60;
+        setCooldownSeconds(waitSec);
+        setError(`Bạn đã thử đăng nhập quá nhiều lần. Vui lòng thử lại sau ${formatCooldownVN(waitSec)}.`);
+      } else {
+        setError(
+          err.response?.data?.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.'
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -56,7 +88,13 @@ export default function Login() {
         {error && (
           <div className="mb-6 p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 flex items-center gap-3 text-rose-600 dark:text-rose-300 text-xs font-medium">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
+            <span>
+              {cooldownSeconds > 0
+                ? `Bạn đã thử đăng nhập quá nhiều lần. Vui lòng thử lại sau ${formatCooldownVN(
+                    cooldownSeconds
+                  )}.`
+                : error}
+            </span>
           </div>
         )}
 
@@ -119,14 +157,16 @@ export default function Login() {
 
           <button
             type="submit"
-            disabled={submitting}
-            className="w-full mt-2 py-3 px-4 rounded-xl cw-btn-primary font-semibold text-sm shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 disabled:opacity-50"
+            disabled={submitting || cooldownSeconds > 0}
+            className="w-full mt-2 py-3 px-4 rounded-xl cw-btn-primary font-semibold text-sm shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {submitting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span>Đang đăng nhập...</span>
               </>
+            ) : cooldownSeconds > 0 ? (
+              <span>Vui lòng đợi ({formatCooldownVN(cooldownSeconds)})</span>
             ) : (
               <span>Đăng nhập</span>
             )}

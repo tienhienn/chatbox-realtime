@@ -1,5 +1,6 @@
 import { User } from '../models/User.js';
 import { sendTokenCookie, clearTokenCookie } from '../utils/token.js';
+import { resolveAutoLockExpiration } from '../services/antiSpam.service.js';
 
 export const register = async (req, res, next) => {
   try {
@@ -67,6 +68,18 @@ export const login = async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: 'Tài khoản hoặc mật khẩu không chính xác.',
+      });
+    }
+
+    await resolveAutoLockExpiration(user);
+
+    if (user.accountStatus === 'suspended') {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_SUSPENDED',
+        message: user.suspendedReason
+          ? `Tài khoản của bạn đã bị khóa: ${user.suspendedReason}`
+          : 'Tài khoản của bạn đã bị khóa bởi quản trị viên.',
       });
     }
 

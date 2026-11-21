@@ -18,6 +18,8 @@ import messageRoutes from './routes/message.routes.js';
 import uploadRoutes from './routes/upload.routes.js';
 import friendRoutes from './routes/friend.routes.js';
 import webrtcRoutes from './routes/webrtc.routes.js';
+import adminRoutes from './routes/admin.routes.js';
+import activityRoutes from './routes/activity.routes.js';
 import { protectUploadedFiles } from './middleware/upload.js';
 import { setupSocketIO } from './socket/socketHandler.js';
 
@@ -67,13 +69,21 @@ app.use(cookieParser());
 // Phục vụ tệp tĩnh tải lên có kiểm tra phân quyền đối với tệp đính kèm riêng tư
 app.use('/uploads', protectUploadedFiles, express.static(env.UPLOAD_DIR));
 
-// Rate limiter chung cho toàn bộ API (bỏ qua khi đang chạy test để không ảnh hưởng bài kiểm thử tải trừ khi bật TEST_RATE_LIMIT)
+// Rate limiter chung cho các API còn lại (tách biệt hoàn toàn khỏi auth, chống spam tin nhắn, activity heartbeat và TURN)
 const generalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 300,
+  max: 600,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: () => env.isTest && process.env.TEST_RATE_LIMIT !== 'true',
+  skip: (req) => {
+    if (env.isTest && process.env.TEST_RATE_LIMIT !== 'true') return true;
+    const p = req.path || '';
+    if (p.startsWith('/auth/')) return true;
+    if (p.startsWith('/activity/')) return true;
+    if (p.startsWith('/webrtc/ice-servers')) return true;
+    if (req.method === 'POST' && /^\/conversations\/[^/]+\/messages$/.test(p)) return true;
+    return false;
+  },
   message: {
     success: false,
     message: 'Quá nhiều yêu cầu từ IP này, vui lòng thử lại sau 15 phút.',
@@ -147,6 +157,8 @@ app.use('/api/messages', messageRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/friends', friendRoutes);
 app.use('/api/webrtc', webrtcRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/activity', activityRoutes);
 
 // 7. Khởi tạo Socket.IO Handlers & Middleware xác thực
 setupSocketIO(io);

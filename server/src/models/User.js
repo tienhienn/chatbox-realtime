@@ -53,6 +53,107 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    role: {
+      type: String,
+      enum: ['user', 'admin'],
+      default: 'user',
+      index: true,
+    },
+    accountStatus: {
+      type: String,
+      enum: ['active', 'suspended'],
+      default: 'active',
+      index: true,
+    },
+    suspendedReason: {
+      type: String,
+      default: '',
+      maxlength: 300,
+    },
+    suspendedAt: {
+      type: Date,
+      default: null,
+    },
+    autoSuspendedUntil: {
+      type: Date,
+      default: null,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    messagingPermission: {
+      type: String,
+      enum: ['normal', 'trusted_tester', 'restricted'],
+      default: 'normal',
+      index: true,
+    },
+    trustedTesterExpiresAt: {
+      type: Date,
+      default: null,
+    },
+    messageRestrictedUntil: {
+      type: Date,
+      default: null,
+      index: true,
+    },
+    spamCooldownUntil: {
+      type: Date,
+      default: null,
+    },
+    spamViolationCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    lastSpamViolationAt: {
+      type: Date,
+      default: null,
+    },
+    spamWarningReason: {
+      type: String,
+      default: '',
+      maxlength: 300,
+    },
+    spamViolationHistory: [
+      {
+        _id: false,
+        level: { type: Number },
+        action: { type: String },
+        reason: { type: String },
+        details: { type: String, default: '' },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
+    callPermission: {
+      type: String,
+      enum: ['blocked', 'limited', 'allowed'],
+      default: 'limited',
+    },
+    voiceCallEnabled: {
+      type: Boolean,
+      default: true,
+    },
+    videoCallEnabled: {
+      type: Boolean,
+      default: true,
+    },
+    maxCallMinutes: {
+      type: Number,
+      default: 5,
+      min: 0,
+      max: 1440,
+    },
+    dailyCallMinutes: {
+      type: Number,
+      default: 15,
+      min: 0,
+      max: 1440,
+    },
+    dailyCallUsage: {
+      dateKey: { type: String, default: '' },
+      usedSeconds: { type: Number, default: 0, min: 0 },
+    },
     blockedUsers: [
       {
         type: mongoose.Schema.Types.ObjectId,

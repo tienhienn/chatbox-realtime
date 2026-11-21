@@ -206,6 +206,12 @@ export default function CallOverlay({
 
   const isVideoCall = callType === 'video';
   const peerName = peerUser?.displayName || peerUser?.username || 'Người dùng';
+  const maxAllowedSeconds = callState?.maxAllowedSeconds || null;
+  const remainingSeconds =
+    status === 'connected' && maxAllowedSeconds
+      ? Math.max(0, maxAllowedSeconds - durationSec)
+      : null;
+  const showExpiryWarning = remainingSeconds !== null && remainingSeconds <= 60;
 
   // Đánh giá trạng thái chất lượng kết nối thực tế
   const isReconnecting =
@@ -402,6 +408,17 @@ export default function CallOverlay({
             )}
             <span>{connectionStatusLabel}</span>
           </span>
+          {remainingSeconds !== null && (
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold backdrop-blur-md border ${
+                showExpiryWarning
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/40 animate-pulse'
+                  : 'bg-white/10 text-white/90 border-white/15'
+              }`}
+            >
+              <span>Còn {formatCallDuration(remainingSeconds)}</span>
+            </span>
+          )}
         </div>
 
         <button
@@ -414,6 +431,13 @@ export default function CallOverlay({
           <Minimize2 className="w-4 h-4" />
         </button>
       </div>
+
+      {/* Cảnh báo 60 giây cuối trước khi hết thời lượng cuộc gọi */}
+      {showExpiryWarning && (
+        <div className="mx-auto mb-2 px-4 py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-100 text-xs font-medium text-center max-w-md">
+          Cảnh báo: Cuộc gọi sẽ tự động kết thúc sau {remainingSeconds} giây nữa do giới hạn thời lượng.
+        </div>
+      )}
 
       {/* Khu vực hiển thị chính (Remote Video Stream hoặc Avatar/Fallback) */}
       <div className="flex-1 flex items-center justify-center relative my-2 sm:my-4 overflow-hidden rounded-3xl bg-slate-900 border border-white/10 shadow-2xl">

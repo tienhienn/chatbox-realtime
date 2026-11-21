@@ -145,11 +145,160 @@ async function runTests() {
     'Client RTCConfiguration hỗ trợ ép relay qua iceTransportPolicy: "relay" phục vụ kiểm thử mạng di động'
   );
 
-  // Dọn dẹp biến môi trường
+  // Dọn dẹp biến môi trường TURN thủ công
   delete process.env.TURN_URLS;
   delete process.env.TURN_SECRET;
   delete process.env.TURN_USERNAME;
   delete process.env.TURN_CREDENTIAL;
+
+  // Test 6: Kiểm tra Cloudflare Realtime TURN API + Cầu chì tự ngắt 900 GB
+  const { _resetCloudflareUsageCache } = await import('../src/controllers/webrtc.controller.js');
+  const origFetch = global.fetch;
+
+  let mockEgressBytes = 50 * 1024 * 1024 * 1024; // 50 GB (dưới ngưỡng 900 GB)
+  let mockCfTurnOk = true;
+
+  global.fetch = async (url, opts) => {
+    const urlStr = String(url);
+    if (urlStr.includes('api.cloudflare.com/client/v4/graphql')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: {
+            viewer: {
+              accounts: [
+                {
+                  turnAnalyticsAdaptiveGroups: [{ sum: { egressBytes: mockEgressBytes } }],
+                },
+              ],
+            },
+          },
+        }),
+      };
+    }
+    if (urlStr.includes('rtc.live.cloudflare.com/v1/turn/keys/')) {
+      if (!mockCfTurnOk) {
+        return { ok: false, status: 500, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({
+          iceServers: [
+            { urls: ['stun:stun.cloudflare.com:3478'] },
+            {
+              urls: [
+                'turn:turn.cloudflare.com:3478?transport=udp',
+                'turns:turn.cloudflare.com:443?transport=tcp',
+              ],
+              username: 'cf_temp_user_123',
+              credential: 'cf_temp_cred_abc',
+            },
+          ],
+        }),
+      };
+    }
+    return origFetch(url, opts);
+  };
+
+  process.env.CLOUDFLARE_TURN_KEY_ID = 'cf_key_test';
+  process.env.CLOUDFLARE_TURN_API_TOKEN = 'cf_token_test';
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'cf_acc_test';
+  process.env.CLOUDFLARE_ANALYTICS_TOKEN = 'cf_analytics_test';
+  process.env.CLOUDFLARE_TURN_MAX_GB = '700';
+  _resetCloudflareUsageCache();
+
+  const cfRes = await request('/webrtc/ice-servers', { headers: authHeaders });
+  assert(
+    cfRes.status === 200 && cfRes.data.hasTurn === true && cfRes.data.provider === 'cloudflare',
+    'Cloudflare TURN trả về hasTurn = true và provider = cloudflare khi dưới ngưỡng 700 GB'
+  );
+  assert(
+    cfRes.data.iceServers.some((s) => s.username === 'cf_temp_user_123'),
+    'Nhận đúng credentials tạm thời từ Cloudflare TURN API'
+  );
+
+  // Mô phỏng chạm ngưỡng 700 GB -> Cầu chì tự ngắt phải kích hoạt
+  mockEgressBytes = 701 * 1024 * 1024 * 1024;
+  _resetCloudflareUsageCache();
+
+  const cfBlockedRes = await request('/webrtc/ice-servers', { headers: authHeaders });
+  assert(
+    cfBlockedRes.status === 200 &&
+      cfBlockedRes.data.hasTurn === false &&
+      cfBlockedRes.data.turnQuotaExceeded === true,
+    'Cầu chì 700 GB tự ngắt TURN khi vượt ngưỡng và fallback về STUN'
+  );
+
+  // Mô phỏng lỗi Cloudflare TURN API -> Fallback về STUN an toàn không crash
+  mockEgressBytes = 10 * 1024 * 1024 * 1024;
+  mockCfTurnOk = false;
+  _resetCloudflareUsageCache();
+
+  const cfFallbackRes = await request('/webrtc/ice-servers', { headers: authHeaders });
+  assert(
+    cfFallbackRes.status === 200 && cfFallbackRes.data.hasTurn === false && cfFallbackRes.data.iceServers.length >= 1,
+    'Fallback an toàn về STUN mặc định khi Cloudflare API gặp lỗi'
+  );
+
+  // Test 7: TURN không cấp credentials khi toàn hệ thống tắt callsEnabled hoặc turnEnabled
+  const { SystemSetting } = await import('../src/models/SystemSetting.js');
+  const prevSetting = await SystemSetting.findOne({ key: 'global' }).lean();
+  await SystemSetting.findOneAndUpdate(
+    { key: 'global' },
+    { $set: { callsEnabled: false, turnEnabled: true } },
+    { upsert: true }
+  );
+  mockEgressBytes = 10 * 1024 * 1024 * 1024;
+  mockCfTurnOk = true;
+  _resetCloudflareUsageCache();
+
+  const sysDisabledRes = await request('/webrtc/ice-servers', { headers: authHeaders });
+  assert(
+    sysDisabledRes.status === 200 &&
+      sysDisabledRes.data.hasTurn === false &&
+      sysDisabledRes.data.turnDisabledReason === 'SYSTEM_CALLS_DISABLED',
+    'Không cấp TURN credentials khi toàn hệ thống tắt gọi điện (callsEnabled=false)'
+  );
+
+  await SystemSetting.findOneAndUpdate(
+    { key: 'global' },
+    { $set: { callsEnabled: true, turnEnabled: false } }
+  );
+  const turnDisabledRes = await request('/webrtc/ice-servers', { headers: authHeaders });
+  assert(
+    turnDisabledRes.status === 200 &&
+      turnDisabledRes.data.hasTurn === false &&
+      turnDisabledRes.data.turnDisabledReason === 'SYSTEM_TURN_DISABLED',
+    'Không cấp TURN credentials khi turnEnabled=false'
+  );
+
+  // Khôi phục SystemSetting
+  if (prevSetting) {
+    await SystemSetting.findOneAndUpdate(
+      { key: 'global' },
+      {
+        $set: {
+          callsEnabled: prevSetting.callsEnabled,
+          turnEnabled: prevSetting.turnEnabled,
+        },
+      }
+    );
+  } else {
+    await SystemSetting.findOneAndUpdate(
+      { key: 'global' },
+      { $set: { callsEnabled: true, turnEnabled: true } }
+    );
+  }
+
+  global.fetch = origFetch;
+  delete process.env.CLOUDFLARE_TURN_KEY_ID;
+  delete process.env.CLOUDFLARE_TURN_API_TOKEN;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
+  delete process.env.CLOUDFLARE_ANALYTICS_TOKEN;
+  delete process.env.CLOUDFLARE_TURN_MAX_GB;
+  _resetCloudflareUsageCache();
 
   if (regRes.data?.user?._id) {
     await User.findByIdAndDelete(regRes.data.user._id);
