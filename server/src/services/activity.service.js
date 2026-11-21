@@ -56,7 +56,14 @@ export async function startOrResumeActivitySession(userId, sessionKey) {
       session.lastHeartbeatAt = now;
       await session.save();
     } else {
-      isNewVisit = true;
+      // Nếu người dùng đã có tab/phiên khác đang hoạt động trong cửa sổ 30 phút -> không đếm trùng visitCount
+      const hasOtherActiveVisit = await UserActivitySession.exists({
+        userId: userIdStr,
+        sessionKey: { $ne: safeKey },
+        isActiveSession: true,
+        lastHeartbeatAt: { $gte: new Date(nowMs - SESSION_RESUME_WINDOW_MS) },
+      });
+
       if (session) {
         // Phiên key cũ đã hết hạn trước đó -> mở phiên mới với cùng key
         session.startedAt = now;
@@ -77,14 +84,17 @@ export async function startOrResumeActivitySession(userId, sessionKey) {
         });
       }
 
-      await UserDailyActivity.findOneAndUpdate(
-        { userId: userIdStr, dateKey: todayKey },
-        {
-          $inc: { visitCount: 1 },
-          $set: { lastVisitAt: now },
-        },
-        { upsert: true, new: true }
-      );
+      if (!hasOtherActiveVisit) {
+        isNewVisit = true;
+        await UserDailyActivity.findOneAndUpdate(
+          { userId: userIdStr, dateKey: todayKey },
+          {
+            $inc: { visitCount: 1 },
+            $set: { lastVisitAt: now },
+          },
+          { upsert: true, new: true }
+        );
+      }
     }
 
     await User.findByIdAndUpdate(userIdStr, { $set: { lastSeen: now } });
@@ -219,6 +229,13 @@ export async function processActivityHeartbeat({
 }
 
 async function startOrResumeActivitySessionInternal(userIdStr, safeKey, now, todayKey) {
+  const hasOtherActiveVisit = await UserActivitySession.exists({
+    userId: userIdStr,
+    sessionKey: { $ne: safeKey },
+    isActiveSession: true,
+    lastHeartbeatAt: { $gte: new Date(now.getTime() - SESSION_RESUME_WINDOW_MS) },
+  });
+
   let session = await UserActivitySession.findOne({ userId: userIdStr, sessionKey: safeKey });
   if (session) {
     session.startedAt = now;
@@ -238,14 +255,16 @@ async function startOrResumeActivitySessionInternal(userIdStr, safeKey, now, tod
       isActiveSession: true,
     });
   }
-  await UserDailyActivity.findOneAndUpdate(
-    { userId: userIdStr, dateKey: todayKey },
-    {
-      $inc: { visitCount: 1 },
-      $set: { lastVisitAt: now },
-    },
-    { upsert: true }
-  );
+  if (!hasOtherActiveVisit) {
+    await UserDailyActivity.findOneAndUpdate(
+      { userId: userIdStr, dateKey: todayKey },
+      {
+        $inc: { visitCount: 1 },
+        $set: { lastVisitAt: now },
+      },
+      { upsert: true }
+    );
+  }
   return session;
 }
 

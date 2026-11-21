@@ -242,6 +242,56 @@ async function runTests() {
     'Fallback an toàn về STUN mặc định khi Cloudflare API gặp lỗi'
   );
 
+  // Test 7: TURN không cấp credentials khi toàn hệ thống tắt callsEnabled hoặc turnEnabled
+  const { SystemSetting } = await import('../src/models/SystemSetting.js');
+  const prevSetting = await SystemSetting.findOne({ key: 'global' }).lean();
+  await SystemSetting.findOneAndUpdate(
+    { key: 'global' },
+    { $set: { callsEnabled: false, turnEnabled: true } },
+    { upsert: true }
+  );
+  mockEgressBytes = 10 * 1024 * 1024 * 1024;
+  mockCfTurnOk = true;
+  _resetCloudflareUsageCache();
+
+  const sysDisabledRes = await request('/webrtc/ice-servers', { headers: authHeaders });
+  assert(
+    sysDisabledRes.status === 200 &&
+      sysDisabledRes.data.hasTurn === false &&
+      sysDisabledRes.data.turnDisabledReason === 'SYSTEM_CALLS_DISABLED',
+    'Không cấp TURN credentials khi toàn hệ thống tắt gọi điện (callsEnabled=false)'
+  );
+
+  await SystemSetting.findOneAndUpdate(
+    { key: 'global' },
+    { $set: { callsEnabled: true, turnEnabled: false } }
+  );
+  const turnDisabledRes = await request('/webrtc/ice-servers', { headers: authHeaders });
+  assert(
+    turnDisabledRes.status === 200 &&
+      turnDisabledRes.data.hasTurn === false &&
+      turnDisabledRes.data.turnDisabledReason === 'SYSTEM_TURN_DISABLED',
+    'Không cấp TURN credentials khi turnEnabled=false'
+  );
+
+  // Khôi phục SystemSetting
+  if (prevSetting) {
+    await SystemSetting.findOneAndUpdate(
+      { key: 'global' },
+      {
+        $set: {
+          callsEnabled: prevSetting.callsEnabled,
+          turnEnabled: prevSetting.turnEnabled,
+        },
+      }
+    );
+  } else {
+    await SystemSetting.findOneAndUpdate(
+      { key: 'global' },
+      { $set: { callsEnabled: true, turnEnabled: true } }
+    );
+  }
+
   global.fetch = origFetch;
   delete process.env.CLOUDFLARE_TURN_KEY_ID;
   delete process.env.CLOUDFLARE_TURN_API_TOKEN;

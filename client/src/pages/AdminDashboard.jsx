@@ -1743,7 +1743,7 @@ export default function AdminDashboard() {
                 </div>
                 <p className="text-[11px] cw-text-secondary">
                   Ngưỡng tự ngắt Cloudflare TURN đang cấu hình qua biến môi trường Render:{' '}
-                  <strong>{turn?.maxGb ?? 700} GB/tháng</strong>.
+                  <strong>{turn?.maxGb ?? 700} GB/tháng</strong> (ngưỡng bảo vệ phía ứng dụng, không phải hard spending cap trên Cloudflare).
                 </p>
               </form>
 

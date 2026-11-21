@@ -83,7 +83,7 @@ async function run() {
 
         app.set('trust proxy', 1);
 
-        // 1. Successful logins > LOGIN_ACCOUNT_MAX_FAILURES do NOT trigger 429
+        // 1. Successful logins > LOGIN_ACCOUNT_MAX_FAILURES do NOT trigger 429 (both normal user & admin)
         for (let i = 0; i < 8; i++) {
             const res = await postJson(
                 baseUrl,
@@ -93,7 +93,16 @@ async function run() {
             );
             assert.equal(res.status, 200, `Expected 200 on successful login #${i + 1}, got ${res.status}`);
         }
-        console.log('PASS 1: Successful logins > 5 times do not trigger 429');
+        for (let i = 0; i < 8; i++) {
+            const res = await postJson(
+                baseUrl,
+                '/api/auth/login',
+                { login: adminTestUser.email, password },
+                { 'X-Forwarded-For': '10.10.1.2' }
+            );
+            assert.equal(res.status, 200, `Expected 200 on successful admin login #${i + 1}, got ${res.status}`);
+        }
+        console.log('PASS 1: Successful logins (normal user & admin) > 5 times do not trigger 429');
 
         // 2 & 7. Wrong password > LOGIN_ACCOUNT_MAX_FAILURES triggers 429 with Retry-After & RATE_LIMITED
         for (let i = 0; i < 5; i++) {
