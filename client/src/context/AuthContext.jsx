@@ -3,6 +3,7 @@ import { authService } from '../services/auth.service';
 import { connectSocket, disconnectSocket, setupSocketLifecycle } from '../services/socket';
 import { setAuthToken, clearAuthToken, getAuthToken } from '../utils/tokenStorage';
 import { clearSecureMediaCache } from '../services/mediaService';
+import { activityTracker } from '../services/activity.service';
 
 const AuthContext = createContext(null);
 
@@ -51,12 +52,14 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  // Tự động kết nối/ngắt kết nối Socket.IO theo trạng thái đăng nhập
+  // Tự động kết nối/ngắt kết nối Socket.IO và theo dõi phiên hoạt động theo trạng thái đăng nhập
   useEffect(() => {
     if (user) {
       connectSocket();
+      activityTracker.start();
     } else {
       disconnectSocket();
+      activityTracker.stop();
     }
   }, [user]);
 

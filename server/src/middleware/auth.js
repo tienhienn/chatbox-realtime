@@ -1,5 +1,6 @@
 import { verifyToken, clearTokenCookie } from '../utils/token.js';
 import { User } from '../models/User.js';
+import { resolveAutoLockExpiration } from '../services/antiSpam.service.js';
 
 export const protect = async (req, res, next) => {
   try {
@@ -46,6 +47,9 @@ export const protect = async (req, res, next) => {
         message: 'Phiên đăng nhập đã bị vô hiệu hóa. Vui lòng đăng nhập lại.',
       });
     }
+
+    // Tự động mở khóa nếu hết hạn tạm khóa tự động (không chạm khóa thủ công)
+    await resolveAutoLockExpiration(user);
 
     // Chặn tài khoản đang bị khóa (suspended)
     if (user.accountStatus === 'suspended') {

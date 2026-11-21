@@ -13,6 +13,10 @@ import {
   recordCallUsageSeconds,
   revokeSessionTurnCredentials,
 } from '../services/callPolicy.service.js';
+import {
+  checkAndRecordMessageSend,
+  resolveAutoLockExpiration,
+} from '../services/antiSpam.service.js';
 
 const ALLOWED_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡'];
 const CALL_RING_TIMEOUT_MS = env.getCallRingTimeoutMs();
@@ -58,6 +62,12 @@ function cleanupCallSession(callId) {
 
 export function getOnlineUsersCount() {
   return onlineUsers.size;
+}
+
+export function isUserOnline(userId) {
+  if (!userId) return false;
+  const set = onlineUsers.get(String(userId));
+  return Boolean(set && set.size > 0);
 }
 
 /**
@@ -482,6 +492,8 @@ export function setupSocketIO(io) {
         return next(new Error('Authentication error: Phiên đăng nhập đã bị vô hiệu hóa'));
       }
 
+      await resolveAutoLockExpiration(user);
+
       if (user.accountStatus === 'suspended') {
         return next(new Error('Authentication error: Tài khoản của bạn đã bị khóa'));
       }
@@ -762,6 +774,27 @@ export function setupSocketIO(io) {
 
         if ((type === 'image' || type === 'file') && (!Array.isArray(attachments) || attachments.length === 0)) {
           const err = { success: false, error: 'Tin nhắn hình ảnh hoặc tệp cần ít nhất một đường dẫn tệp' };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('message:error', err);
+        }
+
+        // Kiểm tra chống spam tin nhắn nguyên tử theo userId
+        const spamCheck = await checkAndRecordMessageSend({
+          userId: socket.user._id,
+          conversationId,
+          content,
+          type,
+          attachments,
+          clientTempId,
+          io,
+        });
+        if (!spamCheck.allowed) {
+          const err = {
+            success: false,
+            code: spamCheck.code,
+            error: spamCheck.message,
+            retryAfterSeconds: spamCheck.retryAfterSeconds ?? null,
+          };
           if (typeof callback === 'function') callback(err);
           return socket.emit('message:error', err);
         }

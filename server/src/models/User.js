@@ -74,10 +74,57 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    autoSuspendedUntil: {
+      type: Date,
+      default: null,
+    },
     tokenVersion: {
       type: Number,
       default: 0,
     },
+    messagingPermission: {
+      type: String,
+      enum: ['normal', 'trusted_tester', 'restricted'],
+      default: 'normal',
+      index: true,
+    },
+    trustedTesterExpiresAt: {
+      type: Date,
+      default: null,
+    },
+    messageRestrictedUntil: {
+      type: Date,
+      default: null,
+      index: true,
+    },
+    spamCooldownUntil: {
+      type: Date,
+      default: null,
+    },
+    spamViolationCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    lastSpamViolationAt: {
+      type: Date,
+      default: null,
+    },
+    spamWarningReason: {
+      type: String,
+      default: '',
+      maxlength: 300,
+    },
+    spamViolationHistory: [
+      {
+        _id: false,
+        level: { type: Number },
+        action: { type: String },
+        reason: { type: String },
+        details: { type: String, default: '' },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
     callPermission: {
       type: String,
       enum: ['blocked', 'limited', 'allowed'],

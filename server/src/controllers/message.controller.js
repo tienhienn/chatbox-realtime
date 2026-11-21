@@ -3,6 +3,7 @@ import { Conversation } from '../models/Conversation.js';
 import { areFriends } from '../models/Friendship.js';
 import { isValidObjectId } from '../middleware/validate.js';
 import { checkBlockBetweenUsers } from './user.controller.js';
+import { checkAndRecordMessageSend } from '../services/antiSpam.service.js';
 
 const ALLOWED_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡'];
 
@@ -250,6 +251,25 @@ export const createMessage = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: 'Tin nhắn loại hình ảnh hoặc tệp cần ít nhất một đường dẫn tệp đính kèm.',
+      });
+    }
+
+    // Kiểm tra chống spam tin nhắn nguyên tử theo userId
+    const spamCheck = await checkAndRecordMessageSend({
+      userId: req.user._id,
+      conversationId,
+      content,
+      type,
+      attachments,
+      clientTempId,
+      io: req.app?.get('io') || null,
+    });
+    if (!spamCheck.allowed) {
+      return res.status(spamCheck.statusCode || 429).json({
+        success: false,
+        code: spamCheck.code,
+        message: spamCheck.message,
+        retryAfterSeconds: spamCheck.retryAfterSeconds ?? null,
       });
     }
 

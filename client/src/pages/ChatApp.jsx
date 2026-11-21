@@ -3010,14 +3010,32 @@ export default function ChatApp() {
         prev.map((m) => (m.clientTempId === clientTempId ? { ...m, status: 'failed' } : m))
       );
       setSending(false);
-      const errMsg = err?.response?.data?.message || err?.message;
-      if (errMsg) showToast(errMsg, 'error');
+      const errMsg = err?.response?.data?.message || err?.message || err?.error;
+      const errCode = err?.response?.data?.code || err?.code;
+      if (errCode === 'SPAM_COOLDOWN' || errCode === 'MESSAGE_RESTRICTED' || errCode === 'RATE_LIMIT_DOS') {
+        showToast(errMsg || 'Bạn gửi tin nhắn quá nhanh. Vui lòng đợi trước khi thử lại.', 'warning');
+      } else if (errMsg) {
+        showToast(errMsg, 'error');
+      }
     };
+
+    const NON_RETRYABLE_CODES = new Set([
+      'SPAM_COOLDOWN',
+      'MESSAGE_RESTRICTED',
+      'ACCOUNT_SUSPENDED',
+      'RATE_LIMIT_DOS',
+      'BLOCKED_BY_ME',
+      'BLOCKED_BY_OTHER',
+      'MESSAGE_REQUEST_PENDING',
+      'MESSAGE_REQUEST_REJECTED',
+    ]);
 
     if (socket.connected) {
       socket.emit('message:send', payload, (ack) => {
         if (ack?.success && ack.data) {
           markSuccess(ack.data);
+        } else if (ack?.code && NON_RETRYABLE_CODES.has(ack.code)) {
+          markFailed(ack);
         } else {
           chatService
             .sendMessage(activeConversation._id, payload)
