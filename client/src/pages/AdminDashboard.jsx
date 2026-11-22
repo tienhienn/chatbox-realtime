@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { adminService } from '../services/admin.service';
+import { socket } from '../services/socket';
 import ThemeSwitcher from '../components/ThemeSwitcher';
+import AdminRealtimeClock from '../components/AdminRealtimeClock';
 import Avatar from '../components/Avatar';
 import { AdminConfirmModal, TrustedTesterModal } from '../components/AdminActionModal';
 import {
@@ -18,7 +20,6 @@ import {
   UserCheck,
   UserX,
   PhoneCall,
-  PhoneOff,
   Clock,
   Activity,
   ArrowLeft,
@@ -47,7 +48,6 @@ import {
 const SIDEBAR_ITEMS = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
   { id: 'users', label: 'Quản lý người dùng', icon: Users },
-  { id: 'calls', label: 'Cuộc gọi đang diễn ra', icon: PhoneCall },
   { id: 'spam', label: 'Chống spam tin nhắn', icon: AlertTriangle },
   { id: 'audit', label: 'Nhật ký thao tác', icon: FileClock },
   { id: 'activity', label: 'Thống kê hoạt động', icon: BarChart3 },
@@ -112,10 +112,6 @@ export default function AdminDashboard() {
   const [statusFilter, setStatusFilter] = useState('');
   const [permFilter, setPermFilter] = useState('');
   const [loadingUsers, setLoadingUsers] = useState(false);
-
-  // Active calls state
-  const [activeCalls, setActiveCalls] = useState([]);
-  const [loadingCalls, setLoadingCalls] = useState(false);
 
   // Spam protection state
   const [spamData, setSpamData] = useState({ flaggedUsers: [], trustedTesters: [], spamSettings: null });
@@ -233,18 +229,6 @@ export default function AdminDashboard() {
     [userSearch, statusFilter, permFilter, showFeedback]
   );
 
-  const fetchActiveCalls = useCallback(async () => {
-    setLoadingCalls(true);
-    try {
-      const data = await adminService.getActiveCalls();
-      if (data.success) setActiveCalls(data.calls);
-    } catch (err) {
-      showFeedback(err.response?.data?.message || 'Không thể tải cuộc gọi đang diễn ra.', 'error');
-    } finally {
-      setLoadingCalls(false);
-    }
-  }, [showFeedback]);
-
   const fetchSpamOverview = useCallback(async () => {
     setLoadingSpam(true);
     try {
@@ -322,7 +306,6 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     if (activeSection === 'users') fetchUsers(1);
-    else if (activeSection === 'calls') fetchActiveCalls();
     else if (activeSection === 'spam') fetchSpamOverview();
     else if (activeSection === 'audit') fetchAuditLogs(1);
     else if (activeSection === 'activity') fetchActivityAnalytics(1);
@@ -333,17 +316,40 @@ export default function AdminDashboard() {
   }, [
     activeSection,
     fetchUsers,
-    fetchActiveCalls,
     fetchSpamOverview,
     fetchAuditLogs,
     fetchActivityAnalytics,
     fetchOverview,
   ]);
 
+  // Tự động cập nhật số liệu lượt truy cập & thời gian hoạt động theo thời gian thực qua Socket.IO (không cần F5)
+  const realtimeRefreshTimerRef = useRef(null);
+  useEffect(() => {
+    const handleActivityUpdated = () => {
+      if (realtimeRefreshTimerRef.current) return;
+      realtimeRefreshTimerRef.current = setTimeout(() => {
+        realtimeRefreshTimerRef.current = null;
+        if (activeSection === 'overview') {
+          fetchOverview();
+        } else if (activeSection === 'activity') {
+          fetchActivityAnalytics(activityPagination.page || 1);
+        }
+      }, 1500);
+    };
+
+    socket.on('admin:activity-updated', handleActivityUpdated);
+    return () => {
+      socket.off('admin:activity-updated', handleActivityUpdated);
+      if (realtimeRefreshTimerRef.current) {
+        clearTimeout(realtimeRefreshTimerRef.current);
+        realtimeRefreshTimerRef.current = null;
+      }
+    };
+  }, [activeSection, activityPagination.page, fetchOverview, fetchActivityAnalytics]);
+
   const refreshCurrentSection = () => {
     fetchOverview();
     if (activeSection === 'users') fetchUsers(usersPagination.page);
-    else if (activeSection === 'calls') fetchActiveCalls();
     else if (activeSection === 'spam') fetchSpamOverview();
     else if (activeSection === 'audit') fetchAuditLogs(auditPagination.page);
     else if (activeSection === 'activity') fetchActivityAnalytics(activityPagination.page);
@@ -455,25 +461,6 @@ export default function AdminDashboard() {
         const data = await adminService.resetUserSpamViolations(targetUser._id, reason);
         showFeedback(data.message);
         fetchSpamOverview();
-        fetchOverview();
-      },
-    });
-  };
-
-  const promptTerminateCall = (call) => {
-    openConfirmModal({
-      title: 'Kết thúc cuộc gọi đang diễn ra',
-      description: `Bạn muốn ngắt ngay cuộc gọi giữa ${
-        call.callerId?.displayName || call.callerId?.username
-      } và ${call.calleeId?.displayName || call.calleeId?.username} và thu hồi TURN credentials?`,
-      confirmLabel: 'Kết thúc ngay',
-      tone: 'danger',
-      requireReason: true,
-      defaultReason: 'Quản trị viên kết thúc cuộc gọi.',
-      onConfirm: async (reason) => {
-        const data = await adminService.terminateCall(call.callId, reason);
-        showFeedback(data.message);
-        fetchActiveCalls();
         fetchOverview();
       },
     });
@@ -717,7 +704,8 @@ export default function AdminDashboard() {
             <h1 className="text-base sm:text-lg font-bold truncate">{currentSectionTitle}</h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <AdminRealtimeClock />
             <button
               type="button"
               onClick={refreshCurrentSection}
@@ -792,13 +780,13 @@ export default function AdminDashboard() {
 
                 <div className="cw-surface border cw-border rounded-2xl p-4">
                   <div className="flex items-center justify-between text-xs cw-text-secondary mb-2">
-                    <span>Cuộc gọi đang diễn ra</span>
+                    <span>Cuộc gọi hôm nay</span>
                     <PhoneCall className="w-4 h-4 text-emerald-500" />
                   </div>
-                  <div className="text-2xl font-bold">{overview?.calls?.activeCount ?? '—'}</div>
+                  <div className="text-2xl font-bold">{overview?.calls?.todayCount ?? '—'}</div>
                   <div className="text-[11px] cw-text-secondary mt-1">
-                    Hôm nay: {overview?.calls?.todayCount ?? 0} cuộc (
-                    {formatReadableDurationVN(overview?.calls?.todayDurationSeconds)})
+                    Thời lượng hôm nay:{' '}
+                    {formatReadableDurationVN(overview?.calls?.todayDurationSeconds)}
                   </div>
                 </div>
 
@@ -1129,53 +1117,6 @@ export default function AdminDashboard() {
                   </button>
                 </div>
               </div>
-            </section>
-          )}
-
-          {/* SECTION 3: CUỘC GỌI ĐANG DIỄN RA */}
-          {activeSection === 'calls' && (
-            <section className="cw-surface border cw-border rounded-2xl p-4 sm:p-5 space-y-3">
-              {loadingCalls ? (
-                <p className="text-center text-sm cw-text-secondary py-8">Đang tải cuộc gọi...</p>
-              ) : activeCalls.length === 0 ? (
-                <p className="text-center text-sm cw-text-secondary py-8">
-                  Hiện không có cuộc gọi nào đang diễn ra.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {activeCalls.map((call) => (
-                    <div
-                      key={call.callId}
-                      className="p-3.5 rounded-xl border cw-border cw-surface-secondary flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="space-y-1">
-                        <div className="text-sm font-semibold flex items-center gap-2">
-                          <span>
-                            {call.callerId?.displayName || call.callerId?.username} →{' '}
-                            {call.calleeId?.displayName || call.calleeId?.username}
-                          </span>
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400">
-                            {call.callType === 'video' ? 'Video' : 'Thoại'} •{' '}
-                            {call.status === 'connected' ? 'Đang nói chuyện' : 'Đang đổ chuông'}
-                          </span>
-                        </div>
-                        <div className="text-xs cw-text-secondary">
-                          Bắt đầu: {formatDateTimeVN(call.startedAt)} • Giới hạn tối đa:{' '}
-                          {formatReadableDurationVN(call.maxAllowedSeconds || 300)}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => promptTerminateCall(call)}
-                        className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 self-start sm:self-center cursor-pointer"
-                      >
-                        <PhoneOff className="w-3.5 h-3.5" />
-                        <span>Kết thúc ngay</span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
             </section>
           )}
 
@@ -1617,69 +1558,150 @@ export default function AdminDashboard() {
 
                 {loadingActivity ? (
                   <p className="text-center text-sm cw-text-secondary py-8">Đang tải thống kê...</p>
+                ) : activityUsers.length === 0 ? (
+                  <p className="text-center text-sm cw-text-secondary py-8">
+                    Không tìm thấy người dùng phù hợp.
+                  </p>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs sm:text-sm border-collapse">
-                      <thead>
-                        <tr className="border-b cw-border cw-text-secondary">
-                          <th className="py-2.5 px-2">Tài khoản</th>
-                          <th className="py-2.5 px-2">Trạng thái</th>
-                          <th className="py-2.5 px-2">Lượt truy cập</th>
-                          <th className="py-2.5 px-2">Thời gian online</th>
-                          <th className="py-2.5 px-2">Hoạt động thực tế</th>
-                          <th className="py-2.5 px-2">Hoạt động gần nhất</th>
-                          <th className="py-2.5 px-2 text-right">Chi tiết</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {activityUsers.map((u) => (
-                          <tr key={u._id} className="border-b cw-border last:border-none">
-                            <td className="py-3 px-2">
-                              <div className="flex items-center gap-2.5">
-                                <Avatar
-                                  src={u.avatarUrl}
-                                  name={u.displayName || u.username}
-                                  size="sm"
-                                  isOnline={u.isOnline}
-                                />
-                                <div>
-                                  <div className="font-semibold">{u.displayName}</div>
-                                  <div className="text-[11px] cw-text-secondary">@{u.username}</div>
+                  <>
+                    {/* Mobile User Cards (< md) - không tràn ngang trên iPhone */}
+                    <div className="md:hidden space-y-3" data-testid="activity-mobile-cards">
+                      {activityUsers.map((u) => (
+                        <div
+                          key={u._id}
+                          className="p-3.5 rounded-2xl border cw-border cw-surface-secondary space-y-3"
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Avatar
+                                src={u.avatarUrl}
+                                name={u.displayName || u.username}
+                                size="sm"
+                                isOnline={u.isOnline}
+                              />
+                              <div className="min-w-0">
+                                <div className="font-semibold text-sm cw-text-main truncate">
+                                  {u.displayName}
+                                </div>
+                                <div className="text-xs cw-text-secondary truncate">
+                                  @{u.username}
                                 </div>
                               </div>
-                            </td>
-                            <td className="py-3 px-2">
-                              {u.isOnline ? (
-                                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                                  Đang online
-                                </span>
-                              ) : (
-                                <span className="text-xs cw-text-secondary">Ngoại tuyến</span>
-                              )}
-                            </td>
-                            <td className="py-3 px-2 font-semibold">{u.visitCount} lượt</td>
-                            <td className="py-3 px-2">{formatReadableDurationVN(u.onlineSeconds)}</td>
-                            <td className="py-3 px-2 font-semibold text-blue-600 dark:text-blue-400">
-                              {formatReadableDurationVN(u.activeSeconds)}
-                            </td>
-                            <td className="py-3 px-2 text-xs cw-text-secondary">
-                              {formatDateTimeVN(u.lastSeen)}
-                            </td>
-                            <td className="py-3 px-2 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenActivityDetail(u._id)}
-                                className="px-3 py-1.5 rounded-lg border cw-border hover:bg-blue-500/10 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                <span>Chi tiết</span>
-                              </button>
-                            </td>
+                            </div>
+                            <span
+                              className={`shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                                u.isOnline
+                                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                  : 'bg-slate-500/15 cw-text-secondary'
+                              }`}
+                            >
+                              {u.isOnline ? 'Đang online' : 'Ngoại tuyến'}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2.5 text-xs">
+                            <div className="p-2.5 rounded-xl cw-surface border cw-border">
+                              <div className="text-[11px] cw-text-secondary">Lượt truy cập</div>
+                              <div className="font-bold cw-text-main mt-0.5">
+                                {u.visitCount} lượt
+                              </div>
+                            </div>
+                            <div className="p-2.5 rounded-xl cw-surface border cw-border">
+                              <div className="text-[11px] cw-text-secondary">Thời gian online</div>
+                              <div className="font-semibold cw-text-main mt-0.5">
+                                {formatReadableDurationVN(u.onlineSeconds)}
+                              </div>
+                            </div>
+                            <div className="p-2.5 rounded-xl cw-surface border cw-border">
+                              <div className="text-[11px] cw-text-secondary">Hoạt động thực tế</div>
+                              <div className="font-bold text-blue-600 dark:text-blue-400 mt-0.5">
+                                {formatReadableDurationVN(u.activeSeconds)}
+                              </div>
+                            </div>
+                            <div className="p-2.5 rounded-xl cw-surface border cw-border">
+                              <div className="text-[11px] cw-text-secondary">Hoạt động gần nhất</div>
+                              <div className="font-medium cw-text-main mt-0.5 truncate">
+                                {formatDateTimeVN(u.lastSeen)}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleOpenActivityDetail(u._id)}
+                            className="w-full py-2 px-3 rounded-xl border cw-border cw-surface hover:bg-blue-500/10 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Xem chi tiết</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop Table (>= md) */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left text-xs sm:text-sm border-collapse">
+                        <thead>
+                          <tr className="border-b cw-border cw-text-secondary">
+                            <th className="py-2.5 px-2">Tài khoản</th>
+                            <th className="py-2.5 px-2">Trạng thái</th>
+                            <th className="py-2.5 px-2">Lượt truy cập</th>
+                            <th className="py-2.5 px-2">Thời gian online</th>
+                            <th className="py-2.5 px-2">Hoạt động thực tế</th>
+                            <th className="py-2.5 px-2">Hoạt động gần nhất</th>
+                            <th className="py-2.5 px-2 text-right">Chi tiết</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody>
+                          {activityUsers.map((u) => (
+                            <tr key={u._id} className="border-b cw-border last:border-none">
+                              <td className="py-3 px-2">
+                                <div className="flex items-center gap-2.5">
+                                  <Avatar
+                                    src={u.avatarUrl}
+                                    name={u.displayName || u.username}
+                                    size="sm"
+                                    isOnline={u.isOnline}
+                                  />
+                                  <div>
+                                    <div className="font-semibold">{u.displayName}</div>
+                                    <div className="text-[11px] cw-text-secondary">@{u.username}</div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="py-3 px-2">
+                                {u.isOnline ? (
+                                  <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                                    Đang online
+                                  </span>
+                                ) : (
+                                  <span className="text-xs cw-text-secondary">Ngoại tuyến</span>
+                                )}
+                              </td>
+                              <td className="py-3 px-2 font-semibold">{u.visitCount} lượt</td>
+                              <td className="py-3 px-2">{formatReadableDurationVN(u.onlineSeconds)}</td>
+                              <td className="py-3 px-2 font-semibold text-blue-600 dark:text-blue-400">
+                                {formatReadableDurationVN(u.activeSeconds)}
+                              </td>
+                              <td className="py-3 px-2 text-xs cw-text-secondary">
+                                {formatDateTimeVN(u.lastSeen)}
+                              </td>
+                              <td className="py-3 px-2 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenActivityDetail(u._id)}
+                                  className="px-3 py-1.5 rounded-lg border cw-border hover:bg-blue-500/10 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Chi tiết</span>
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
 
                 <div className="flex items-center justify-between pt-2 text-xs cw-text-secondary">

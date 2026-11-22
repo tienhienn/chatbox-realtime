@@ -520,6 +520,9 @@ export function setupSocketIO(io) {
 
     // Tự động gia nhập room cá nhân theo userId để nhận thông báo riêng
     socket.join(`user:${userId}`);
+    if (socket.user.role === 'admin') {
+      socket.join('admins');
+    }
 
     // Hủy pending disconnect timer nếu user kết nối lại trước khi hết thời gian chờ
     const hadPendingDisconnect = disconnectTimers.has(userId);

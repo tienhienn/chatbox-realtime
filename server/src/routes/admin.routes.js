@@ -5,8 +5,6 @@ import {
   listUsers,
   updateUserStatus,
   updateUserCallPolicy,
-  listActiveCalls,
-  forceTerminateCall,
   updateSystemSettings,
   listAuditLogs,
   getSpamOverview,
@@ -29,8 +27,6 @@ router.patch('/users/:id/status', updateUserStatus);
 router.patch('/users/:id/call-policy', updateUserCallPolicy);
 router.patch('/users/:id/messaging-permission', updateUserMessagingPermission);
 router.post('/users/:id/spam-reset', resetUserSpamViolations);
-router.get('/calls/active', listActiveCalls);
-router.post('/calls/:callId/terminate', forceTerminateCall);
 router.patch('/system/settings', updateSystemSettings);
 router.patch('/system/spam-settings', updateSpamSettings);
 router.get('/spam/overview', getSpamOverview);

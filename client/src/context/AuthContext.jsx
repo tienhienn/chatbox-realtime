@@ -69,6 +69,7 @@ export function AuthProvider({ children }) {
       if (data.token) {
         setAuthToken(data.token);
       }
+      activityTracker.markFreshLogin();
       setUser(data.user);
       connectSocket(data.token);
     }
@@ -81,6 +82,7 @@ export function AuthProvider({ children }) {
       if (data.token) {
         setAuthToken(data.token);
       }
+      activityTracker.markFreshLogin();
       setUser(data.user);
       connectSocket(data.token);
     }
@@ -89,6 +91,7 @@ export function AuthProvider({ children }) {
 
   const logout = async () => {
     try {
+      await activityTracker.endBeforeLogout();
       await authService.logout();
     } finally {
       clearSecureMediaCache();

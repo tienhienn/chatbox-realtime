@@ -32,7 +32,11 @@ async function withActivityLock(userIdStr, fn) {
  * Ghi nhận hoặc khôi phục một phiên truy cập (Visit Session).
  * Refresh trang hoặc chuyển route trong cùng phiên không làm tăng visitCount.
  */
-export async function startOrResumeActivitySession(userId, sessionKey) {
+export async function startOrResumeActivitySession(
+  userId,
+  sessionKey,
+  { isNewLogin = false } = {}
+) {
   const userIdStr = String(userId);
   const safeKey = String(sessionKey || '').trim().slice(0, 120);
   if (!safeKey) {
@@ -47,25 +51,30 @@ export async function startOrResumeActivitySession(userId, sessionKey) {
     let session = await UserActivitySession.findOne({ userId: userIdStr, sessionKey: safeKey });
     let isNewVisit = false;
 
-    if (
+    const canResumeSameKey =
+      !isNewLogin &&
       session &&
       session.isActiveSession &&
-      nowMs - session.lastHeartbeatAt.getTime() <= SESSION_RESUME_WINDOW_MS
-    ) {
-      // Khôi phục phiên cũ (refresh trang / chuyển route)
+      nowMs - session.lastHeartbeatAt.getTime() <= SESSION_RESUME_WINDOW_MS;
+
+    if (canResumeSameKey) {
+      // Khôi phục phiên cũ (refresh trang / chuyển route / bfcache)
       session.lastHeartbeatAt = now;
       await session.save();
     } else {
-      // Nếu người dùng đã có tab/phiên khác đang hoạt động trong cửa sổ 30 phút -> không đếm trùng visitCount
-      const hasOtherActiveVisit = await UserActivitySession.exists({
-        userId: userIdStr,
-        sessionKey: { $ne: safeKey },
-        isActiveSession: true,
-        lastHeartbeatAt: { $gte: new Date(nowMs - SESSION_RESUME_WINDOW_MS) },
-      });
+      // Nếu là đăng nhập mới (isNewLogin) -> luôn tính 1 lượt truy cập mới kể cả < 30 phút.
+      // Nếu không phải đăng nhập mới (mở thêm tab) -> kiểm tra xem đã có tab khác đang hoạt động không.
+      const hasOtherActiveVisit = isNewLogin
+        ? false
+        : await UserActivitySession.exists({
+            userId: userIdStr,
+            sessionKey: { $ne: safeKey },
+            isActiveSession: true,
+            lastHeartbeatAt: { $gte: new Date(nowMs - SESSION_RESUME_WINDOW_MS) },
+          });
 
       if (session) {
-        // Phiên key cũ đã hết hạn trước đó -> mở phiên mới với cùng key
+        // Phiên key cũ đã hết hạn trước đó hoặc đăng nhập mới -> mở phiên mới
         session.startedAt = now;
         session.lastHeartbeatAt = now;
         session.lastOnlineTickAt = now;
