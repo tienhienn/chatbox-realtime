@@ -76,6 +76,25 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  const loginWithGoogle = async (idToken) => {
+    const data = await authService.loginWithGoogle(idToken);
+    if (data.success && data.user) {
+      if (data.token) {
+        setAuthToken(data.token);
+      }
+      activityTracker.markFreshLogin();
+      setUser(data.user);
+      connectSocket(data.token);
+    }
+    return data;
+  };
+
+  const syncUser = (nextUser) => {
+    if (nextUser) {
+      setUser(nextUser);
+    }
+  };
+
   const register = async (formData) => {
     const data = await authService.register(formData);
     if (data.success && data.user) {
@@ -114,9 +133,11 @@ export function AuthProvider({ children }) {
     loading,
     isAuthenticated: !!user,
     login,
+    loginWithGoogle,
     register,
     logout,
     updateProfile,
+    syncUser,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

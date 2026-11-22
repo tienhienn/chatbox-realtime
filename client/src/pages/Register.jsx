@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import ThemeSwitcher from '../components/ThemeSwitcher';
 import ChatWebLogo from '../components/ChatWebLogo';
+import GoogleSignInButton from '../components/GoogleSignInButton';
 import {
   Lock,
   User,
@@ -26,7 +27,8 @@ export default function Register() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const { register } = useAuth();
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
+  const { register, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
@@ -251,7 +253,7 @@ export default function Register() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || googleSubmitting}
             className="w-full mt-2 py-3 px-4 rounded-xl cw-btn-primary font-semibold text-sm shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {submitting ? (
@@ -263,6 +265,41 @@ export default function Register() {
               <span>Đăng ký tài khoản</span>
             )}
           </button>
+
+          {Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID) && (
+            <div className="pt-2 space-y-3">
+              <div className="relative flex items-center justify-center">
+                <div className="w-full border-t cw-border" />
+                <span className="px-3 text-xs cw-text-secondary cw-surface whitespace-nowrap">
+                  Hoặc tiếp tục với
+                </span>
+                <div className="w-full border-t cw-border" />
+              </div>
+
+              <GoogleSignInButton
+                text="continue_with"
+                disabled={submitting || googleSubmitting}
+                loading={googleSubmitting}
+                onError={(msg) => setError(msg)}
+                onCredential={async (idToken) => {
+                  if (googleSubmitting || submitting) return;
+                  setError('');
+                  setGoogleSubmitting(true);
+                  try {
+                    await loginWithGoogle(idToken);
+                    navigate('/');
+                  } catch (err) {
+                    setError(
+                      err.response?.data?.message ||
+                        'Đăng ký bằng Google thất bại. Vui lòng thử lại.'
+                    );
+                  } finally {
+                    setGoogleSubmitting(false);
+                  }
+                }}
+              />
+            </div>
+          )}
         </form>
 
         <div className="mt-6 pt-5 border-t cw-border text-center">

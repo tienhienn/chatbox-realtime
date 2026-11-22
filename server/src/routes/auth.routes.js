@@ -1,6 +1,14 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
-import { register, login, logout, getMe } from '../controllers/auth.controller.js';
+import {
+  register,
+  login,
+  logout,
+  getMe,
+  googleAuth,
+  linkGoogleAccount,
+  unlinkGoogleAccount,
+} from '../controllers/auth.controller.js';
 import { protect } from '../middleware/auth.js';
 import { validateRegister, validateLogin } from '../middleware/validate.js';
 import { env } from '../config/env.js';
@@ -77,8 +85,28 @@ const registerLimiter = rateLimit({
   ),
 });
 
+// 4. Limiter riêng cho Google Authentication (tách khỏi bộ đếm mật khẩu)
+const googleAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => Number(process.env.GOOGLE_AUTH_IP_MAX || 40),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.ip,
+  skip: shouldSkipRateLimit,
+  handler: buildRateLimitHandler(
+    (sec) =>
+      `Bạn đã thử xác thực Google quá nhiều lần. Vui lòng thử lại sau ${Math.max(
+        1,
+        Math.ceil(sec / 60)
+      )} phút.`
+  ),
+});
+
 router.post('/register', registerLimiter, validateRegister, register);
 router.post('/login', loginIpLimiter, loginAccountIpLimiter, validateLogin, login);
+router.post('/google', googleAuthLimiter, googleAuth);
+router.post('/google/link', protect, googleAuthLimiter, linkGoogleAccount);
+router.post('/google/unlink', protect, googleAuthLimiter, unlinkGoogleAccount);
 router.post('/logout', logout);
 router.get('/me', protect, getMe);
 

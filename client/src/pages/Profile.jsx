@@ -1,9 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { authService } from '../services/auth.service';
 import { chatService } from '../services/chat.service';
 import Avatar from '../components/Avatar';
 import ThemeSwitcher from '../components/ThemeSwitcher';
+import GoogleSignInButton from '../components/GoogleSignInButton';
 import { formatFileSize } from '../utils/formatters';
 import { soundService } from '../services/sound.service';
 import {
@@ -20,12 +22,20 @@ import {
   X,
   Volume2,
   VolumeX,
+  ShieldCheck,
+  Link2,
+  Unlink,
 } from 'lucide-react';
 
 export default function Profile() {
-  const { user, updateProfile } = useAuth();
+  const { user, updateProfile, syncUser } = useAuth();
   const navigate = useNavigate();
   const avatarInputRef = useRef(null);
+
+  const [googlePassword, setGooglePassword] = useState('');
+  const [googleActionLoading, setGoogleActionLoading] = useState(false);
+  const [googleStatusMsg, setGoogleStatusMsg] = useState('');
+  const [googleErrorMsg, setGoogleErrorMsg] = useState('');
 
   const [formData, setFormData] = useState({
     displayName: user?.displayName || '',
@@ -510,6 +520,136 @@ export default function Profile() {
             </button>
           </div>
         </form>
+
+        {/* Liên kết & Hủy liên kết tài khoản Google */}
+        <div className="cw-surface border cw-border rounded-3xl p-6 sm:p-8 cw-card-shadow space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl cw-soft-blue cw-text-primary flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold cw-text-main">Liên kết tài khoản Google</h2>
+                <p className="text-xs cw-text-secondary">
+                  Đăng nhập nhanh bằng Google sau khi đã xác thực lại mật khẩu ChatWeb
+                </p>
+              </div>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+                user?.isGoogleLinked
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                  : 'bg-slate-500/15 cw-text-secondary'
+              }`}
+            >
+              {user?.isGoogleLinked ? 'Đã liên kết' : 'Chưa liên kết'}
+            </span>
+          </div>
+
+          {googleErrorMsg && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{googleErrorMsg}</span>
+            </div>
+          )}
+
+          {googleStatusMsg && (
+            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 text-xs flex items-center gap-2">
+              <Check className="w-4 h-4 shrink-0" />
+              <span>{googleStatusMsg}</span>
+            </div>
+          )}
+
+          {user?.isGoogleLinked && !user?.hasPassword ? (
+            <p className="text-xs cw-text-secondary leading-relaxed">
+              Tài khoản này được tạo trực tiếp bằng Google và chưa có mật khẩu cục bộ nên không thể hủy liên kết Google.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold cw-text-main mb-1.5">
+                  Mật khẩu ChatWeb hiện tại (bắt buộc để xác thực)
+                </label>
+                <input
+                  type="password"
+                  value={googlePassword}
+                  onChange={(e) => setGooglePassword(e.target.value)}
+                  placeholder="Nhập mật khẩu hiện tại..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border cw-border cw-surface-secondary text-sm cw-text-main"
+                />
+              </div>
+
+              {user?.isGoogleLinked ? (
+                <button
+                  type="button"
+                  disabled={googleActionLoading}
+                  onClick={async () => {
+                    setGoogleErrorMsg('');
+                    setGoogleStatusMsg('');
+                    if (!googlePassword) {
+                      setGoogleErrorMsg('Vui lòng nhập mật khẩu hiện tại để xác nhận hủy liên kết.');
+                      return;
+                    }
+                    setGoogleActionLoading(true);
+                    try {
+                      const data = await authService.unlinkGoogle({ currentPassword: googlePassword });
+                      if (data.user) syncUser(data.user);
+                      setGooglePassword('');
+                      setGoogleStatusMsg(data.message || 'Đã hủy liên kết Google.');
+                    } catch (err) {
+                      setGoogleErrorMsg(
+                        err.response?.data?.message || 'Không thể hủy liên kết tài khoản Google.'
+                      );
+                    } finally {
+                      setGoogleActionLoading(false);
+                    }
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Unlink className="w-4 h-4" />
+                  <span>{googleActionLoading ? 'Đang xử lý...' : 'Hủy liên kết Google'}</span>
+                </button>
+              ) : (
+                <div className="space-y-2">
+                  <div className="text-xs cw-text-secondary flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Nhập mật khẩu phía trên rồi bấm nút Google bên dưới để liên kết:</span>
+                  </div>
+                  <GoogleSignInButton
+                    text="signin_with"
+                    disabled={googleActionLoading || !googlePassword}
+                    loading={googleActionLoading}
+                    onError={(msg) => setGoogleErrorMsg(msg)}
+                    onCredential={async (idToken) => {
+                      setGoogleErrorMsg('');
+                      setGoogleStatusMsg('');
+                      if (!googlePassword) {
+                        setGoogleErrorMsg('Vui lòng nhập mật khẩu hiện tại trước khi liên kết Google.');
+                        return;
+                      }
+                      setGoogleActionLoading(true);
+                      try {
+                        const data = await authService.linkGoogle({
+                          idToken,
+                          currentPassword: googlePassword,
+                        });
+                        if (data.user) syncUser(data.user);
+                        setGooglePassword('');
+                        setGoogleStatusMsg(data.message || 'Đã liên kết Google thành công.');
+                      } catch (err) {
+                        setGoogleErrorMsg(
+                          err.response?.data?.message || 'Không thể liên kết tài khoản Google.'
+                        );
+                      } finally {
+                        setGoogleActionLoading(false);
+                      }
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

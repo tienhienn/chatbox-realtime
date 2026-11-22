@@ -11,6 +11,21 @@ export const authService = {
     return res.data;
   },
 
+  async loginWithGoogle(idToken) {
+    const res = await api.post('/auth/google', { idToken });
+    return res.data;
+  },
+
+  async linkGoogle({ idToken, currentPassword }) {
+    const res = await api.post('/auth/google/link', { idToken, currentPassword });
+    return res.data;
+  },
+
+  async unlinkGoogle({ currentPassword }) {
+    const res = await api.post('/auth/google/unlink', { currentPassword });
+    return res.data;
+  },
+
   async logout() {
     const res = await api.post('/auth/logout');
     return res.data;
