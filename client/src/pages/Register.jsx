@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import ThemeSwitcher from '../components/ThemeSwitcher';
+import ChatWebLogo from '../components/ChatWebLogo';
 import {
-  MessageSquare,
   Lock,
   User,
   Mail,
@@ -87,8 +87,8 @@ export default function Register() {
 
       <div className="w-full max-w-md cw-surface border cw-border rounded-3xl p-7 sm:p-8 cw-card-shadow my-8">
         <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-600 to-blue-500 flex items-center justify-center shadow-lg shadow-blue-500/25 mb-4">
-            <MessageSquare className="w-7 h-7 text-white" />
+          <div className="mb-4 drop-shadow-md">
+            <ChatWebLogo size={56} />
           </div>
           <h1 className="text-2xl font-bold cw-text-main tracking-tight">
             Tạo tài khoản mới

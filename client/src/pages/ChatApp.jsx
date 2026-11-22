@@ -7,6 +7,7 @@ import { friendService } from '../services/friend.service';
 import { socket, connectSocket } from '../services/socket';
 import Avatar from '../components/Avatar';
 import ThemeSwitcher from '../components/ThemeSwitcher';
+import ChatWebLogo from '../components/ChatWebLogo';
 import ConfirmDialog from '../components/ConfirmDialog';
 import SecureImage from '../components/SecureImage';
 import { triggerSecureDownload, invalidateSecureMedia, clearSecureMediaCache } from '../services/mediaService';
@@ -3725,6 +3726,9 @@ export default function ChatApp() {
       >
         {/* Nhóm trên: Avatar cá nhân & Các chức năng trò chuyện chính */}
         <div className="flex flex-col items-center gap-2.5 w-full px-2">
+          <div className="mb-0.5" title="ChatWeb">
+            <ChatWebLogo size={34} />
+          </div>
           <button
             type="button"
             onClick={() => navigate('/profile')}
@@ -3888,6 +3892,7 @@ export default function ChatApp() {
       >
         {/* Header người dùng: Ưu tiên tối đa không gian cho tên hiển thị + duy nhất nút Tạo nhóm mới */}
         <div className="px-4 py-3.5 border-b cw-border flex items-center justify-between gap-3">
+          <ChatWebLogo size={28} className="md:hidden shrink-0" />
           <button
             type="button"
             onClick={() => navigate('/profile')}
@@ -5478,8 +5483,8 @@ export default function ChatApp() {
         ) : (
           /* Trạng thái trống khi chưa chọn cuộc trò chuyện */
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-6">
-            <div className="w-20 h-20 rounded-3xl cw-soft-blue cw-text-primary flex items-center justify-center shadow-sm">
-              <MessageSquare className="w-10 h-10" />
+            <div className="mb-1 drop-shadow-md">
+              <ChatWebLogo size={76} />
             </div>
             <div className="max-w-md space-y-2">
               <h2 className="text-2xl font-bold cw-text-main">

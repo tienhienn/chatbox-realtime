@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import ThemeSwitcher from '../components/ThemeSwitcher';
-import { MessageSquare, Lock, User, AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
+import ChatWebLogo from '../components/ChatWebLogo';
+import { Lock, User, AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
 
 function formatCooldownVN(seconds) {
   if (seconds >= 60) {
@@ -74,8 +75,8 @@ export default function Login() {
 
       <div className="w-full max-w-md cw-surface border cw-border rounded-3xl p-7 sm:p-8 cw-card-shadow">
         <div className="flex flex-col items-center text-center mb-7">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-600 to-blue-500 flex items-center justify-center shadow-lg shadow-blue-500/25 mb-4">
-            <MessageSquare className="w-7 h-7 text-white" />
+          <div className="mb-4 drop-shadow-md">
+            <ChatWebLogo size={56} />
           </div>
           <h1 className="text-2xl font-bold cw-text-main tracking-tight">
             Đăng nhập ChatWeb

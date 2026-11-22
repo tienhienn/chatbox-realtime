@@ -5,6 +5,7 @@ import { adminService } from '../services/admin.service';
 import { socket } from '../services/socket';
 import ThemeSwitcher from '../components/ThemeSwitcher';
 import AdminRealtimeClock from '../components/AdminRealtimeClock';
+import ChatWebLogo from '../components/ChatWebLogo';
 import Avatar from '../components/Avatar';
 import { AdminConfirmModal, TrustedTesterModal } from '../components/AdminActionModal';
 import {
@@ -590,9 +591,7 @@ export default function AdminDashboard() {
       {/* A. Header cố định phía trên */}
       <div className="h-16 px-4 flex items-center justify-between border-b cw-border shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-            <Shield className="w-5 h-5" />
-          </div>
+          <ChatWebLogo size={36} className="shrink-0 drop-shadow-xs" />
           {(!sidebarCollapsed || isMobile) && (
             <div className="min-w-0">
               <div className="text-sm font-bold cw-text-main truncate">ChatWeb Admin Control</div>
