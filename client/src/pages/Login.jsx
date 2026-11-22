@@ -125,12 +125,20 @@ export default function Login() {
           </div>
 
           <div>
-            <label
-              htmlFor="login-password"
-              className="block text-xs font-semibold cw-text-main mb-1.5"
-            >
-              Mật khẩu
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="login-password"
+                className="block text-xs font-semibold cw-text-main"
+              >
+                Mật khẩu
+              </label>
+              <Link
+                to="/forgot-password"
+                className="text-xs cw-text-primary font-semibold hover:underline"
+              >
+                Quên mật khẩu?
+              </Link>
+            </div>
             <div className="relative">
               <Lock className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input

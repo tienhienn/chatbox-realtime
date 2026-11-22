@@ -8,6 +8,12 @@ import {
   googleAuth,
   linkGoogleAccount,
   unlinkGoogleAccount,
+  changePassword,
+  requestSetPasswordOtp,
+  confirmSetPassword,
+  requestForgotPasswordOtp,
+  verifyForgotPasswordOtp,
+  resetForgotPassword,
 } from '../controllers/auth.controller.js';
 import { protect } from '../middleware/auth.js';
 import { validateRegister, validateLogin } from '../middleware/validate.js';
@@ -102,11 +108,34 @@ const googleAuthLimiter = rateLimit({
   ),
 });
 
+// 5. Limiter riêng cho OTP & Đổi/Khôi phục mật khẩu (tách khỏi login & TURN)
+const otpActionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => Number(process.env.OTP_ACTION_IP_MAX || 30),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.ip,
+  skip: shouldSkipRateLimit,
+  handler: buildRateLimitHandler(
+    (sec) =>
+      `Bạn đã gửi quá nhiều yêu cầu xác minh mật khẩu. Vui lòng thử lại sau ${Math.max(
+        1,
+        Math.ceil(sec / 60)
+      )} phút.`
+  ),
+});
+
 router.post('/register', registerLimiter, validateRegister, register);
 router.post('/login', loginIpLimiter, loginAccountIpLimiter, validateLogin, login);
 router.post('/google', googleAuthLimiter, googleAuth);
 router.post('/google/link', protect, googleAuthLimiter, linkGoogleAccount);
 router.post('/google/unlink', protect, googleAuthLimiter, unlinkGoogleAccount);
+router.post('/change-password', protect, otpActionLimiter, changePassword);
+router.post('/set-password/request-otp', protect, otpActionLimiter, requestSetPasswordOtp);
+router.post('/set-password/confirm', protect, otpActionLimiter, confirmSetPassword);
+router.post('/forgot-password/request-otp', otpActionLimiter, requestForgotPasswordOtp);
+router.post('/forgot-password/verify-otp', otpActionLimiter, verifyForgotPasswordOtp);
+router.post('/forgot-password/reset', otpActionLimiter, resetForgotPassword);
 router.post('/logout', logout);
 router.get('/me', protect, getMe);
 

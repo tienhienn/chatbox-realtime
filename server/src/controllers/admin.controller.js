@@ -11,6 +11,7 @@ import {
   getUserUsedSecondsToday,
 } from '../services/callPolicy.service.js';
 import { getCloudflareTurnStatusSummary } from './webrtc.controller.js';
+import { getOtpStatsSummary } from '../services/otp.service.js';
 import {
   getOnlineUsersCount,
   isUserOnline,
@@ -54,6 +55,7 @@ export const getAdminOverview = async (req, res, next) => {
       dailyAgg,
       systemSettings,
       turnStatus,
+      otpStats,
     ] = await Promise.all([
       User.countDocuments({}),
       User.countDocuments({ accountStatus: { $ne: 'suspended' } }),
@@ -86,6 +88,7 @@ export const getAdminOverview = async (req, res, next) => {
       ]),
       getSystemSettings(),
       getCloudflareTurnStatusSummary(),
+      getOtpStatsSummary(),
     ]);
 
     const todayRow = dailyAgg.find((d) => d._id === todayKey) || { calls: 0, durationSeconds: 0 };
@@ -119,6 +122,7 @@ export const getAdminOverview = async (req, res, next) => {
           callInitRateLimitWindowMinutes: systemSettings.callInitRateLimitWindowMinutes,
         },
         turnStatus,
+        otpStats,
       },
     });
   } catch (error) {

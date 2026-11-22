@@ -6,6 +6,7 @@ import { ProtectedRoute, PublicOnlyRoute, AdminRoute } from './components/Protec
 
 import Login from './pages/Login';
 import Register from './pages/Register';
+import ForgotPassword from './pages/ForgotPassword';
 import Profile from './pages/Profile';
 import ChatApp from './pages/ChatApp';
 import Home from './pages/Home';
@@ -57,6 +58,14 @@ function App() {
               element={
                 <PublicOnlyRoute>
                   <Register />
+                </PublicOnlyRoute>
+              }
+            />
+            <Route
+              path="/forgot-password"
+              element={
+                <PublicOnlyRoute>
+                  <ForgotPassword />
                 </PublicOnlyRoute>
               }
             />

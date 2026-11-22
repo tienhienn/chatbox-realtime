@@ -833,6 +833,15 @@ export default function AdminDashboard() {
                       <strong className="cw-text-main">{turn?.maxGb ?? 700} GB/tháng</strong> • Đã
                       dùng: <strong className="cw-text-main">{turn?.egressGb ?? 0} GB</strong>
                     </p>
+                    <p>
+                      Email OTP (Brevo) hôm nay:{' '}
+                      <strong className="cw-text-main">
+                        {overview?.otpStats?.todaySent ?? 0}/{overview?.otpStats?.dailyLimit ?? 30}
+                      </strong>{' '}
+                      • Bị chặn:{' '}
+                      <strong className="cw-text-main">{overview?.otpStats?.todayBlocked ?? 0}</strong>{' '}
+                      (Tổng gửi: {overview?.otpStats?.totalSent ?? 0})
+                    </p>
                   </div>
 
                   <div className="flex flex-wrap gap-3">

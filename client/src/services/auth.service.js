@@ -26,6 +26,40 @@ export const authService = {
     return res.data;
   },
 
+  async changePassword({ currentPassword, newPassword }) {
+    const res = await api.post('/auth/change-password', { currentPassword, newPassword });
+    return res.data;
+  },
+
+  async requestSetPasswordOtp({ turnstileToken = '' } = {}) {
+    const res = await api.post('/auth/set-password/request-otp', { turnstileToken });
+    return res.data;
+  },
+
+  async confirmSetPassword({ challengeId, otp, newPassword }) {
+    const res = await api.post('/auth/set-password/confirm', { challengeId, otp, newPassword });
+    return res.data;
+  },
+
+  async requestForgotPasswordOtp({ email, turnstileToken = '' }) {
+    const res = await api.post('/auth/forgot-password/request-otp', { email, turnstileToken });
+    return res.data;
+  },
+
+  async verifyForgotPasswordOtp({ challengeId, otp }) {
+    const res = await api.post('/auth/forgot-password/verify-otp', { challengeId, otp });
+    return res.data;
+  },
+
+  async resetForgotPassword({ challengeId, resetToken, newPassword }) {
+    const res = await api.post('/auth/forgot-password/reset', {
+      challengeId,
+      resetToken,
+      newPassword,
+    });
+    return res.data;
+  },
+
   async logout() {
     const res = await api.post('/auth/logout');
     return res.data;
