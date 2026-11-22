@@ -27,16 +27,6 @@ export const adminService = {
     return res.data;
   },
 
-  async getActiveCalls() {
-    const res = await api.get('/admin/calls/active');
-    return res.data;
-  },
-
-  async terminateCall(callId, reason = '') {
-    const res = await api.post(`/admin/calls/${callId}/terminate`, { reason });
-    return res.data;
-  },
-
   async updateSystemSettings(settings) {
     const res = await api.patch('/admin/system/settings', settings);
     return res.data;

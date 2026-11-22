@@ -28,8 +28,28 @@ const userSchema = new mongoose.Schema(
     },
     passwordHash: {
       type: String,
-      required: [true, 'Mật khẩu là bắt buộc'],
+      required: false,
+      default: null,
       select: false, // Không trả về trường này theo mặc định trong queries
+    },
+    googleSub: {
+      type: String,
+      trim: true,
+      default: undefined,
+      select: false, // Không trả về googleSub qua API mặc định
+    },
+    authProviders: {
+      type: [String],
+      enum: ['local', 'google'],
+      default: ['local'],
+    },
+    emailVerified: {
+      type: Boolean,
+      default: false,
+    },
+    googleLinkedAt: {
+      type: Date,
+      default: null,
     },
     displayName: {
       type: String,
@@ -165,14 +185,20 @@ const userSchema = new mongoose.Schema(
     timestamps: true,
     toJSON: {
       transform: function (doc, ret) {
+        ret.hasPassword = Boolean(ret.passwordHash);
+        ret.isGoogleLinked = Boolean(ret.googleSub || (Array.isArray(ret.authProviders) && ret.authProviders.includes('google')));
         delete ret.passwordHash;
+        delete ret.googleSub;
         delete ret.__v;
         return ret;
       },
     },
     toObject: {
       transform: function (doc, ret) {
+        ret.hasPassword = Boolean(ret.passwordHash);
+        ret.isGoogleLinked = Boolean(ret.googleSub || (Array.isArray(ret.authProviders) && ret.authProviders.includes('google')));
         delete ret.passwordHash;
+        delete ret.googleSub;
         delete ret.__v;
         return ret;
       },
@@ -181,11 +207,12 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ blockedUsers: 1 });
+userSchema.index({ googleSub: 1 }, { unique: true, sparse: true });
 
 // Method kiểm tra mật khẩu
 userSchema.methods.comparePassword = async function (candidatePassword) {
-  if (!this.passwordHash) {
-    throw new Error('passwordHash chưa được nạp từ database');
+  if (!this.passwordHash || typeof candidatePassword !== 'string' || !candidatePassword) {
+    return false;
   }
   return bcrypt.compare(candidatePassword, this.passwordHash);
 };

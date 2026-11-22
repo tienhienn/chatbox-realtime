@@ -11,6 +11,7 @@ import {
   getUserUsedSecondsToday,
 } from '../services/callPolicy.service.js';
 import { getCloudflareTurnStatusSummary } from './webrtc.controller.js';
+import { getOtpStatsSummary } from '../services/otp.service.js';
 import {
   getOnlineUsersCount,
   isUserOnline,
@@ -50,16 +51,15 @@ export const getAdminOverview = async (req, res, next) => {
       totalUsers,
       activeUsers,
       suspendedUsers,
-      activeCallsCount,
       durationAgg,
       dailyAgg,
       systemSettings,
       turnStatus,
+      otpStats,
     ] = await Promise.all([
       User.countDocuments({}),
       User.countDocuments({ accountStatus: { $ne: 'suspended' } }),
       User.countDocuments({ accountStatus: 'suspended' }),
-      CallSession.countDocuments({ status: { $in: ['ringing', 'connected'] } }),
       CallSession.aggregate([
         {
           $group: {
@@ -88,6 +88,7 @@ export const getAdminOverview = async (req, res, next) => {
       ]),
       getSystemSettings(),
       getCloudflareTurnStatusSummary(),
+      getOtpStatsSummary(),
     ]);
 
     const todayRow = dailyAgg.find((d) => d._id === todayKey) || { calls: 0, durationSeconds: 0 };
@@ -103,7 +104,6 @@ export const getAdminOverview = async (req, res, next) => {
           online: getOnlineUsersCount(),
         },
         calls: {
-          activeCount: activeCallsCount,
           todayCount: todayRow.calls,
           todayDurationSeconds: todayRow.durationSeconds,
           totalCount: totals.totalCalls,
@@ -122,6 +122,7 @@ export const getAdminOverview = async (req, res, next) => {
           callInitRateLimitWindowMinutes: systemSettings.callInitRateLimitWindowMinutes,
         },
         turnStatus,
+        otpStats,
       },
     });
   } catch (error) {
@@ -390,73 +391,6 @@ export const updateUserCallPolicy = async (req, res, next) => {
       success: true,
       message: `Đã cập nhật chính sách cuộc gọi cho ${targetUser.username}.`,
       user: targetUser.toJSON(),
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-/**
- * GET /api/admin/calls/active
- */
-export const listActiveCalls = async (req, res, next) => {
-  try {
-    const activeCalls = await CallSession.find({
-      status: { $in: ['ringing', 'connected'] },
-    })
-      .sort({ startedAt: -1 })
-      .populate('callerId', 'username displayName avatarUrl')
-      .populate('calleeId', 'username displayName avatarUrl')
-      .lean();
-
-    res.status(200).json({
-      success: true,
-      calls: activeCalls,
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-/**
- * POST /api/admin/calls/:callId/terminate
- */
-export const forceTerminateCall = async (req, res, next) => {
-  try {
-    const { callId } = req.params;
-    const { reason = 'Cuộc gọi đã bị quản trị viên kết thúc.' } = req.body || {};
-
-    const sessionDoc = await CallSession.findOne({ callId });
-    if (!sessionDoc || !['ringing', 'connected'].includes(sessionDoc.status)) {
-      return res.status(404).json({
-        success: false,
-        message: 'Không tìm thấy cuộc gọi đang diễn ra.',
-      });
-    }
-
-    const io = req.app.get('io');
-    await terminateCallSessionUnified({
-      io,
-      callId,
-      dbStatus: 'terminated_by_admin',
-      reason,
-      code: 'CALL_TERMINATED_BY_ADMIN',
-      terminatedBy: req.user._id,
-    });
-
-    await writeAuditLog({
-      adminId: req.user._id,
-      targetUserId: sessionDoc.callerId,
-      action: 'CALL_FORCE_END',
-      before: { callId, status: sessionDoc.status },
-      after: { callId, status: 'terminated_by_admin' },
-      reason,
-      req,
-    });
-
-    res.status(200).json({
-      success: true,
-      message: 'Đã kết thúc cuộc gọi và thu hồi TURN credentials liên quan.',
     });
   } catch (error) {
     next(error);

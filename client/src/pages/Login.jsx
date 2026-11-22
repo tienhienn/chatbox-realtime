@@ -2,7 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import ThemeSwitcher from '../components/ThemeSwitcher';
-import { MessageSquare, Lock, User, AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
+import ChatWebLogo from '../components/ChatWebLogo';
+import GoogleSignInButton from '../components/GoogleSignInButton';
+import { Lock, User, AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
 
 function formatCooldownVN(seconds) {
   if (seconds >= 60) {
@@ -19,7 +21,8 @@ export default function Login() {
   const [error, setError] = useState('');
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [submitting, setSubmitting] = useState(false);
-  const { login } = useAuth();
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
+  const { login, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -74,8 +77,8 @@ export default function Login() {
 
       <div className="w-full max-w-md cw-surface border cw-border rounded-3xl p-7 sm:p-8 cw-card-shadow">
         <div className="flex flex-col items-center text-center mb-7">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-600 to-blue-500 flex items-center justify-center shadow-lg shadow-blue-500/25 mb-4">
-            <MessageSquare className="w-7 h-7 text-white" />
+          <div className="mb-4 drop-shadow-md">
+            <ChatWebLogo size={56} />
           </div>
           <h1 className="text-2xl font-bold cw-text-main tracking-tight">
             Đăng nhập ChatWeb
@@ -122,12 +125,20 @@ export default function Login() {
           </div>
 
           <div>
-            <label
-              htmlFor="login-password"
-              className="block text-xs font-semibold cw-text-main mb-1.5"
-            >
-              Mật khẩu
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="login-password"
+                className="block text-xs font-semibold cw-text-main"
+              >
+                Mật khẩu
+              </label>
+              <Link
+                to="/forgot-password"
+                className="text-xs cw-text-primary font-semibold hover:underline"
+              >
+                Quên mật khẩu?
+              </Link>
+            </div>
             <div className="relative">
               <Lock className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -157,7 +168,7 @@ export default function Login() {
 
           <button
             type="submit"
-            disabled={submitting || cooldownSeconds > 0}
+            disabled={submitting || googleSubmitting || cooldownSeconds > 0}
             className="w-full mt-2 py-3 px-4 rounded-xl cw-btn-primary font-semibold text-sm shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {submitting ? (
@@ -171,6 +182,41 @@ export default function Login() {
               <span>Đăng nhập</span>
             )}
           </button>
+
+          {Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID) && (
+            <div className="pt-2 space-y-3">
+              <div className="relative flex items-center justify-center">
+                <div className="w-full border-t cw-border" />
+                <span className="px-3 text-xs cw-text-secondary cw-surface whitespace-nowrap">
+                  Hoặc tiếp tục với
+                </span>
+                <div className="w-full border-t cw-border" />
+              </div>
+
+              <GoogleSignInButton
+                text="continue_with"
+                disabled={submitting || googleSubmitting}
+                loading={googleSubmitting}
+                onError={(msg) => setError(msg)}
+                onCredential={async (idToken) => {
+                  if (googleSubmitting || submitting) return;
+                  setError('');
+                  setGoogleSubmitting(true);
+                  try {
+                    await loginWithGoogle(idToken);
+                    navigate('/');
+                  } catch (err) {
+                    setError(
+                      err.response?.data?.message ||
+                        'Đăng nhập bằng Google thất bại. Vui lòng thử lại.'
+                    );
+                  } finally {
+                    setGoogleSubmitting(false);
+                  }
+                }}
+              />
+            </div>
+          )}
         </form>
 
         <div className="mt-7 pt-5 border-t cw-border text-center space-y-2.5">

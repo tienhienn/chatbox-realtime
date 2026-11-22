@@ -7,12 +7,19 @@ import { friendService } from '../services/friend.service';
 import { socket, connectSocket } from '../services/socket';
 import Avatar from '../components/Avatar';
 import ThemeSwitcher from '../components/ThemeSwitcher';
+import ChatWebLogo from '../components/ChatWebLogo';
 import ConfirmDialog from '../components/ConfirmDialog';
 import SecureImage from '../components/SecureImage';
 import { triggerSecureDownload, invalidateSecureMedia, clearSecureMediaCache } from '../services/mediaService';
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
+import {
+  detectInAppBrowser,
+  findVideoSender,
+  mergeRemoteTrackIntoStream,
+  switchCameraTrack,
+} from '../utils/webrtcMedia';
 import CallMessageCard from '../components/CallMessageCard';
 import { soundService } from '../services/sound.service';
 import { reconcileConversation } from '../utils/conversationUtils';
@@ -308,6 +315,7 @@ export default function ChatApp() {
   const iceCandidateQueueRef = useRef([]);
   const pendingLocalIceCandidatesRef = useRef([]);
   const isSwitchingCameraRef = useRef(false);
+  const cameraFacingModeRef = useRef('user');
   const iceServersConfigRef = useRef(null);
   const isEndingCallRef = useRef(false);
   const callConnectedEmittedRef = useRef(false);
@@ -1741,6 +1749,8 @@ export default function ChatApp() {
     iceCandidateQueueRef.current = [];
     pendingLocalIceCandidatesRef.current = [];
     isSwitchingCameraRef.current = false;
+    cameraFacingModeRef.current = 'user';
+    setCameraFacingMode('user');
     currentCallIdRef.current = null;
     isEndingCallRef.current = false;
     callConnectedEmittedRef.current = false;
@@ -1839,14 +1849,17 @@ export default function ChatApp() {
       };
 
       pc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
-          remoteStreamRef.current = event.streams[0];
-          setRemoteStream(event.streams[0]);
-        } else if (event.track) {
-          const stream = remoteStreamRef.current || new MediaStream();
-          stream.addTrack(event.track);
-          remoteStreamRef.current = stream;
-          setRemoteStream(stream);
+        const mergedStream = mergeRemoteTrackIntoStream(remoteStreamRef.current, event);
+        remoteStreamRef.current = mergedStream;
+        setRemoteStream(mergedStream);
+
+        if (event.track) {
+          event.track.onunmute = () => {
+            if (!remoteStreamRef.current) return;
+            const refreshed = mergeRemoteTrackIntoStream(remoteStreamRef.current, event);
+            remoteStreamRef.current = refreshed;
+            setRemoteStream(refreshed);
+          };
         }
       };
 
@@ -1921,6 +1934,11 @@ export default function ChatApp() {
     if (!stream) return;
     stream.getVideoTracks().forEach((track) => {
       track.onended = () => {
+        // Bỏ qua nếu đang trong quá trình chuyển đổi camera trước/sau hoặc track đã được thay thế
+        if (isSwitchingCameraRef.current) return;
+        const activeTracks = localStreamRef.current?.getVideoTracks?.() || [];
+        if (!activeTracks.some((t) => t.id === track.id)) return;
+
         setCallState((prev) => (prev ? { ...prev, isVideoOff: true } : null));
         const activeId = currentCallIdRef.current || callStateRef.current?.callId;
         if (activeId) {
@@ -1930,6 +1948,9 @@ export default function ChatApp() {
     });
     stream.getAudioTracks().forEach((track) => {
       track.onended = () => {
+        const activeAudio = localStreamRef.current?.getAudioTracks?.() || [];
+        if (!activeAudio.some((t) => t.id === track.id)) return;
+
         setCallState((prev) => (prev ? { ...prev, isAudioMuted: true } : null));
         const activeId = currentCallIdRef.current || callStateRef.current?.callId;
         if (activeId) {
@@ -1995,15 +2016,21 @@ export default function ChatApp() {
         return;
       }
 
-      if (!navigator?.mediaDevices?.getUserMedia) {
+      if (!navigator?.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+        const inApp = detectInAppBrowser();
         showToast(
-          isVideo
+          inApp.isInApp
+            ? inApp.guidanceMessage
+            : isVideo
             ? 'Trình duyệt không hỗ trợ truy cập camera và micro.'
             : 'Trình duyệt không hỗ trợ truy cập thiết bị âm thanh.',
           'error'
         );
         return;
       }
+
+      cameraFacingModeRef.current = 'user';
+      setCameraFacingMode('user');
 
       let stream = null;
       let cameraFallbackOff = false;
@@ -2023,6 +2050,7 @@ export default function ChatApp() {
       } catch (mediaErr) {
         console.error('[WebRTC] Media access error:', mediaErr);
         const errName = mediaErr?.name || '';
+        const inApp = detectInAppBrowser();
         if (
           isVideo &&
           (errName === 'NotReadableError' ||
@@ -2036,12 +2064,16 @@ export default function ChatApp() {
             stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
             cameraFallbackOff = true;
             showToast(
-              'Camera đang bận hoặc không khả dụng. Tiếp tục cuộc gọi video ở chế độ tắt camera.',
+              inApp.isInApp
+                ? `${inApp.guidanceMessage} Tạm thời tiếp tục ở chế độ tắt camera.`
+                : 'Camera đang bận hoặc không khả dụng. Tiếp tục cuộc gọi video ở chế độ tắt camera.',
               'warning'
             );
           } catch (audioErr) {
             showToast(
-              'Không thể truy cập camera hoặc micro. Vui lòng kiểm tra thiết bị.',
+              inApp.isInApp
+                ? inApp.guidanceMessage
+                : 'Không thể truy cập camera hoặc micro. Vui lòng kiểm tra thiết bị.',
               'error'
             );
             return;
@@ -2049,15 +2081,25 @@ export default function ChatApp() {
         } else if (isVideo) {
           if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
             showToast(
-              'Không thể truy cập camera. Vui lòng cấp quyền camera và micro để gọi video.',
+              inApp.isInApp
+                ? inApp.guidanceMessage
+                : 'Không thể truy cập camera. Vui lòng cấp quyền camera và micro để gọi video.',
               'error'
             );
           } else {
-            showToast('Không thể truy cập camera hoặc micro.', 'error');
+            showToast(
+              inApp.isInApp ? inApp.guidanceMessage : 'Không thể truy cập camera hoặc micro.',
+              'error'
+            );
           }
           return;
         } else {
-          showToast('Không thể truy cập micro. Vui lòng cấp quyền micro để gọi thoại.', 'error');
+          showToast(
+            inApp.isInApp
+              ? inApp.guidanceMessage
+              : 'Không thể truy cập micro. Vui lòng cấp quyền micro để gọi thoại.',
+            'error'
+          );
           return;
         }
       }
@@ -2080,6 +2122,7 @@ export default function ChatApp() {
         isVideoOff: !isVideo || cameraFallbackOff,
         remoteAudioMuted: false,
         remoteVideoOff: !isVideo,
+        cameraFacingMode: 'user',
         iceConnectionState: 'new',
       });
 
@@ -2170,9 +2213,12 @@ export default function ChatApp() {
 
     const isVideo = currentCall.callType === 'video';
 
-    if (!navigator?.mediaDevices?.getUserMedia) {
+    if (!navigator?.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+      const inApp = detectInAppBrowser();
       showToast(
-        isVideo
+        inApp.isInApp
+          ? inApp.guidanceMessage
+          : isVideo
           ? 'Trình duyệt không hỗ trợ camera và micro.'
           : 'Trình duyệt không hỗ trợ thiết bị âm thanh.',
         'error'
@@ -2184,6 +2230,9 @@ export default function ChatApp() {
       cleanupCallSessionState();
       return;
     }
+
+    cameraFacingModeRef.current = 'user';
+    setCameraFacingMode('user');
 
     let stream = null;
     let cameraFallbackOff = false;
@@ -2204,6 +2253,7 @@ export default function ChatApp() {
     } catch (mediaErr) {
       console.error('[WebRTC] Media error on accept:', mediaErr);
       const errName = mediaErr?.name || '';
+      const inApp = detectInAppBrowser();
       if (
         isVideo &&
         (errName === 'NotReadableError' ||
@@ -2217,11 +2267,18 @@ export default function ChatApp() {
           stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
           cameraFallbackOff = true;
           showToast(
-            'Camera đang bận hoặc không khả dụng. Nhận cuộc gọi video ở chế độ tắt camera.',
+            inApp.isInApp
+              ? `${inApp.guidanceMessage} Nhận cuộc gọi ở chế độ tắt camera.`
+              : 'Camera đang bận hoặc không khả dụng. Nhận cuộc gọi video ở chế độ tắt camera.',
             'warning'
           );
         } catch (audioErr) {
-          showToast('Không thể truy cập camera hoặc micro. Không thể nhận cuộc gọi video.', 'error');
+          showToast(
+            inApp.isInApp
+              ? inApp.guidanceMessage
+              : 'Không thể truy cập camera hoặc micro. Không thể nhận cuộc gọi video.',
+            'error'
+          );
           socket.emit('call:reject', {
             callId: currentCall.callId,
             reason: 'Không thể truy cập camera hoặc micro.',
@@ -2231,7 +2288,9 @@ export default function ChatApp() {
         }
       } else {
         showToast(
-          isVideo
+          inApp.isInApp
+            ? inApp.guidanceMessage
+            : isVideo
             ? 'Không thể truy cập camera hoặc micro. Không thể nhận cuộc gọi video.'
             : 'Không thể truy cập micro. Không thể nhận cuộc gọi.',
           'error'
@@ -2257,8 +2316,9 @@ export default function ChatApp() {
       prev
         ? {
             ...prev,
-            status: 'connecting',
+            status: prev.status === 'connected' ? 'connected' : 'connecting',
             isVideoOff: !isVideo || cameraFallbackOff,
+            cameraFacingMode: 'user',
           }
         : null
     );
@@ -2335,16 +2395,67 @@ export default function ChatApp() {
     }
   }, []);
 
-  const handleToggleVideo = useCallback(() => {
+  const handleToggleVideo = useCallback(async () => {
     if (!localStreamRef.current) return;
     const videoTracks = localStreamRef.current.getVideoTracks();
-    if (videoTracks.length === 0) {
-      showToast('Không thể truy cập camera.', 'warning');
+    const liveVideoTracks = videoTracks.filter((t) => t.readyState !== 'ended');
+
+    // Nếu chưa có video track hoặc track đã bị ngắt phần cứng -> xin lại camera khi người dùng bấm Bật cam
+    if (liveVideoTracks.length === 0) {
+      try {
+        const targetFacing = cameraFacingModeRef.current || 'user';
+        const camStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: targetFacing },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+        });
+        const newVideoTrack = camStream.getVideoTracks()[0];
+        if (!newVideoTrack) {
+          showToast('Không thể truy cập camera.', 'warning');
+          return;
+        }
+        newVideoTrack.enabled = true;
+
+        const videoSender = findVideoSender(pcRef.current);
+        if (videoSender) {
+          await videoSender.replaceTrack(newVideoTrack);
+        } else if (pcRef.current) {
+          pcRef.current.addTrack(newVideoTrack, localStreamRef.current);
+        }
+
+        const updatedStream = new MediaStream([
+          ...localStreamRef.current.getAudioTracks(),
+          newVideoTrack,
+        ]);
+        localStreamRef.current = updatedStream;
+        attachTrackEndedListeners(updatedStream);
+        setLocalStream(updatedStream);
+        setCallState((prev) => (prev ? { ...prev, isVideoOff: false } : null));
+
+        const callId = currentCallIdRef.current || callStateRef.current?.callId;
+        if (callId) {
+          socket.emit('call:media-toggle', {
+            callId,
+            isAudioMuted: Boolean(callStateRef.current?.isAudioMuted),
+            isVideoOff: false,
+          });
+        }
+      } catch (err) {
+        const inApp = detectInAppBrowser();
+        showToast(
+          inApp.isInApp ? inApp.guidanceMessage : 'Không thể bật lại camera.',
+          'warning'
+        );
+      }
       return;
     }
 
-    const nextEnabled = !videoTracks[0].enabled;
-    videoTracks.forEach((track) => {
+    const currentlyOff = Boolean(callStateRef.current?.isVideoOff) || !liveVideoTracks[0].enabled;
+    const nextEnabled = currentlyOff;
+    liveVideoTracks.forEach((track) => {
       track.enabled = nextEnabled;
     });
 
@@ -2359,62 +2470,67 @@ export default function ChatApp() {
         isVideoOff,
       });
     }
-  }, [showToast]);
+  }, [attachTrackEndedListeners, showToast]);
 
   const [cameraFacingMode, setCameraFacingMode] = useState('user');
 
   const handleSwitchCamera = useCallback(async () => {
-    if (isSwitchingCameraRef.current) return;
     if (!localStreamRef.current) return;
-    const currentVideoTrack = localStreamRef.current.getVideoTracks()[0];
-    if (!currentVideoTrack) {
-      showToast('Không tìm thấy camera để chuyển đổi.', 'warning');
-      return;
+
+    const wasVideoOff = Boolean(callStateRef.current?.isVideoOff);
+    const result = await switchCameraTrack({
+      currentStream: localStreamRef.current,
+      pc: pcRef.current,
+      currentFacingMode: cameraFacingModeRef.current || cameraFacingMode,
+      isSwitchingRef: isSwitchingCameraRef,
+      onTrackEnded: attachTrackEndedListeners,
+    });
+
+    if (result.reason === 'BUSY') return;
+
+    if (result.stream) {
+      localStreamRef.current = result.stream;
+      setLocalStream(result.stream);
     }
 
-    isSwitchingCameraRef.current = true;
-    const nextFacingMode = cameraFacingMode === 'user' ? 'environment' : 'user';
+    if (result.facingMode) {
+      cameraFacingModeRef.current = result.facingMode;
+      setCameraFacingMode(result.facingMode);
+    }
 
-    try {
-      const newStream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: nextFacingMode },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-      });
+    if (result.switched) {
+      setCallState((prev) =>
+        prev
+          ? {
+              ...prev,
+              isVideoOff: false,
+              cameraFacingMode: result.facingMode,
+            }
+          : null
+      );
 
-      const newVideoTrack = newStream.getVideoTracks()[0];
-      if (newVideoTrack) {
-        // Đồng bộ trạng thái tắt camera nếu người dùng đang tắt camera trong cuộc gọi
-        newVideoTrack.enabled = !callStateRef.current?.isVideoOff;
-
-        if (pcRef.current) {
-          const sender = pcRef.current
-            .getSenders()
-            .find((s) => s.track && s.track.kind === 'video');
-          if (sender) {
-            await sender.replaceTrack(newVideoTrack);
-          }
+      if (wasVideoOff) {
+        const callId = currentCallIdRef.current || callStateRef.current?.callId;
+        if (callId) {
+          socket.emit('call:media-toggle', {
+            callId,
+            isAudioMuted: Boolean(callStateRef.current?.isAudioMuted),
+            isVideoOff: false,
+          });
         }
-
-        currentVideoTrack.stop();
-        localStreamRef.current.removeTrack(currentVideoTrack);
-        localStreamRef.current.addTrack(newVideoTrack);
-        setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
-        setCameraFacingMode(nextFacingMode);
-        showToast(
-          `Đã chuyển sang camera ${nextFacingMode === 'user' ? 'trước' : 'sau'}.`,
-          'info'
-        );
       }
-    } catch (err) {
-      console.warn('[WebRTC] Switch camera error:', err);
-      showToast('Thiết bị không hỗ trợ đổi camera hoặc camera sau không khả dụng.', 'warning');
-    } finally {
-      isSwitchingCameraRef.current = false;
+
+      showToast(
+        `Đã chuyển sang camera ${result.facingMode === 'user' ? 'trước' : 'sau'}.`,
+        'info'
+      );
+    } else if (result.message) {
+      if (result.recovered) {
+        setCallState((prev) => (prev ? { ...prev, isVideoOff: false } : null));
+      }
+      showToast(result.message, 'warning');
     }
-  }, [cameraFacingMode, showToast]);
+  }, [attachTrackEndedListeners, cameraFacingMode, showToast]);
 
   // Lắng nghe các sự kiện thời gian thực cho cuộc gọi WebRTC qua Socket.IO
   useEffect(() => {
@@ -2460,7 +2576,7 @@ export default function ChatApp() {
         prev
           ? {
             ...prev,
-            status: 'connecting',
+            status: prev.status === 'connected' ? 'connected' : 'connecting',
             connectedAt: prev.connectedAt || Date.now(),
             maxAllowedSeconds: maxAllowedSeconds || prev.maxAllowedSeconds || null,
             expiresAt: expiresAt || prev.expiresAt || null,
@@ -3610,6 +3726,9 @@ export default function ChatApp() {
       >
         {/* Nhóm trên: Avatar cá nhân & Các chức năng trò chuyện chính */}
         <div className="flex flex-col items-center gap-2.5 w-full px-2">
+          <div className="mb-0.5" title="ChatWeb">
+            <ChatWebLogo size={34} />
+          </div>
           <button
             type="button"
             onClick={() => navigate('/profile')}
@@ -3773,6 +3892,7 @@ export default function ChatApp() {
       >
         {/* Header người dùng: Ưu tiên tối đa không gian cho tên hiển thị + duy nhất nút Tạo nhóm mới */}
         <div className="px-4 py-3.5 border-b cw-border flex items-center justify-between gap-3">
+          <ChatWebLogo size={28} className="md:hidden shrink-0" />
           <button
             type="button"
             onClick={() => navigate('/profile')}
@@ -5363,8 +5483,8 @@ export default function ChatApp() {
         ) : (
           /* Trạng thái trống khi chưa chọn cuộc trò chuyện */
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-6">
-            <div className="w-20 h-20 rounded-3xl cw-soft-blue cw-text-primary flex items-center justify-center shadow-sm">
-              <MessageSquare className="w-10 h-10" />
+            <div className="mb-1 drop-shadow-md">
+              <ChatWebLogo size={76} />
             </div>
             <div className="max-w-md space-y-2">
               <h2 className="text-2xl font-bold cw-text-main">
@@ -6314,6 +6434,7 @@ export default function ChatApp() {
           onSwitchCamera={handleSwitchCamera}
           localStream={localStream}
           remoteStream={remoteStream}
+          cameraFacingMode={cameraFacingMode}
         />
       )}
     </div>
