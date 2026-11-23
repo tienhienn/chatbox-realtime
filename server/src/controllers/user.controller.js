@@ -517,3 +517,47 @@ export const updateMyWallpaper = async (req, res, next) => {
     next(error);
   }
 };
+
+const ALLOWED_RINGTONE_IDS = new Set([
+  'e-la-khong-the',
+  'da-khuc-saxophone',
+  'fantastic-baby',
+  'het-tinh-can-nghia-remix',
+  'lo-thuong-nhau-roi',
+  'luu-nien-remix',
+  'bao-thuc-quan-doi',
+  'tay-du-ky',
+]);
+
+/**
+ * PATCH /api/users/me/ringtone
+ * Lưu lựa chọn nhạc chuông cuộc gọi đến của người dùng vào MongoDB.
+ */
+export const updateMyRingtone = async (req, res, next) => {
+  try {
+    const rawId = typeof req.body?.ringtoneId === 'string' ? req.body.ringtoneId.trim() : '';
+    const ringtoneId = rawId || 'e-la-khong-the';
+
+    if (!ALLOWED_RINGTONE_IDS.has(ringtoneId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Nhạc chuông được chọn không hợp lệ.',
+      });
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: { 'chatSettings.incomingRingtone': ringtoneId } },
+      { new: true }
+    );
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã lưu lựa chọn nhạc chuông cuộc gọi đến.',
+      incomingRingtone: ringtoneId,
+      user: updatedUser.toJSON(),
+    });
+  } catch (error) {
+    next(error);
+  }
+};

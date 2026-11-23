@@ -418,22 +418,57 @@ export function setupSocketIO(io) {
         });
       }
 
-      // 2. Dọn các cuộc gọi ringing bị treo quá lâu (ví dụ sau khi server khởi động lại)
-      const staleRingingCutoff = new Date(now.getTime() - (CALL_RING_TIMEOUT_MS + 10000));
+      // 2. Dọn các cuộc gọi ringing bị treo quá thời gian chờ 30s (ví dụ sau khi server khởi động lại)
+      const staleRingingCutoff = new Date(now.getTime() - (CALL_RING_TIMEOUT_MS + 1000));
       const staleRingingCalls = await CallSession.find({
         status: 'ringing',
         startedAt: { $lte: staleRingingCutoff },
       })
-        .select('callId')
+        .select('callId conversationId callerId calleeId callType startedAt issuedTurnUsernames')
         .lean();
 
       for (const doc of staleRingingCalls) {
-        await terminateCallSessionUnified({
-          io,
+        const claimed = await CallSession.findOneAndUpdate(
+          { callId: doc.callId, status: 'ringing' },
+          {
+            $set: {
+              status: 'missed',
+              endedAt: now,
+              durationSeconds: 0,
+              endReason: 'Người nhận không bắt máy.',
+            },
+          },
+          { new: true }
+        );
+        if (!claimed) continue;
+
+        const memSession = cleanupCallSession(doc.callId);
+        const sessionObj = memSession || {
           callId: doc.callId,
-          dbStatus: 'missed',
-          reason: 'Cuộc gọi nhỡ hoặc hết thời gian chờ.',
-          code: 'CALL_TIMEOUT',
+          conversationId: doc.conversationId.toString(),
+          callerId: doc.callerId.toString(),
+          calleeId: doc.calleeId.toString(),
+          callType: doc.callType,
+          createdAt: doc.startedAt ? new Date(doc.startedAt).getTime() : now.getTime(),
+        };
+        finalizedCalls.add(doc.callId);
+        await revokeSessionTurnCredentials(doc.issuedTurnUsernames || []);
+
+        io.to(`user:${sessionObj.callerId}`).emit('call:timeout', {
+          callId: doc.callId,
+          conversationId: sessionObj.conversationId,
+          reason: 'Người nhận không bắt máy.',
+        });
+        io.to(`user:${sessionObj.calleeId}`).emit('call:timeout', {
+          callId: doc.callId,
+          conversationId: sessionObj.conversationId,
+          reason: 'Cuộc gọi nhỡ.',
+        });
+        await recordCallHistoryMessage({
+          session: sessionObj,
+          status: 'missed',
+          endedAtMs: now.getTime(),
+          io,
         });
       }
     } catch (_) {
@@ -1440,29 +1475,51 @@ export function setupSocketIO(io) {
         });
 
           const timeoutTimer = setTimeout(async () => {
-            const timedOutSession = cleanupCallSession(callId);
-            if (timedOutSession) {
+            try {
+              const endedAtMs = Date.now();
+              const timedOutDoc = await CallSession.findOneAndUpdate(
+                { callId, status: 'ringing' },
+                {
+                  $set: {
+                    status: 'missed',
+                    endedAt: new Date(endedAtMs),
+                    durationSeconds: 0,
+                    endReason: 'Người nhận không bắt máy.',
+                  },
+                },
+                { new: true }
+              );
+              if (!timedOutDoc) return;
+
+              const timedOutSession = cleanupCallSession(callId) || {
+                callId,
+                conversationId: conversationId.toString(),
+                callerId: callerIdStr,
+                calleeId: calleeIdStr,
+                callType: validCallType,
+                createdAt: endedAtMs - CALL_RING_TIMEOUT_MS,
+              };
+              finalizedCalls.add(callId);
+              await revokeSessionTurnCredentials(timedOutDoc.issuedTurnUsernames || []);
+
               io.to(`user:${callerIdStr}`).emit('call:timeout', {
                 callId,
-                conversationId,
-                reason: 'Người nhận không phản hồi cuộc gọi.',
+                conversationId: conversationId.toString(),
+                reason: 'Người nhận không bắt máy.',
               });
               io.to(`user:${calleeIdStr}`).emit('call:timeout', {
                 callId,
-                conversationId,
+                conversationId: conversationId.toString(),
                 reason: 'Cuộc gọi nhỡ.',
-              });
-              await finalizeCallPersistence({
-                session: timedOutSession,
-                dbStatus: 'missed',
-                endedAtMs: Date.now(),
-                reason: 'Người nhận không phản hồi cuộc gọi.',
               });
               await recordCallHistoryMessage({
                 session: timedOutSession,
                 status: 'missed',
+                endedAtMs,
                 io,
               });
+            } catch (timeoutErr) {
+              console.error('[Socket call:start timeout Error]', timeoutErr);
             }
           }, CALL_RING_TIMEOUT_MS);
 
@@ -1567,6 +1624,46 @@ export function setupSocketIO(io) {
           return;
         }
 
+        if (Date.now() - session.createdAt >= CALL_RING_TIMEOUT_MS) {
+          const expiredDoc = await CallSession.findOneAndUpdate(
+            { callId, status: 'ringing' },
+            {
+              $set: {
+                status: 'missed',
+                endedAt: new Date(),
+                durationSeconds: 0,
+                endReason: 'Người nhận không bắt máy.',
+              },
+            },
+            { new: true }
+          );
+          cleanupCallSession(callId);
+          finalizedCalls.add(callId);
+          if (expiredDoc) {
+            await revokeSessionTurnCredentials(expiredDoc.issuedTurnUsernames || []);
+            io.to(`user:${session.callerId}`).emit('call:timeout', {
+              callId,
+              conversationId: session.conversationId,
+              reason: 'Người nhận không bắt máy.',
+            });
+            io.to(`user:${session.calleeId}`).emit('call:timeout', {
+              callId,
+              conversationId: session.conversationId,
+              reason: 'Cuộc gọi nhỡ.',
+            });
+            await recordCallHistoryMessage({
+              session,
+              status: 'missed',
+              endedAtMs: Date.now(),
+              io,
+            });
+          }
+          if (typeof callback === 'function') {
+            callback({ success: false, error: 'Cuộc gọi đã hết thời gian chờ.' });
+          }
+          return;
+        }
+
         // Xác thực lại quyền gọi của cả 2 bên ngay thời điểm bắt máy
         const [freshCaller, freshCallee, systemSettings] = await Promise.all([
           User.findById(session.callerId),
@@ -1603,14 +1700,7 @@ export function setupSocketIO(io) {
         const maxAllowedSeconds = eligibility.maxAllowedSeconds;
         const expiresAtMs = nowMs + maxAllowedSeconds * 1000;
 
-        session.status = 'connected';
-        session.calleeSocketId = socket.id;
-        session.answeredAt = nowMs;
-        session.connectedAt = nowMs;
-        session.maxAllowedSeconds = maxAllowedSeconds;
-        session.expiresAt = expiresAtMs;
-
-        await CallSession.findOneAndUpdate(
+        const acceptedDoc = await CallSession.findOneAndUpdate(
           { callId, status: 'ringing' },
           {
             $set: {
@@ -1620,8 +1710,26 @@ export function setupSocketIO(io) {
               maxAllowedSeconds,
               expiresAt: new Date(expiresAtMs),
             },
-          }
+          },
+          { new: true }
         );
+
+        if (!acceptedDoc || session.isFinalized || finalizedCalls.has(callId)) {
+          if (typeof callback === 'function') {
+            callback({
+              success: false,
+              error: 'Cuộc gọi đã hết thời gian chờ hoặc đã kết thúc.',
+            });
+          }
+          return;
+        }
+
+        session.status = 'connected';
+        session.calleeSocketId = socket.id;
+        session.answeredAt = nowMs;
+        session.connectedAt = nowMs;
+        session.maxAllowedSeconds = maxAllowedSeconds;
+        session.expiresAt = expiresAtMs;
 
         io.to(`user:${session.callerId}`).emit('call:accepted', {
           callId,

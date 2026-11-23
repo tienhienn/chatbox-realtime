@@ -26,36 +26,20 @@ const PUBLIC_SOUNDS_DIR = path.resolve(__dirname, '../../client/public/sounds');
 const ASSETS_SOUNDS_DIR = path.resolve(__dirname, '../../client/src/assets/sounds');
 
 describe('ChatWeb Upgraded Piano Ringtone & Sound System Test Suite', () => {
-  it('1. Kiểm tra file nhạc chuông Piano (incoming-call.mp3) trong assets frontend (15-20s, kích thước tối ưu)', () => {
-    const mp3Path = path.join(ASSETS_SOUNDS_DIR, 'incoming-call.mp3');
-    assert(fs.existsSync(mp3Path), 'File incoming-call.mp3 phải tồn tại trong client/src/assets/sounds/');
-
-    const stats = fs.statSync(mp3Path);
-    assert(stats.size > 50 * 1024 && stats.size < 400 * 1024, `Dung lượng MP3 phải tối ưu (${(stats.size / 1024).toFixed(1)} KB)`);
-
-    // Kiểm tra header MP3 hoặc ID3
-    const header = fs.readFileSync(mp3Path, { length: 4 });
-    const isID3 = header.toString('ascii', 0, 3) === 'ID3';
-    const isSyncWord = header[0] === 0xff && (header[1] & 0xe0) === 0xe0;
-    assert(isID3 || isSyncWord, 'File incoming-call.mp3 phải có header MP3/ID3 hợp lệ');
-
-    // Kiểm tra thời lượng thực tế bằng ffmpeg -i (15 - 20 giây)
-    let ffmpegOutput = '';
-    try {
-      execSync(`ffmpeg -i "${mp3Path}"`, { encoding: 'utf8', stdio: 'pipe' });
-    } catch (e) {
-      ffmpegOutput = (e.stderr || '') + (e.stdout || '');
+  it('1. Kiểm tra danh sách nhạc chuông MP3 mới trong client/public/sounds/ringtones/', async () => {
+    const { RINGTONES } = await import('../../client/src/config/ringtones.js');
+    assert(Array.isArray(RINGTONES) && RINGTONES.length >= 8, 'Phải có đầy đủ danh sách nhạc chuông');
+    const publicDir = path.resolve(__dirname, '../../client/public');
+    for (const r of RINGTONES) {
+      const mp3Path = path.join(publicDir, r.file.replace(/^\//, ''));
+      assert(fs.existsSync(mp3Path), `File nhạc chuông phải tồn tại: ${r.file}`);
+      const stats = fs.statSync(mp3Path);
+      assert(stats.size > 10 * 1024, `File ${r.file} phải có dữ liệu hợp lệ`);
+      const header = fs.readFileSync(mp3Path).subarray(0, 4);
+      const isID3 = header.toString('ascii', 0, 3) === 'ID3';
+      const isSyncWord = header[0] === 0xff && (header[1] & 0xe0) === 0xe0;
+      assert(isID3 || isSyncWord, `File ${r.file} phải có header MP3/ID3 hợp lệ`);
     }
-    const durMatch = /Duration:\s*(\d+):(\d+):([\d.]+)/.exec(ffmpegOutput);
-    assert(durMatch, 'Đọc được thông số Duration của file MP3');
-    const durationSec =
-      parseInt(durMatch[1], 10) * 3600 +
-      parseInt(durMatch[2], 10) * 60 +
-      parseFloat(durMatch[3]);
-    assert(
-      durationSec >= 15.0 && durationSec <= 20.5,
-      `Thời lượng nhạc chuông Piano phải trong khoảng 15-20s (thực tế: ${durationSec.toFixed(2)}s)`
-    );
   });
 
   it('2. Kiểm tra các file âm thanh WAV (outgoing-call, new-message, call-end) đúng chuẩn RIFF WAVE 16-bit PCM', () => {
@@ -118,10 +102,10 @@ describe('ChatWeb Upgraded Piano Ringtone & Sound System Test Suite', () => {
     const { soundService } = await import('../../client/src/services/sound.service.js');
     soundService.initAudioElements();
 
-    // Kiểm tra đường dẫn nhạc chuông gọi đến trỏ tới incoming-call.mp3
+    // Kiểm tra đường dẫn nhạc chuông gọi đến mặc định trỏ tới nhạc chuông mới
     assert(
-      soundService.audioElements.incoming.src.includes('incoming-call.mp3'),
-      'Audio incoming phải trỏ đến file incoming-call.mp3'
+      soundService.audioElements.incoming.src.includes('/sounds/ringtones/E-la-khong-the_tainhacchuong.org.mp3'),
+      'Audio incoming phải trỏ đến file nhạc chuông mặc định mới'
     );
     assert.strictEqual(soundService.audioElements.incoming.loop, true, 'Nhạc chuông gọi đến phải bật loop');
 

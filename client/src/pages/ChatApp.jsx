@@ -16,7 +16,7 @@ import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
 import ReactionDetailsModal from '../components/ReactionDetailsModal';
 import WallpaperPickerModal from '../components/WallpaperPickerModal';
-import { resolveWallpaperConfig, getWallpaperContainerStyle } from '../utils/wallpapers';
+import { resolveWallpaperConfig, getWallpaperThemeTokens } from '../utils/wallpapers';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
 import {
   detectInAppBrowser,
@@ -155,6 +155,15 @@ export default function ChatApp() {
   const [activeConversation, setActiveConversation] = useState(null);
   const [sidebarFilter, setSidebarFilter] = useState('all'); // 'all' | 'unread' | 'group'
   const [sidebarSearch, setSidebarSearch] = useState('');
+
+  const activeWallpaperTheme = useMemo(
+    () =>
+      getWallpaperThemeTokens(
+        resolveWallpaperConfig(user, activeConversation?._id),
+        isDark
+      ),
+    [user, activeConversation?._id, isDark]
+  );
 
   // Điều hướng trên màn hình di động
   const [showMobileChat, setShowMobileChat] = useState(false);
@@ -1425,6 +1434,10 @@ export default function ChatApp() {
   // -------------------------------------------------------------
   // 4. Tìm kiếm người dùng (Modal kết nối bạn bè / Tạo nhóm)
   // -------------------------------------------------------------
+  useEffect(() => {
+    soundService.syncFromUser(user);
+  }, [user?.chatSettings?.incomingRingtone]);
+
   useEffect(() => {
     const targetConvId = location.state?.openConversationId;
     if (!targetConvId || conversations.length === 0) return;
@@ -4663,7 +4676,7 @@ export default function ChatApp() {
         {activeConversation ? (
           <>
             {/* Thanh tiêu đề cuộc trò chuyện */}
-            <header className="h-16 border-b cw-border px-4 sm:px-6 flex items-center justify-between cw-surface z-10 shrink-0 gap-3">
+            <header className={`h-16 border-b cw-border px-4 sm:px-6 flex items-center justify-between z-10 shrink-0 gap-3 transition-colors ${activeWallpaperTheme.headerClass}`}>
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <button
                   type="button"
@@ -4998,10 +5011,7 @@ export default function ChatApp() {
             <div
               ref={messagesContainerRef}
               onScroll={handleMessagesScroll}
-              style={getWallpaperContainerStyle(
-                resolveWallpaperConfig(user, activeConversation?._id),
-                isDark
-              )}
+              style={activeWallpaperTheme.containerStyle}
               className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-2 transition-colors duration-200"
               onClick={() => {
                 if (activeMenuMsgId) setActiveMenuMsgId(null);
@@ -5048,16 +5058,18 @@ export default function ChatApp() {
                 </div>
               ) : messages.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-center space-y-3 py-12">
-                  <div className="w-14 h-14 rounded-2xl cw-soft-blue cw-text-primary flex items-center justify-center">
-                    <Smile className="w-7 h-7" />
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-sm font-semibold cw-text-main">
-                      Bắt đầu cuộc trò chuyện với {activeMeta.name}
-                    </p>
-                    <p className="text-xs cw-text-secondary">
-                      Hãy gửi lời chào đầu tiên hoặc chia sẻ hình ảnh, tài liệu tại đây.
-                    </p>
+                  <div className={`flex flex-col items-center space-y-3 ${activeWallpaperTheme.emptyCardClass}`}>
+                    <div className="w-14 h-14 rounded-2xl cw-soft-blue cw-text-primary flex items-center justify-center">
+                      <Smile className="w-7 h-7" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold cw-text-main">
+                        Bắt đầu cuộc trò chuyện với {activeMeta.name}
+                      </p>
+                      <p className="text-xs cw-text-secondary">
+                        Hãy gửi lời chào đầu tiên hoặc chia sẻ hình ảnh, tài liệu tại đây.
+                      </p>
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -5118,7 +5130,7 @@ export default function ChatApp() {
                       {/* Nhãn phân cách ngày */}
                       {showDateSeparator && (
                         <div className="flex items-center justify-center my-4">
-                          <span className="px-3.5 py-1 rounded-full text-[11px] font-medium cw-surface cw-text-secondary border cw-border shadow-2xs">
+                          <span className={`px-3.5 py-1 rounded-full text-[11px] font-medium border cw-border shadow-2xs ${activeWallpaperTheme.isDefault ? 'cw-surface cw-text-secondary' : activeWallpaperTheme.metaPillClass}`}>
                             {formatDateSeparatorVN(msg.createdAt)}
                           </span>
                         </div>
@@ -5134,7 +5146,7 @@ export default function ChatApp() {
                         {!isMine &&
                           activeConversation.type === 'group' &&
                           !isSameGroupAsPrev && (
-                            <span className="text-[11px] cw-text-secondary font-medium ml-10 mb-1">
+                            <span className={`text-[11px] font-medium ml-10 mb-1 ${activeWallpaperTheme.metaPillClass}`}>
                               {msg.senderId?.displayName || msg.senderId?.username}
                             </span>
                           )}
@@ -5173,9 +5185,9 @@ export default function ChatApp() {
                                 /* Bong bóng tin nhắn */
                                 <div
                                   className={`rounded-2xl px-4 py-2.5 text-sm transition min-w-0 max-w-full [overflow-wrap:anywhere] [word-break:break-word] ${isMine
-                                      ? `cw-bubble-own ${!isSameGroupAsNext ? 'rounded-br-xs' : ''
+                                      ? `${activeWallpaperTheme.ownBubbleClass} ${!isSameGroupAsNext ? 'rounded-br-xs' : ''
                                       }`
-                                      : `cw-bubble-other ${!isSameGroupAsNext ? 'rounded-bl-xs' : ''
+                                      : `${activeWallpaperTheme.otherBubbleClass} ${!isSameGroupAsNext ? 'rounded-bl-xs' : ''
                                       }`
                                     } ${isRecalled ? 'opacity-75 italic' : ''} ${isFailed ? 'ring-2 ring-rose-500' : ''
                                     }`}
@@ -5551,7 +5563,7 @@ export default function ChatApp() {
             {/* ============================================================== */}
             {/* KHUNG SOẠN THẢO TIN NHẮN (MESSAGE COMPOSER)                    */}
             {/* ============================================================== */}
-            <div className="p-3 sm:p-4 border-t cw-border cw-surface relative">
+            <div className={`p-3 sm:p-4 border-t cw-border relative transition-colors ${activeWallpaperTheme.composerClass}`}>
               {/* Hộp chọn biểu tượng cảm xúc */}
               {showEmojiPicker && (
                 <div className="absolute bottom-20 left-4 cw-surface border cw-border rounded-2xl p-3 cw-popover-shadow z-30 w-72 max-h-60 overflow-y-auto">

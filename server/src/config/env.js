@@ -165,7 +165,7 @@ if (isProduction && STORAGE_PROVIDER === 'cloudinary' && !isCloudinaryConfigured
 
 export function getCallRingTimeoutMs() {
   const val = Number(process.env.CALL_RING_TIMEOUT_MS);
-  return Number.isFinite(val) && val > 0 ? val : 35000;
+  return Number.isFinite(val) && val > 0 ? val : 30000;
 }
 
 /**

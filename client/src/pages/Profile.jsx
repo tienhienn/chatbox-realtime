@@ -10,6 +10,7 @@ import TurnstileWidget from '../components/TurnstileWidget';
 import OtpCodeInput from '../components/OtpCodeInput';
 import WallpaperPickerModal from '../components/WallpaperPickerModal';
 import { WALLPAPER_PRESETS, resolveWallpaperConfig } from '../utils/wallpapers';
+import { RINGTONES, DEFAULT_RINGTONE_ID, getRingtoneById } from '../config/ringtones';
 import { formatFileSize } from '../utils/formatters';
 import { soundService } from '../services/sound.service';
 import {
@@ -36,6 +37,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   Image as ImageIcon,
+  Music,
+  Play,
+  Pause,
+  RotateCcw,
 } from 'lucide-react';
 
 const PROFILE_TABS = [
@@ -57,6 +62,7 @@ export default function Profile() {
 
   useEffect(() => {
     contentScrollRef.current?.scrollTo({ top: 0 });
+    soundService.stopPreview();
   }, [activeTab]);
 
   // Google Link / Unlink state
@@ -113,11 +119,25 @@ export default function Profile() {
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Giao diện & Âm thanh
+  // Giao diện & Âm thanh (Tách rõ 3 trạng thái: savedRingtoneId / draftRingtoneId / previewingRingtoneId)
   const [isSoundEnabled, setIsSoundEnabled] = useState(() => soundService.isSoundEnabled());
   const [isRingtoneEnabled, setIsRingtoneEnabled] = useState(() => soundService.isRingtoneEnabled());
   const [soundVolume, setSoundVolume] = useState(() => soundService.getVolume());
-  const [isPreviewingRingtone, setIsPreviewingRingtone] = useState(false);
+  const savedRingtoneId =
+    user?.chatSettings?.incomingRingtone || soundService.getSelectedRingtoneId();
+  const [draftRingtoneId, setDraftRingtoneId] = useState(() => savedRingtoneId);
+  const [previewingRingtoneId, setPreviewingRingtoneId] = useState(null);
+  const [ringtoneSaving, setRingtoneSaving] = useState(false);
+  const [ringtoneStatusMsg, setRingtoneStatusMsg] = useState('');
+  const [ringtoneErrorMsg, setRingtoneErrorMsg] = useState('');
+  const isRingtoneDirty = draftRingtoneId !== savedRingtoneId;
+
+  useEffect(() => {
+    soundService.syncFromUser(user);
+    if (user?.chatSettings?.incomingRingtone) {
+      setDraftRingtoneId(user.chatSettings.incomingRingtone);
+    }
+  }, [user?.chatSettings?.incomingRingtone]);
 
   useEffect(() => {
     const unsubscribe = soundService.subscribe((_, state) => {
@@ -125,10 +145,12 @@ export default function Profile() {
         setIsSoundEnabled(state.soundEnabled);
         setIsRingtoneEnabled(state.ringtoneEnabled);
         setSoundVolume(state.volume);
+        setPreviewingRingtoneId(state.previewingRingtoneId || null);
       }
     });
     return () => {
       unsubscribe();
+      soundService.stopPreview();
       soundService.stopCallRingtones();
     };
   }, []);
@@ -1449,7 +1471,6 @@ export default function Profile() {
                       onClick={() => {
                         const nextState = soundService.toggleSound();
                         setIsSoundEnabled(nextState);
-                        if (!nextState) setIsPreviewingRingtone(false);
                       }}
                       className={`px-4 py-2 rounded-xl border cw-border transition flex items-center gap-2 text-xs font-medium cursor-pointer self-start sm:self-auto ${
                         isSoundEnabled
@@ -1474,46 +1495,32 @@ export default function Profile() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <span className="text-xs font-semibold cw-text-main block">
-                        Nhạc chuông cuộc gọi đến (Piano)
+                        Âm thanh cuộc gọi đến
                       </span>
                       <span className="text-[11px] cw-text-secondary">
-                        Giai điệu Piano lãng mạn, lặp mượt khi có cuộc gọi đến
+                        Đang áp dụng: <strong>{getRingtoneById(savedRingtoneId).name}</strong>
+                        {isRingtoneDirty && (
+                          <span className="ml-1.5 text-amber-600 dark:text-amber-400 font-medium">
+                            • Đã chọn tạm: {getRingtoneById(draftRingtoneId).name} (chưa lưu)
+                          </span>
+                        )}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={!isSoundEnabled || !isRingtoneEnabled}
-                        onClick={() => {
-                          if (isPreviewingRingtone) {
-                            soundService.stopCallRingtones();
-                            setIsPreviewingRingtone(false);
-                          } else {
-                            soundService.playIncomingRingtone();
-                            setIsPreviewingRingtone(true);
-                          }
-                        }}
-                        className="px-3 py-2 rounded-xl border cw-border cw-surface-secondary hover:bg-blue-500/10 text-xs font-medium cw-text-main transition disabled:opacity-40 cursor-pointer"
-                      >
-                        {isPreviewingRingtone ? 'Dừng nghe thử' : 'Nghe thử'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!isSoundEnabled}
-                        onClick={() => {
-                          const nextState = soundService.toggleRingtone();
-                          setIsRingtoneEnabled(nextState);
-                          if (!nextState) setIsPreviewingRingtone(false);
-                        }}
-                        className={`px-3.5 py-2 rounded-xl border cw-border transition text-xs font-medium disabled:opacity-40 cursor-pointer ${
-                          isRingtoneEnabled && isSoundEnabled
-                            ? 'cw-soft-blue cw-text-primary'
-                            : 'text-slate-500 bg-slate-100 dark:bg-slate-800'
-                        }`}
-                      >
-                        {isRingtoneEnabled ? 'Đang bật chuông' : 'Đã tắt chuông'}
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      disabled={!isSoundEnabled}
+                      onClick={() => {
+                        const nextState = soundService.toggleRingtone();
+                        setIsRingtoneEnabled(nextState);
+                      }}
+                      className={`px-3.5 py-2 rounded-xl border cw-border transition text-xs font-medium disabled:opacity-40 cursor-pointer self-start sm:self-auto ${
+                        isRingtoneEnabled && isSoundEnabled
+                          ? 'cw-soft-blue cw-text-primary'
+                          : 'text-slate-500 bg-slate-100 dark:bg-slate-800'
+                      }`}
+                    >
+                      {isRingtoneEnabled ? 'Đang bật chuông' : 'Đã tắt chuông'}
+                    </button>
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1543,6 +1550,180 @@ export default function Profile() {
                         className="w-full accent-blue-500 cursor-pointer disabled:opacity-40"
                       />
                       <Volume2 className="w-3.5 h-3.5 cw-text-secondary shrink-0" />
+                    </div>
+                  </div>
+
+                  {/* Mục lựa chọn Nhạc chuông cuộc gọi đến */}
+                  <div className="pt-4 border-t cw-border space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-semibold cw-text-main flex items-center gap-1.5">
+                          <Music className="w-4 h-4 cw-text-primary" />
+                          <span>Nhạc chuông cuộc gọi đến</span>
+                        </span>
+                        <span className="text-[11px] cw-text-secondary">
+                          Bấm chọn để chuẩn bị hoặc Play để nghe thử; chỉ áp dụng thật khi bấm &quot;Lưu nhạc chuông&quot;
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={ringtoneSaving || draftRingtoneId === DEFAULT_RINGTONE_ID}
+                        onClick={() => {
+                          setDraftRingtoneId(DEFAULT_RINGTONE_ID);
+                          setRingtoneStatusMsg('');
+                          setRingtoneErrorMsg('');
+                        }}
+                        className="px-3 py-1.5 rounded-xl border cw-border cw-surface-secondary hover:bg-blue-500/10 text-[11px] font-medium cw-text-secondary hover:cw-text-main inline-flex items-center gap-1 transition disabled:opacity-40 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Mặc định</span>
+                      </button>
+                    </div>
+
+                    {ringtoneErrorMsg && (
+                      <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{ringtoneErrorMsg}</span>
+                      </div>
+                    )}
+
+                    {ringtoneStatusMsg && (
+                      <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 text-xs flex items-center gap-2">
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>{ringtoneStatusMsg}</span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {RINGTONES.map((ringtone) => {
+                        const isSaved = savedRingtoneId === ringtone.id;
+                        const isDraft = draftRingtoneId === ringtone.id;
+                        const isPlaying = previewingRingtoneId === ringtone.id;
+                        return (
+                          <div
+                            key={ringtone.id}
+                            onClick={() => {
+                              setDraftRingtoneId(ringtone.id);
+                              setRingtoneStatusMsg('');
+                              setRingtoneErrorMsg('');
+                            }}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setDraftRingtoneId(ringtone.id);
+                              }
+                            }}
+                            className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 transition cursor-pointer ${
+                              isDraft
+                                ? 'cw-soft-blue border-blue-500/50 ring-1 ring-blue-500/30'
+                                : isSaved
+                                  ? 'border-emerald-500/40 bg-emerald-500/5'
+                                  : 'cw-surface-secondary/50 cw-border hover:border-blue-400/50'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <span className="text-xs font-semibold cw-text-main truncate">
+                                  {ringtone.name}
+                                </span>
+                                {isSaved && (
+                                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[10px] font-semibold shrink-0">
+                                    Đang áp dụng
+                                  </span>
+                                )}
+                                {isDraft && !isSaved && (
+                                  <span className="px-1.5 py-0.5 rounded-md bg-blue-500/15 text-blue-600 dark:text-blue-400 text-[10px] font-semibold shrink-0">
+                                    Đã chọn
+                                  </span>
+                                )}
+                                {ringtone.isDefault && !isSaved && !isDraft && (
+                                  <span className="px-1.5 py-0.5 rounded-md bg-slate-500/15 cw-text-secondary text-[10px] font-semibold shrink-0">
+                                    Mặc định
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] cw-text-secondary mt-0.5">
+                                {isPlaying ? (
+                                  <span className="text-blue-600 dark:text-blue-400 font-semibold">
+                                    Đang phát nghe thử...
+                                  </span>
+                                ) : (
+                                  <span>{ringtone.durationHint} • MP3</span>
+                                )}
+                              </p>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                setRingtoneErrorMsg('');
+                                const res = await soundService.previewRingtone(ringtone.id);
+                                if (!res.ok && !res.stopped) {
+                                  setRingtoneErrorMsg(
+                                    'Trình duyệt không cho phép phát âm thanh lúc này. Vui lòng thử chạm lại nút Phát.'
+                                  );
+                                }
+                              }}
+                              aria-label={isPlaying ? `Dừng nghe thử ${ringtone.name}` : `Nghe thử ${ringtone.name}`}
+                              className={`p-2 rounded-xl border transition shrink-0 cursor-pointer ${
+                                isPlaying
+                                  ? 'bg-blue-600 text-white border-blue-600'
+                                  : 'cw-surface cw-border cw-text-main hover:bg-blue-500/10'
+                              }`}
+                            >
+                              {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                      {isRingtoneDirty && (
+                        <button
+                          type="button"
+                          disabled={ringtoneSaving}
+                          onClick={() => {
+                            setDraftRingtoneId(savedRingtoneId);
+                            setRingtoneStatusMsg('');
+                            setRingtoneErrorMsg('');
+                          }}
+                          className="px-4 py-2.5 rounded-xl border cw-border cw-surface-secondary hover:bg-blue-500/10 text-xs font-semibold cw-text-secondary hover:cw-text-main cursor-pointer"
+                        >
+                          Hủy chọn tạm
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={ringtoneSaving || !isRingtoneDirty}
+                        onClick={async () => {
+                          setRingtoneSaving(true);
+                          setRingtoneErrorMsg('');
+                          setRingtoneStatusMsg('');
+                          try {
+                            const res = await authService.updateRingtone(draftRingtoneId);
+                            soundService.setSelectedRingtoneId(draftRingtoneId);
+                            if (res.user) syncUser(res.user);
+                            setRingtoneStatusMsg(
+                              res.message || 'Đã lưu nhạc chuông cuộc gọi đến thành công.'
+                            );
+                          } catch (err) {
+                            setRingtoneErrorMsg(
+                              err.response?.data?.message || 'Không thể lưu nhạc chuông lúc này.'
+                            );
+                          } finally {
+                            setRingtoneSaving(false);
+                          }
+                        }}
+                        className="px-5 py-2.5 rounded-xl cw-btn-primary text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                      >
+                        {ringtoneSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                        <span>{ringtoneSaving ? 'Đang lưu...' : 'Lưu nhạc chuông'}</span>
+                      </button>
                     </div>
                   </div>
                 </div>

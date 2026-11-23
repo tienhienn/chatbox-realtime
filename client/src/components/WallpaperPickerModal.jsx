@@ -1,7 +1,7 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { authService } from '../services/auth.service';
 import { chatService } from '../services/chat.service';
-import { WALLPAPER_PRESETS, getWallpaperContainerStyle } from '../utils/wallpapers';
+import { WALLPAPER_PRESETS, getWallpaperThemeTokens } from '../utils/wallpapers';
 import { useTheme } from '../context/ThemeContext';
 import { X, Image as ImageIcon, Upload, RotateCcw, Check, Loader2, AlertCircle } from 'lucide-react';
 
@@ -20,6 +20,13 @@ export default function WallpaperPickerModal({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setScope(conversationId ? 'conversation' : 'default');
+    setSelected(currentWallpaper || { type: 'preset', value: 'default' });
+    setErrorMsg('');
+  }, [isOpen, conversationId, currentWallpaper]);
 
   if (!isOpen) return null;
 
@@ -91,7 +98,7 @@ export default function WallpaperPickerModal({
     }
   };
 
-  const previewStyle = getWallpaperContainerStyle(selected, isDark);
+  const previewTokens = getWallpaperThemeTokens(selected, isDark);
 
   return (
     <div
@@ -102,10 +109,15 @@ export default function WallpaperPickerModal({
     >
       <div className="cw-surface border cw-border rounded-3xl w-full max-w-lg p-5 sm:p-6 cw-popover-shadow space-y-4 max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b cw-border">
-          <h3 id="wallpaper-modal-title" className="text-base font-bold cw-text-main flex items-center gap-2">
-            <ImageIcon className="w-4 h-4 cw-text-primary" />
-            <span>Đổi hình nền trò chuyện</span>
-          </h3>
+          <div>
+            <h3 id="wallpaper-modal-title" className="text-base font-bold cw-text-main flex items-center gap-2">
+              <ImageIcon className="w-4 h-4 cw-text-primary" />
+              <span>Đổi hình nền trò chuyện</span>
+            </h3>
+            <p className="text-[11px] cw-text-secondary mt-0.5">
+              Chọn để xem trước; chỉ thay đổi thật khi nhấn &quot;Áp dụng hình nền&quot;
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -148,13 +160,13 @@ export default function WallpaperPickerModal({
 
         {/* Xem trước khung chat */}
         <div
-          className="rounded-2xl border cw-border p-4 space-y-2.5 min-h-[120px] flex flex-col justify-center cw-bg-chat"
-          style={previewStyle}
+          className="rounded-2xl border cw-border p-4 space-y-2.5 min-h-[124px] flex flex-col justify-center cw-bg-chat"
+          style={previewTokens.containerStyle}
         >
-          <div className="self-start max-w-[75%] px-3.5 py-2 rounded-2xl rounded-bl-sm cw-surface border cw-border text-xs cw-text-main shadow-2xs">
+          <div className={`self-start max-w-[78%] px-3.5 py-2 rounded-2xl rounded-bl-xs text-xs ${previewTokens.otherBubbleClass}`}>
             Xin chào! Đây là xem trước hình nền {conversationName ? `cho "${conversationName}"` : 'mặc định'}.
           </div>
-          <div className="self-end max-w-[75%] px-3.5 py-2 rounded-2xl rounded-br-sm cw-btn-primary text-xs shadow-2xs">
+          <div className={`self-end max-w-[78%] px-3.5 py-2 rounded-2xl rounded-br-xs text-xs ${previewTokens.ownBubbleClass}`}>
             Nhìn rất rõ nét và hài hòa!
           </div>
         </div>

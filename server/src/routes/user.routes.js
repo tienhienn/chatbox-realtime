@@ -5,6 +5,7 @@ import {
   getUserById,
   updateMe,
   updateMyWallpaper,
+  updateMyRingtone,
   getBlockedUsers,
   blockUser,
   unblockUser,
@@ -20,6 +21,7 @@ router.get('/suggestions', getFriendSuggestions);
 router.get('/blocked', getBlockedUsers);
 router.patch('/me', updateMe);
 router.patch('/me/wallpaper', updateMyWallpaper);
+router.patch('/me/ringtone', updateMyRingtone);
 router.post('/:id/block', blockUser);
 router.delete('/:id/block', unblockUser);
 router.get('/:id', getUserById);

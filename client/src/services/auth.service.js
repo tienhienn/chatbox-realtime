@@ -100,6 +100,11 @@ export const authService = {
     return res.data;
   },
 
+  async updateRingtone(ringtoneId) {
+    const res = await api.patch('/users/me/ringtone', { ringtoneId });
+    return res.data;
+  },
+
   async getFriendSuggestions() {
     const res = await api.get('/users/suggestions');
     return res.data;

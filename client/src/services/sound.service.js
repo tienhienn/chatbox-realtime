@@ -14,18 +14,22 @@
  * - Dừng ngay lập tức khi bắt máy, từ chối, hủy, timeout hoặc mất kết nối
  */
 
+import { DEFAULT_RINGTONE_ID, RINGTONE_ID_SET, getRingtoneById } from '../config/ringtones.js';
+
 const STORAGE_KEY_SOUND_ENABLED = 'chatweb_sound_enabled';
 const STORAGE_KEY_RINGTONE_ENABLED = 'chatweb_ringtone_enabled';
 const STORAGE_KEY_SOUND_VOLUME = 'chatweb_sound_volume';
-
-const INCOMING_RINGTONE_URL = new URL('../assets/sounds/incoming-call.mp3', import.meta.url).href;
+const STORAGE_KEY_INCOMING_RINGTONE = 'chatweb_incoming_ringtone';
 
 class SoundService {
   constructor() {
     this.soundEnabled = this.loadBooleanPreference(STORAGE_KEY_SOUND_ENABLED, true);
     this.ringtoneEnabled = this.loadBooleanPreference(STORAGE_KEY_RINGTONE_ENABLED, true);
     this.volume = this.loadVolumePreference();
+    this.selectedRingtoneId = this.loadRingtonePreference();
     this.audioElements = {};
+    this.previewAudio = null;
+    this.previewingRingtoneId = null;
     this.audioUnlocked = false;
     this.currentPlayingCategory = 'none'; // 'incoming' | 'outgoing' | 'none'
     this.pendingBlockedCategory = null; // Lưu loại chuông bị autoplay chặn để phát bù khi user chạm màn hình
@@ -37,6 +41,16 @@ class SoundService {
 
     // Lắng nghe tương tác đầu tiên để mở khóa Autoplay trên iOS / Android
     this.setupAutoplayUnlock();
+  }
+
+  loadRingtonePreference() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_INCOMING_RINGTONE);
+      if (saved && RINGTONE_ID_SET.has(saved)) return saved;
+      return DEFAULT_RINGTONE_ID;
+    } catch (_) {
+      return DEFAULT_RINGTONE_ID;
+    }
   }
 
   loadBooleanPreference(key, defaultValue) {
@@ -65,10 +79,11 @@ class SoundService {
     if (typeof window === 'undefined' && typeof globalThis.Audio === 'undefined') return;
 
     try {
-      // 1. Nhạc chuông gọi đến: Piano lãng mạn từ src/assets/sounds (lặp mượt)
-      const incoming = new Audio(INCOMING_RINGTONE_URL);
+      const ringtone = getRingtoneById(this.selectedRingtoneId);
+      // 1. Nhạc chuông gọi đến: tải lười (preload='none') theo bài đã chọn
+      const incoming = new Audio(ringtone.file);
       incoming.loop = true;
-      incoming.preload = 'auto';
+      incoming.preload = 'none';
       incoming.volume = this.volume;
 
       // 2. Âm báo gọi đi (lặp lại liên tục)
@@ -191,12 +206,97 @@ class SoundService {
       soundEnabled: this.soundEnabled,
       ringtoneEnabled: this.ringtoneEnabled,
       volume: this.volume,
+      selectedRingtoneId: this.selectedRingtoneId,
+      previewingRingtoneId: this.previewingRingtoneId,
+      autoplayBlocked: this.pendingBlockedCategory === 'incoming',
     };
     this.listeners.forEach((cb) => {
       try {
         cb(this.soundEnabled, state);
       } catch (_) {}
     });
+  }
+
+  getSelectedRingtoneId() {
+    return this.selectedRingtoneId;
+  }
+
+  setSelectedRingtoneId(ringtoneId) {
+    const validId = RINGTONE_ID_SET.has(ringtoneId) ? ringtoneId : DEFAULT_RINGTONE_ID;
+    this.selectedRingtoneId = validId;
+    try {
+      localStorage.setItem(STORAGE_KEY_INCOMING_RINGTONE, validId);
+    } catch (_) {}
+
+    const ringtone = getRingtoneById(validId);
+    if (this.audioElements.incoming) {
+      const wasPlayingIncoming =
+        this.currentPlayingCategory === 'incoming' && !this.audioElements.incoming.paused;
+      if (!wasPlayingIncoming) {
+        this.audioElements.incoming.src = ringtone.file;
+      }
+    }
+    this.notifyListeners();
+    return validId;
+  }
+
+  syncFromUser(user) {
+    const serverRingtoneId = user?.chatSettings?.incomingRingtone;
+    if (serverRingtoneId && RINGTONE_ID_SET.has(serverRingtoneId)) {
+      if (serverRingtoneId !== this.selectedRingtoneId) {
+        this.setSelectedRingtoneId(serverRingtoneId);
+      }
+    }
+  }
+
+  async previewRingtone(ringtoneId) {
+    if (typeof window === 'undefined' && typeof globalThis.Audio === 'undefined') {
+      return { ok: false, reason: 'unsupported' };
+    }
+    const ringtone = getRingtoneById(ringtoneId);
+    if (this.previewingRingtoneId === ringtone.id && this.previewAudio && !this.previewAudio.paused) {
+      this.stopPreview();
+      return { ok: true, stopped: true };
+    }
+
+    this.stopPreview();
+    this.stopCallRingtones();
+
+    try {
+      const audio = new Audio(ringtone.file);
+      audio.loop = false;
+      audio.volume = this.volume;
+      audio.onended = () => {
+        if (this.previewAudio === audio) {
+          this.previewingRingtoneId = null;
+          this.notifyListeners();
+        }
+      };
+      this.previewAudio = audio;
+      this.previewingRingtoneId = ringtone.id;
+      this.notifyListeners();
+
+      const p = audio.play();
+      if (p !== undefined) {
+        await p;
+      }
+      return { ok: true, ringtoneId: ringtone.id };
+    } catch (err) {
+      this.previewingRingtoneId = null;
+      this.notifyListeners();
+      return { ok: false, reason: err?.name || 'play_failed' };
+    }
+  }
+
+  stopPreview() {
+    if (this.previewAudio) {
+      this.safeStop(this.previewAudio);
+      this.previewAudio = null;
+    }
+    if (this.previewingRingtoneId !== null) {
+      this.previewingRingtoneId = null;
+      this.notifyListeners();
+    }
   }
 
   isSoundEnabled() {
@@ -259,6 +359,11 @@ class SoundService {
         } catch (_) {}
       }
     });
+    if (this.previewAudio) {
+      try {
+        this.previewAudio.volume = clamped;
+      } catch (_) {}
+    }
 
     this.notifyListeners();
     return this.volume;
@@ -315,11 +420,16 @@ class SoundService {
       return;
     }
 
+    this.stopPreview();
     this.safeStop(this.audioElements.outgoing);
     this.safeStop(this.audioElements.callEnd);
 
     this.currentPlayingCategory = 'incoming';
     if (audio) {
+      const ringtone = getRingtoneById(this.selectedRingtoneId);
+      if (!audio.src || !audio.src.endsWith(ringtone.file)) {
+        audio.src = ringtone.file;
+      }
       audio.currentTime = 0;
       this.safePlay(audio, 'incoming');
     }
@@ -397,8 +507,10 @@ class SoundService {
   stopCallRingtones() {
     this.currentPlayingCategory = 'none';
     this.pendingBlockedCategory = null;
+    this.stopPreview();
     this.safeStop(this.audioElements.incoming);
     this.safeStop(this.audioElements.outgoing);
+    this.notifyListeners();
   }
 
   /**
@@ -407,9 +519,11 @@ class SoundService {
   stopAll() {
     this.currentPlayingCategory = 'none';
     this.pendingBlockedCategory = null;
+    this.stopPreview();
     Object.values(this.audioElements).forEach((audio) => {
       this.safeStop(audio);
     });
+    this.notifyListeners();
   }
 }
 

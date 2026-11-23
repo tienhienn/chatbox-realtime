@@ -184,6 +184,12 @@ const userSchema = new mongoose.Schema(
       },
     ],
     chatSettings: {
+      incomingRingtone: {
+        type: String,
+        trim: true,
+        default: 'e-la-khong-the',
+        maxlength: 80,
+      },
       defaultWallpaper: {
         type: { type: String, enum: ['preset', 'image'], default: 'preset' },
         value: { type: String, default: 'default', maxlength: 500 },
