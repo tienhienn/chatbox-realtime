@@ -35,6 +35,10 @@ const conversationSchema = new mongoose.Schema(
         ref: 'User',
       },
     ],
+    allowMemberInvite: {
+      type: Boolean,
+      default: true,
+    },
     mutedBy: [
       {
         type: mongoose.Schema.Types.ObjectId,

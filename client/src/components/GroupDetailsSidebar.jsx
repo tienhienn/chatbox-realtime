@@ -78,6 +78,8 @@ export default function GroupDetailsSidebar({
     (conversation?.admins || []).some(
       (a) => (a._id || a).toString() === currentUser?._id?.toString()
     );
+  const canInviteMembers =
+    isCurrentMember && (conversation?.allowMemberInvite !== false || isCurrentAdmin);
 
   // Chỉnh sửa tên nhóm
   const [isEditingName, setIsEditingName] = useState(false);
@@ -336,11 +338,17 @@ export default function GroupDetailsSidebar({
     setAddingMemberId(targetUser._id);
     try {
       const res = await chatService.addMembers(conversation._id, [targetUser._id]);
-      if (res.success && res.conversation) {
-        onConversationUpdated(res.conversation);
+      if (res.success) {
+        if (res.conversation && (res.addedMemberIds || []).length > 0) {
+          onConversationUpdated?.(res.conversation);
+        }
         setMemberSearchQuery('');
         setMemberSearchResults([]);
-        showToast(`Đã thêm ${targetUser.displayName} vào nhóm.`, 'success');
+        setShowAddMemberBox(false);
+        showToast(
+          res.message || `Đã xử lý lời mời cho ${targetUser.displayName || targetUser.username}.`,
+          'success'
+        );
       }
     } catch (err) {
       showToast(
@@ -817,6 +825,51 @@ export default function GroupDetailsSidebar({
               {expandedSections.members && (
                 <div className="px-3 pb-3 space-y-2.5 border-t cw-border pt-2.5">
                   {isCurrentAdmin && (
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl cw-surface border cw-border">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold cw-text-main">
+                          Cho phép thành viên mời người
+                        </p>
+                        <p className="text-[11px] cw-text-secondary">
+                          Thành viên thường có thể mời bạn bè hoặc gửi lời mời nhóm
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const nextVal = conversation?.allowMemberInvite === false;
+                            const res = await chatService.updateConversation(conversation._id, {
+                              allowMemberInvite: nextVal,
+                            });
+                            if (res.success && res.conversation) {
+                              onConversationUpdated?.(res.conversation);
+                              showToast(
+                                nextVal
+                                  ? 'Đã bật quyền mời thành viên cho mọi người.'
+                                  : 'Đã giới hạn chỉ quản trị viên được mời thành viên.',
+                                'info'
+                              );
+                            }
+                          } catch (err) {
+                            showToast(
+                              err.response?.data?.message || 'Không thể cập nhật quyền mời.',
+                              'error'
+                            );
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition ${
+                          conversation?.allowMemberInvite !== false
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-slate-500/15 cw-text-secondary'
+                        }`}
+                      >
+                        {conversation?.allowMemberInvite !== false ? 'Đang bật' : 'Đã tắt'}
+                      </button>
+                    </div>
+                  )}
+
+                  {canInviteMembers && (
                     <div className="space-y-2">
                       <button
                         type="button"

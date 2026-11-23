@@ -163,6 +163,26 @@ export const chatService = {
     return res.data;
   },
 
+  async getGroupInvitations() {
+    const res = await api.get('/conversations/group-invitations');
+    return res.data;
+  },
+
+  async acceptGroupInvitation(invitationId) {
+    const res = await api.post(`/conversations/group-invitations/${invitationId}/accept`);
+    return res.data;
+  },
+
+  async rejectGroupInvitation(invitationId) {
+    const res = await api.post(`/conversations/group-invitations/${invitationId}/reject`);
+    return res.data;
+  },
+
+  async cancelGroupInvitation(invitationId) {
+    const res = await api.post(`/conversations/group-invitations/${invitationId}/cancel`);
+    return res.data;
+  },
+
   async addOrUpdateReaction(messageId, emoji) {
     const res = await api.post(`/messages/${messageId}/reactions`, { emoji });
     return res.data;
