@@ -23,7 +23,7 @@ const otpChallengeSchema = new mongoose.Schema(
     },
     purpose: {
       type: String,
-      enum: ['password_reset', 'set_password'],
+      enum: ['password_reset', 'set_password', 'link_email', 'change_email'],
       required: true,
     },
     otpHmac: {

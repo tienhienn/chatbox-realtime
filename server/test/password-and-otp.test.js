@@ -104,7 +104,7 @@ async function run() {
       passwordHash: await User.hashPassword(initialPwd),
       displayName: 'Local Test User',
       authProviders: ['local'],
-      emailVerified: false,
+      emailVerified: true,
     });
     createdUserIds.push(localUser._id);
 
@@ -388,9 +388,9 @@ async function run() {
     const statuses = [resetRace1.status, resetRace2.status].sort();
     assert.deepEqual(statuses, [200, 400], '5. Chỉ 1 request đồng thời được phép dùng resetToken/OTP');
 
-    // Không tự động đánh dấu emailVerified = true cho tài khoản local cũ chưa xác minh
+    // Tài khoản đã xác minh email giữ nguyên emailVerified = true sau reset
     const refreshedLocal = await User.findById(localUser._id);
-    assert.equal(refreshedLocal.emailVerified, false, 'F. Không tự đặt emailVerified=true khi quên mật khẩu');
+    assert.equal(refreshedLocal.emailVerified, true, 'F. Giữ nguyên emailVerified=true sau khi reset mật khẩu');
 
     // JWT cũ từ lần đăng nhập trước khi reset phải bị vô hiệu hóa
     const oldTokenBeforeReset = await apiJson(

@@ -169,7 +169,7 @@ export default function ForgotPassword() {
             Khôi phục mật khẩu
           </h1>
           <p className="text-xs sm:text-sm cw-text-secondary mt-1">
-            {step === 'email' && 'Nhập email đăng ký để nhận mã xác minh OTP 6 chữ số'}
+            {step === 'email' && 'Nhập email đã liên kết & xác minh để nhận mã OTP 6 chữ số'}
             {step === 'otp' && 'Nhập mã OTP 6 chữ số vừa được gửi đến email của bạn'}
             {step === 'reset' && 'Tạo mật khẩu mới an toàn cho tài khoản ChatWeb'}
             {step === 'done' && 'Mật khẩu của bạn đã được cập nhật thành công'}
@@ -213,6 +213,10 @@ export default function ForgotPassword() {
               onToken={(token) => setTurnstileToken(token)}
               resetTrigger={turnstileResetCounter}
             />
+
+            <div className="p-3 rounded-xl cw-surface-secondary border cw-border text-xs cw-text-secondary leading-relaxed">
+              Chỉ các tài khoản đã <strong>liên kết và xác minh email</strong> mới nhận được mã OTP khôi phục. Nếu tài khoản có liên kết Google, bạn có thể quay lại và chọn <strong>Tiếp tục với Google</strong>. Nếu tài khoản chỉ dùng mật khẩu và chưa liên kết email, OTP không thể khôi phục tự động.
+            </div>
 
             <button
               type="submit"

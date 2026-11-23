@@ -121,6 +121,15 @@ export const getUserById = async (req, res, next) => {
 
 export const updateMe = async (req, res, next) => {
   try {
+    if (req.body && ('email' in req.body || 'emailVerified' in req.body)) {
+      return res.status(400).json({
+        success: false,
+        code: 'EMAIL_UPDATE_FORBIDDEN_HERE',
+        message:
+          'Không thể thay đổi email trực tiếp tại đây. Vui lòng sử dụng mục Email khôi phục trong Bảo mật tài khoản.',
+      });
+    }
+
     const { displayName, bio, avatarUrl } = req.body;
     const updates = {};
 

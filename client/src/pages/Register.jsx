@@ -7,18 +7,17 @@ import GoogleSignInButton from '../components/GoogleSignInButton';
 import {
   Lock,
   User,
-  Mail,
   Smile,
   AlertCircle,
   Loader2,
   Eye,
   EyeOff,
+  Info,
 } from 'lucide-react';
 
 export default function Register() {
   const [formData, setFormData] = useState({
     username: '',
-    email: '',
     displayName: '',
     password: '',
     confirmPassword: '',
@@ -35,10 +34,10 @@ export default function Register() {
     e.preventDefault();
     setError('');
 
-    const { username, email, displayName, password, confirmPassword } = formData;
+    const { username, displayName, password, confirmPassword } = formData;
 
-    if (!username.trim() || !email.trim() || !displayName.trim() || !password) {
-      setError('Vui lòng điền đầy đủ tất cả các thông tin bắt buộc.');
+    if (!username.trim() || !password) {
+      setError('Vui lòng nhập tên đăng nhập và mật khẩu.');
       return;
     }
 
@@ -66,8 +65,7 @@ export default function Register() {
     try {
       await register({
         username: username.trim(),
-        email: email.trim(),
-        displayName: displayName.trim(),
+        displayName: displayName.trim() || username.trim(),
         password,
       });
       navigate('/');
@@ -113,7 +111,7 @@ export default function Register() {
               htmlFor="reg-displayname"
               className="block text-xs font-semibold cw-text-main mb-1.5"
             >
-              Tên hiển thị
+              Tên hiển thị <span className="cw-text-secondary font-normal">(tùy chọn)</span>
             </label>
             <div className="relative">
               <Smile className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -124,7 +122,7 @@ export default function Register() {
                 onChange={(e) =>
                   setFormData({ ...formData, displayName: e.target.value })
                 }
-                placeholder="Ví dụ: Nguyễn Văn An"
+                placeholder="Ví dụ: Nguyễn Văn An (để trống sẽ dùng tên đăng nhập)"
                 className="w-full cw-input rounded-xl py-2.5 pl-10 pr-4 text-sm"
                 disabled={submitting}
               />
@@ -155,28 +153,11 @@ export default function Register() {
             </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="reg-email"
-              className="block text-xs font-semibold cw-text-main mb-1.5"
-            >
-              Địa chỉ email
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 cw-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="reg-email"
-                type="email"
-                autoComplete="email"
-                value={formData.email}
-                onChange={(e) =>
-                  setFormData({ ...formData, email: e.target.value })
-                }
-                placeholder="Ví dụ: vanan@example.com"
-                className="w-full cw-input rounded-xl py-2.5 pl-10 pr-4 text-sm"
-                disabled={submitting}
-              />
-            </div>
+          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-2.5 text-amber-800 dark:text-amber-300 text-xs leading-relaxed">
+            <Info className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              Hãy liên kết email trong <strong>Hồ sơ → Bảo mật tài khoản</strong> sau khi đăng nhập để có thể khôi phục mật khẩu khi quên.
+            </span>
           </div>
 
           <div>

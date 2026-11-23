@@ -14,6 +14,9 @@ import {
   requestForgotPasswordOtp,
   verifyForgotPasswordOtp,
   resetForgotPassword,
+  requestEmailLinkOtp,
+  confirmEmailLinkOtp,
+  unlinkEmailAccount,
 } from '../controllers/auth.controller.js';
 import { protect } from '../middleware/auth.js';
 import { validateRegister, validateLogin } from '../middleware/validate.js';
@@ -136,6 +139,9 @@ router.post('/set-password/confirm', protect, otpActionLimiter, confirmSetPasswo
 router.post('/forgot-password/request-otp', otpActionLimiter, requestForgotPasswordOtp);
 router.post('/forgot-password/verify-otp', otpActionLimiter, verifyForgotPasswordOtp);
 router.post('/forgot-password/reset', otpActionLimiter, resetForgotPassword);
+router.post('/email/request-otp', protect, otpActionLimiter, requestEmailLinkOtp);
+router.post('/email/confirm', protect, otpActionLimiter, confirmEmailLinkOtp);
+router.post('/email/unlink', protect, otpActionLimiter, unlinkEmailAccount);
 router.post('/logout', logout);
 router.get('/me', protect, getMe);
 
