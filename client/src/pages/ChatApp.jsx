@@ -5130,7 +5130,7 @@ export default function ChatApp() {
                       {/* Nhãn phân cách ngày */}
                       {showDateSeparator && (
                         <div className="flex items-center justify-center my-4">
-                          <span className={`px-3.5 py-1 rounded-full text-[11px] font-medium border cw-border shadow-2xs ${activeWallpaperTheme.isDefault ? 'cw-surface cw-text-secondary' : activeWallpaperTheme.metaPillClass}`}>
+                          <span className={`px-3.5 py-1 rounded-full text-[11px] font-medium shadow-2xs ${activeWallpaperTheme.datePillClass}`}>
                             {formatDateSeparatorVN(msg.createdAt)}
                           </span>
                         </div>
@@ -5184,6 +5184,7 @@ export default function ChatApp() {
                               ) : (
                                 /* Bong bóng tin nhắn */
                                 <div
+                                  style={isMine ? activeWallpaperTheme.ownBubbleStyle : undefined}
                                   className={`rounded-2xl px-4 py-2.5 text-sm transition min-w-0 max-w-full [overflow-wrap:anywhere] [word-break:break-word] ${isMine
                                       ? `${activeWallpaperTheme.ownBubbleClass} ${!isSameGroupAsNext ? 'rounded-br-xs' : ''
                                       }`
@@ -5200,8 +5201,8 @@ export default function ChatApp() {
                                         scrollToMessage(msg.replyTo._id || msg.replyTo)
                                       }
                                       className={`w-full text-left mb-2 p-2.5 rounded-xl text-xs border-l-3 transition block ${isMine
-                                          ? 'bg-black/15 hover:bg-black/25 border-white/80 text-white'
-                                          : 'cw-soft-blue-subtle hover:cw-soft-blue border-blue-500 cw-text-main'
+                                          ? activeWallpaperTheme.replyOwnClass
+                                          : activeWallpaperTheme.replyOtherClass
                                         }`}
                                       title="Nhấn để xem tin nhắn gốc"
                                     >
@@ -5313,7 +5314,7 @@ export default function ChatApp() {
 
                                   {/* Thời gian & trạng thái gửi/đọc */}
                                   <div
-                                    className={`flex items-center gap-1.5 mt-1 text-[10px] ${isMine ? 'text-blue-100 justify-end' : 'cw-text-secondary'
+                                    className={`flex items-center gap-1.5 mt-1 text-[10px] ${isMine ? `${activeWallpaperTheme.ownMetaClass} justify-end` : activeWallpaperTheme.otherMetaClass
                                       }`}
                                   >
                                     {msg.editedAt && !isRecalled && <span>(đã chỉnh sửa)</span>}
@@ -5374,8 +5375,8 @@ export default function ChatApp() {
                                               });
                                             }}
                                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition shadow-2xs cursor-pointer ${isMyReact
-                                                ? 'cw-soft-blue border-blue-500 cw-text-primary font-semibold'
-                                                : 'cw-surface cw-border cw-text-main hover:bg-blue-500/10'
+                                                ? activeWallpaperTheme.reactionActiveClass
+                                                : activeWallpaperTheme.reactionDefaultClass
                                               }`}
                                             title={`Xem ${userList.length} người đã bày tỏ ${emoji}`}
                                           >

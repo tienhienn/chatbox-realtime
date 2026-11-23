@@ -158,16 +158,26 @@ export default function WallpaperPickerModal({
           </div>
         )}
 
-        {/* Xem trước khung chat */}
+        {/* Xem trước khung chat đồng bộ palette thật */}
         <div
-          className="rounded-2xl border cw-border p-4 space-y-2.5 min-h-[124px] flex flex-col justify-center cw-bg-chat"
+          className="rounded-2xl border cw-border p-4 space-y-2.5 min-h-[132px] flex flex-col justify-center cw-bg-chat"
           style={previewTokens.containerStyle}
         >
-          <div className={`self-start max-w-[78%] px-3.5 py-2 rounded-2xl rounded-bl-xs text-xs ${previewTokens.otherBubbleClass}`}>
-            Xin chào! Đây là xem trước hình nền {conversationName ? `cho "${conversationName}"` : 'mặc định'}.
+          <div className="flex justify-center">
+            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium ${previewTokens.datePillClass}`}>
+              Hôm nay
+            </span>
           </div>
-          <div className={`self-end max-w-[78%] px-3.5 py-2 rounded-2xl rounded-br-xs text-xs ${previewTokens.ownBubbleClass}`}>
-            Nhìn rất rõ nét và hài hòa!
+          <div className={`self-start max-w-[78%] px-3.5 py-2 rounded-2xl rounded-bl-xs text-xs ${previewTokens.otherBubbleClass}`}>
+            <p>Xin chào! Đây là xem trước hình nền {conversationName ? `cho "${conversationName}"` : 'mặc định'}.</p>
+            <span className={`block text-[10px] mt-1 ${previewTokens.otherMetaClass}`}>10:30</span>
+          </div>
+          <div
+            style={previewTokens.ownBubbleStyle}
+            className={`self-end max-w-[78%] px-3.5 py-2 rounded-2xl rounded-br-xs text-xs ${previewTokens.ownBubbleClass}`}
+          >
+            <p>Màu bong bóng và chữ rất hài hòa!</p>
+            <span className={`block text-[10px] mt-1 text-right ${previewTokens.ownMetaClass}`}>10:31</span>
           </div>
         </div>
 

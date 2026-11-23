@@ -41,14 +41,15 @@ import {
   Play,
   Pause,
   RotateCcw,
+  MessageSquare,
 } from 'lucide-react';
 
 const PROFILE_TABS = [
-  { id: 'personal', label: 'Thông tin cá nhân', icon: User },
-  { id: 'security', label: 'Bảo mật tài khoản', icon: Lock },
-  { id: 'linked', label: 'Tài khoản liên kết', icon: Link2 },
-  { id: 'appearance', label: 'Giao diện & Thông báo', icon: Palette },
-  { id: 'chat', label: 'Tùy chỉnh trò chuyện', icon: ImageIcon },
+  { id: 'personal', label: 'Thông tin cá nhân', mobileLabel: 'Cá nhân', icon: User },
+  { id: 'security', label: 'Bảo mật tài khoản', mobileLabel: 'Bảo mật', icon: Lock },
+  { id: 'linked', label: 'Tài khoản liên kết', mobileLabel: 'Liên kết', icon: Link2 },
+  { id: 'appearance', label: 'Giao diện & Thông báo', mobileLabel: 'Giao diện', icon: Palette },
+  { id: 'chat', label: 'Tùy chỉnh trò chuyện', mobileLabel: 'Trò chuyện', icon: MessageSquare },
 ];
 
 export default function Profile() {
@@ -455,10 +456,10 @@ export default function Profile() {
               </div>
             </div>
 
-            {/* Menu tab */}
+            {/* Menu tab Desktop (Sidebar dọc) & Mobile (5 tab gọn nhẹ, đủ vùng chạm 44x44px) */}
             <nav
               aria-label="Danh mục cài đặt hồ sơ"
-              className="flex lg:flex-col gap-1.5 overflow-x-auto pb-0.5 lg:pb-0"
+              className="grid grid-cols-5 gap-1 lg:flex lg:flex-col lg:gap-1.5"
             >
               {PROFILE_TABS.map((tab) => {
                 const Icon = tab.icon;
@@ -468,17 +469,20 @@ export default function Profile() {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`flex items-center gap-2.5 lg:gap-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition text-left cursor-pointer shrink-0 ${
+                    className={`relative flex flex-col lg:flex-row items-center justify-center lg:justify-start gap-1 lg:gap-3 min-h-[48px] lg:min-h-0 px-1.5 py-2 lg:px-3.5 lg:py-2.5 rounded-xl text-[11px] lg:text-sm font-semibold transition text-center lg:text-left cursor-pointer ${
                       isActive
                         ? 'cw-btn-primary shadow-xs'
                         : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span>{tab.label}</span>
+                    <span className="lg:hidden truncate max-w-full leading-tight">
+                      {tab.mobileLabel}
+                    </span>
+                    <span className="hidden lg:inline truncate">{tab.label}</span>
                     {tab.id === 'security' && emailStatus !== 'verified' && (
                       <span
-                        className={`ml-auto w-2 h-2 rounded-full shrink-0 ${
+                        className={`absolute top-1.5 right-1.5 lg:static lg:ml-auto w-2 h-2 rounded-full shrink-0 ${
                           isActive ? 'bg-white' : 'bg-amber-500'
                         }`}
                         title="Cần liên kết/xác minh email khôi phục"
@@ -1603,57 +1607,72 @@ export default function Profile() {
                         return (
                           <div
                             key={ringtone.id}
-                            onClick={() => {
+                            onClick={async () => {
                               setDraftRingtoneId(ringtone.id);
                               setRingtoneStatusMsg('');
                               setRingtoneErrorMsg('');
+                              const res = await soundService.previewRingtone(ringtone.id, {
+                                forceRestart: true,
+                              });
+                              if (!res.ok && !res.stopped) {
+                                setRingtoneErrorMsg(
+                                  'Trình duyệt không cho phép tự phát âm thanh. Vui lòng bấm nút Phát trên bài nhạc.'
+                                );
+                              }
                             }}
                             role="button"
                             tabIndex={0}
-                            onKeyDown={(e) => {
+                            onKeyDown={async (e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault();
                                 setDraftRingtoneId(ringtone.id);
+                                await soundService.previewRingtone(ringtone.id, {
+                                  forceRestart: true,
+                                });
                               }
                             }}
-                            className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 transition cursor-pointer ${
+                            className={`h-[84px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2.5 cursor-pointer box-border transition-colors ${
                               isDraft
-                                ? 'cw-soft-blue border-blue-500/50 ring-1 ring-blue-500/30'
+                                ? 'cw-soft-blue border-blue-500 ring-1 ring-inset ring-blue-500/35'
                                 : isSaved
-                                  ? 'border-emerald-500/40 bg-emerald-500/5'
-                                  : 'cw-surface-secondary/50 cw-border hover:border-blue-400/50'
+                                  ? 'border-emerald-500/50 bg-emerald-500/5'
+                                  : 'cw-surface-secondary/50 cw-border hover:border-blue-400/60'
                             }`}
                           >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <div className="min-w-0 flex-1 flex flex-col justify-center gap-1">
+                              <div className="flex items-center gap-1.5 min-w-0 h-5">
                                 <span className="text-xs font-semibold cw-text-main truncate">
                                   {ringtone.name}
                                 </span>
-                                {isSaved && (
-                                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[10px] font-semibold shrink-0">
-                                    Đang áp dụng
-                                  </span>
-                                )}
-                                {isDraft && !isSaved && (
-                                  <span className="px-1.5 py-0.5 rounded-md bg-blue-500/15 text-blue-600 dark:text-blue-400 text-[10px] font-semibold shrink-0">
-                                    Đã chọn
-                                  </span>
-                                )}
-                                {ringtone.isDefault && !isSaved && !isDraft && (
-                                  <span className="px-1.5 py-0.5 rounded-md bg-slate-500/15 cw-text-secondary text-[10px] font-semibold shrink-0">
-                                    Mặc định
-                                  </span>
-                                )}
                               </div>
-                              <p className="text-[11px] cw-text-secondary mt-0.5">
-                                {isPlaying ? (
-                                  <span className="text-blue-600 dark:text-blue-400 font-semibold">
-                                    Đang phát nghe thử...
-                                  </span>
-                                ) : (
-                                  <span>{ringtone.durationHint} • MP3</span>
-                                )}
-                              </p>
+                              <div className="flex items-center justify-between gap-1.5 h-4 min-w-0">
+                                <span className="text-[11px] cw-text-secondary truncate">
+                                  {isPlaying ? (
+                                    <span className="text-blue-600 dark:text-blue-400 font-semibold">
+                                      Đang phát nghe thử...
+                                    </span>
+                                  ) : (
+                                    `${ringtone.durationHint} • MP3`
+                                  )}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {isSaved && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[10px] font-semibold leading-none">
+                                      Đang áp dụng
+                                    </span>
+                                  )}
+                                  {isDraft && !isSaved && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-blue-500/15 text-blue-600 dark:text-blue-400 text-[10px] font-semibold leading-none">
+                                      Đã chọn
+                                    </span>
+                                  )}
+                                  {ringtone.isDefault && !isSaved && !isDraft && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-slate-500/15 cw-text-secondary text-[10px] font-semibold leading-none">
+                                      Mặc định
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
                             </div>
 
                             <button
@@ -1669,7 +1688,7 @@ export default function Profile() {
                                 }
                               }}
                               aria-label={isPlaying ? `Dừng nghe thử ${ringtone.name}` : `Nghe thử ${ringtone.name}`}
-                              className={`p-2 rounded-xl border transition shrink-0 cursor-pointer ${
+                              className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                                 isPlaying
                                   ? 'bg-blue-600 text-white border-blue-600'
                                   : 'cw-surface cw-border cw-text-main hover:bg-blue-500/10'

@@ -249,12 +249,17 @@ class SoundService {
     }
   }
 
-  async previewRingtone(ringtoneId) {
+  async previewRingtone(ringtoneId, { forceRestart = false } = {}) {
     if (typeof window === 'undefined' && typeof globalThis.Audio === 'undefined') {
       return { ok: false, reason: 'unsupported' };
     }
     const ringtone = getRingtoneById(ringtoneId);
-    if (this.previewingRingtoneId === ringtone.id && this.previewAudio && !this.previewAudio.paused) {
+    if (
+      !forceRestart &&
+      this.previewingRingtoneId === ringtone.id &&
+      this.previewAudio &&
+      !this.previewAudio.paused
+    ) {
       this.stopPreview();
       return { ok: true, stopped: true };
     }
