@@ -411,21 +411,44 @@ export const acceptFriendRequest = async (req, res, next) => {
       { upsert: true, new: true }
     );
 
-    // Tự động mở quyền hội thoại riêng tư nếu có
-    await Conversation.updateOne(
-      { type: 'private', privateKey: pairKey },
+    // Tự động mở quyền hội thoại riêng tư nếu có (khớp privateKey hoặc 2 thành viên)
+    const acceptedAt = new Date();
+    const updatedConv = await Conversation.findOneAndUpdate(
+      {
+        type: 'private',
+        $or: [
+          { privateKey: pairKey },
+          {
+            members: {
+              $all: [
+                new mongoose.Types.ObjectId(currentUserId),
+                new mongoose.Types.ObjectId(requesterIdStr),
+              ],
+              $size: 2,
+            },
+          },
+        ],
+      },
       {
         $set: {
           'messageRequest.status': 'accepted',
-          'messageRequest.acceptedAt': new Date(),
+          'messageRequest.acceptedAt': acceptedAt,
         },
-      }
-    );
+      },
+      { new: true }
+    ).lean();
 
     const io = req.app.get('io');
     if (io) {
+      const convPayload = updatedConv
+        ? {
+            conversationId: updatedConv._id.toString(),
+            messageRequest: updatedConv.messageRequest,
+          }
+        : {};
       io.to(`user:${requesterIdStr}`).emit('friend:request-accepted', {
         friendshipId: friendship._id,
+        ...convPayload,
         friend: {
           _id: req.user._id,
           username: req.user.username,
@@ -435,6 +458,7 @@ export const acceptFriendRequest = async (req, res, next) => {
       });
       io.to(`user:${currentUserId}`).emit('friend:request-accepted', {
         friendshipId: friendship._id,
+        ...convPayload,
         friend: request.requesterId,
       });
     }
@@ -444,6 +468,12 @@ export const acceptFriendRequest = async (req, res, next) => {
       message: 'Đã chấp nhận lời mời kết bạn.',
       friendship,
       friend: request.requesterId,
+      ...(updatedConv
+        ? {
+            conversationId: updatedConv._id.toString(),
+            messageRequest: updatedConv.messageRequest,
+          }
+        : {}),
     });
   } catch (error) {
     next(error);

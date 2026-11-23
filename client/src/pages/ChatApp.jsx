@@ -13,6 +13,7 @@ import SecureImage from '../components/SecureImage';
 import { triggerSecureDownload, invalidateSecureMedia, clearSecureMediaCache } from '../services/mediaService';
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
+import ReactionDetailsModal from '../components/ReactionDetailsModal';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
 import {
   detectInAppBrowser,
@@ -174,6 +175,10 @@ export default function ChatApp() {
   const [lightboxMedia, setLightboxMedia] = useState(null); // { url, name }
   const [lightboxZoom, setLightboxZoom] = useState(1);
   const [reactionPopoverMsgId, setReactionPopoverMsgId] = useState(null);
+  const [reactionDetailModal, setReactionDetailModal] = useState({
+    messageId: null,
+    initialEmoji: 'all',
+  });
   const [activeMenuMsgId, setActiveMenuMsgId] = useState(null);
   const [brokenImages, setBrokenImages] = useState({});
   const [confirmDialog, setConfirmDialog] = useState({
@@ -470,6 +475,9 @@ export default function ChatApp() {
     const handleConnect = () => {
       setSocketStatus('connected');
       socket.emit('users:get-online');
+      fetchConversations();
+      fetchMessageRequests();
+      fetchIncomingFriendRequestsCount();
       const currentConv = activeConversationRef.current;
       if (currentConv) {
         socket.emit('conversation:join', { conversationId: currentConv._id });
@@ -1071,46 +1079,90 @@ export default function ChatApp() {
       const friendIdStr = friendId ? friendId.toString() : null;
 
       if (friendIdStr) {
+        const acceptedAt = payload?.messageRequest?.acceptedAt || new Date().toISOString();
+        const isPrivateMatch = (c) =>
+          c?.type === 'private' &&
+          (c._id === payload?.conversationId ||
+            (c.members || []).some((m) => (m._id || m).toString() === friendIdStr));
+
         // Cập nhật trạng thái người dùng trong kết quả tìm kiếm sang Bạn bè ngay lập tức
         setSearchResults((prev) =>
           prev.map((u) => (u._id === friendIdStr ? { ...u, friendshipStatus: 'friends' } : u))
         );
 
-        // Cập nhật danh sách conversations sidebar
-        setConversations((prev) =>
-          prev.map((c) => {
-            if (c.type === 'private') {
-              const isMatch = (c.members || []).some(
-                (m) => (m._id || m).toString() === friendIdStr
-              );
-              if (isMatch) {
-                return { ...c, isFriend: true, friendshipStatus: 'friends' };
-              }
+        // Chuyển hội thoại từ Tin nhắn chờ (nếu có) sang danh sách Bạn bè/Chính và mở khóa messageRequest
+        let movedFromRequests = null;
+        setMessageRequests((prev) => {
+          const remaining = [];
+          for (const reqConv of prev) {
+            if (isPrivateMatch(reqConv)) {
+              movedFromRequests = {
+                ...reqConv,
+                isFriend: true,
+                friendshipStatus: 'friends',
+                messageRequest: {
+                  ...(reqConv.messageRequest || {}),
+                  ...(payload?.messageRequest || {}),
+                  status: 'accepted',
+                  acceptedAt,
+                },
+              };
+            } else {
+              remaining.push(reqConv);
+            }
+          }
+          return remaining;
+        });
+
+        setConversations((prev) => {
+          let found = false;
+          const updated = prev.map((c) => {
+            if (isPrivateMatch(c)) {
+              found = true;
+              return {
+                ...c,
+                isFriend: true,
+                friendshipStatus: 'friends',
+                messageRequest: {
+                  ...(c.messageRequest || {}),
+                  ...(payload?.messageRequest || {}),
+                  status: 'accepted',
+                  acceptedAt,
+                },
+              };
             }
             return c;
-          })
-        );
+          });
+          if (!found && movedFromRequests) {
+            return [movedFromRequests, ...updated];
+          }
+          return updated;
+        });
 
         // Cập nhật conversation đang mở và thanh banner kết bạn
         setActiveConversation((prev) => {
-          if (!prev || prev.type !== 'private') return prev;
-          const isMatch = (prev.members || []).some(
-            (m) => (m._id || m).toString() === friendIdStr
-          );
-          return isMatch ? { ...prev, isFriend: true, friendshipStatus: 'friends' } : prev;
+          if (!prev || !isPrivateMatch(prev)) return prev;
+          return {
+            ...prev,
+            isFriend: true,
+            friendshipStatus: 'friends',
+            messageRequest: {
+              ...(prev.messageRequest || {}),
+              ...(payload?.messageRequest || {}),
+              status: 'accepted',
+              acceptedAt,
+            },
+          };
         });
 
         const currentConv = activeConversationRef.current;
-        if (currentConv && currentConv.type === 'private') {
-          const otherMember = currentConv.members?.find(
-            (m) => (m._id || m).toString() !== user?._id?.toString()
-          );
-          const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
-          if (otherIdStr && (otherIdStr === friendIdStr || (currentConv.members || []).some((m) => (m._id || m).toString() === friendIdStr))) {
-            setActiveFriendshipStatus('friends');
-          }
+        if (currentConv && isPrivateMatch(currentConv)) {
+          setActiveFriendshipStatus('friends');
         }
       }
+
+      fetchConversations();
+      fetchMessageRequests();
 
       const name = friendObj?.displayName || friendObj?.username || 'Người dùng';
       showToast(`${name} đã đồng ý kết bạn!`, 'success');
@@ -1623,11 +1675,23 @@ export default function ChatApp() {
         if (otherIdStr && targetUserId.toString() === otherIdStr) {
           setActiveFriendshipStatus('friends');
           setActiveConversation((prev) =>
-            prev ? { ...prev, friendshipStatus: 'friends', isFriend: true } : prev
+            prev
+              ? {
+                  ...prev,
+                  friendshipStatus: 'friends',
+                  isFriend: true,
+                  messageRequest: {
+                    ...(prev.messageRequest || {}),
+                    status: 'accepted',
+                    acceptedAt: new Date().toISOString(),
+                  },
+                }
+              : prev
           );
         }
 
         fetchIncomingFriendRequestsCount();
+        fetchMessageRequests();
         fetchConversations();
       }
     } catch (err) {
@@ -2802,28 +2866,77 @@ export default function ChatApp() {
     if (docInputRef.current) docInputRef.current.value = '';
   };
 
+  const validateAndSelectImageFile = useCallback(
+    (file) => {
+      if (!file) return false;
+      const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
+      const ext = file.name?.includes('.')
+        ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+        : '';
+      const allowedExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+
+      if (!allowed.includes(file.type) && !allowedExts.includes(ext)) {
+        showToast('Chỉ hỗ trợ định dạng ảnh JPG, JPEG, PNG, WEBP hoặc GIF.', 'error');
+        return false;
+      }
+      if (file.size <= 0) {
+        showToast('Tệp hình ảnh không hợp lệ.', 'error');
+        return false;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        showToast('Dung lượng ảnh tối đa là 5MB.', 'error');
+        return false;
+      }
+
+      clearSelectedDoc();
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+      setSelectedImageFile(file);
+      setImagePreviewUrl(URL.createObjectURL(file));
+      composerInputRef.current?.focus();
+      return true;
+    },
+    [imagePreviewUrl, showToast]
+  );
+
   const handleImageSelect = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    validateAndSelectImageFile(file);
+  };
 
-    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
-    const ext = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase() : '';
-    const allowedExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+  const handleComposerPaste = (e) => {
+    const clipboardData = e.clipboardData;
+    if (!clipboardData) return;
 
-    if (!allowed.includes(file.type) && !allowedExts.includes(ext)) {
-      showToast('Chỉ hỗ trợ định dạng ảnh JPG, JPEG, PNG, WEBP hoặc GIF.', 'error');
+    let pastedImageFile = null;
+    if (clipboardData.items && clipboardData.items.length > 0) {
+      for (const item of Array.from(clipboardData.items)) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          pastedImageFile = item.getAsFile();
+          break;
+        }
+      }
+    }
+    if (!pastedImageFile && clipboardData.files && clipboardData.files.length > 0) {
+      const candidate = Array.from(clipboardData.files).find((f) => f.type?.startsWith('image/'));
+      if (candidate) pastedImageFile = candidate;
+    }
+
+    if (!pastedImageFile) {
+      // Không có ảnh trong clipboard -> cho phép dán văn bản bình thường
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      showToast('Dung lượng ảnh tối đa là 5MB.', 'error');
-      return;
-    }
 
-    clearSelectedDoc();
-    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
-    setSelectedImageFile(file);
-    setImagePreviewUrl(URL.createObjectURL(file));
-    composerInputRef.current?.focus();
+    e.preventDefault();
+    const ext = (pastedImageFile.type?.split('/')[1] || 'png').replace('jpeg', 'jpg');
+    const namedFile =
+      pastedImageFile.name && pastedImageFile.name !== 'image.png'
+        ? pastedImageFile
+        : new File([pastedImageFile], `pasted-image-${Date.now()}.${ext}`, {
+            type: pastedImageFile.type || 'image/png',
+          });
+
+    validateAndSelectImageFile(namedFile);
   };
 
   const handleDocSelect = (e) => {
@@ -2891,7 +3004,7 @@ export default function ChatApp() {
         );
         return;
       }
-      if (activeConversation.messageRequest?.status === 'pending') {
+      if (!activeConversation.isFriend && activeConversation.messageRequest?.status === 'pending') {
         const isSender = String(activeConversation.messageRequest.requesterId) === String(user?._id);
         showToast(
           isSender
@@ -3510,6 +3623,7 @@ export default function ChatApp() {
 
   const isMessageRequestPending =
     activeConversation?.type === 'private' &&
+    !activeConversation?.isFriend &&
     activeConversation?.messageRequest?.status === 'pending';
   const isRequestRecipient =
     isMessageRequestPending &&
@@ -4970,12 +5084,18 @@ export default function ChatApp() {
                                           <button
                                             key={emoji}
                                             type="button"
-                                            onClick={() => handleToggleReaction(msg._id, emoji)}
-                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition shadow-2xs ${isMyReact
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setReactionDetailModal({
+                                                messageId: msg._id,
+                                                initialEmoji: emoji,
+                                              });
+                                            }}
+                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition shadow-2xs cursor-pointer ${isMyReact
                                                 ? 'cw-soft-blue border-blue-500 cw-text-primary font-semibold'
                                                 : 'cw-surface cw-border cw-text-main hover:bg-blue-500/10'
                                               }`}
-                                            title={`${userList.length} người đã bày tỏ ${emoji}`}
+                                            title={`Xem ${userList.length} người đã bày tỏ ${emoji}`}
                                           >
                                             <span>{emoji}</span>
                                             <span className="text-[10px]">{userList.length}</span>
@@ -5444,6 +5564,7 @@ export default function ChatApp() {
                     rows={1}
                     value={inputText}
                     onChange={handleInputChange}
+                    onPaste={handleComposerPaste}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
@@ -6416,6 +6537,24 @@ export default function ChatApp() {
                 prev ? { ...prev, isFriend: false, friendshipStatus: 'none' } : prev
               );
             }
+          }
+        }}
+      />
+
+      {/* ============================================================== */}
+      {/* MODAL XEM AI ĐÃ THẢ CẢM XÚC VÀO TIN NHẮN                      */}
+      {/* ============================================================== */}
+      <ReactionDetailsModal
+        isOpen={Boolean(reactionDetailModal.messageId)}
+        onClose={() => setReactionDetailModal({ messageId: null, initialEmoji: 'all' })}
+        reactions={
+          messages.find((m) => m._id === reactionDetailModal.messageId)?.reactions || []
+        }
+        initialEmoji={reactionDetailModal.initialEmoji}
+        currentUserId={user?._id}
+        onRemoveMyReaction={(emoji) => {
+          if (reactionDetailModal.messageId) {
+            handleToggleReaction(reactionDetailModal.messageId, emoji);
           }
         }}
       />

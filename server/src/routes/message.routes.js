@@ -3,6 +3,7 @@ import {
   editMessage,
   recallMessage,
   deleteMessageForMe,
+  getMessageReactions,
   addOrUpdateReaction,
   removeReaction,
 } from '../controllers/message.controller.js';
@@ -23,6 +24,7 @@ router.post('/:id/recall', recallMessage);
 router.delete('/:id/me', deleteMessageForMe);
 
 // Bày tỏ cảm xúc (Message Reactions)
+router.get('/:id/reactions', getMessageReactions);
 router.post('/:id/reactions', addOrUpdateReaction);
 router.delete('/:id/reactions', removeReaction);
 

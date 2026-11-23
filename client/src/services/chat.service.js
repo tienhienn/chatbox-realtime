@@ -158,6 +158,11 @@ export const chatService = {
   },
 
   // Bày tỏ cảm xúc (Reactions)
+  async getMessageReactions(messageId) {
+    const res = await api.get(`/messages/${messageId}/reactions`);
+    return res.data;
+  },
+
   async addOrUpdateReaction(messageId, emoji) {
     const res = await api.post(`/messages/${messageId}/reactions`, { emoji });
     return res.data;
