@@ -8,6 +8,8 @@ import ThemeSwitcher from '../components/ThemeSwitcher';
 import GoogleSignInButton from '../components/GoogleSignInButton';
 import TurnstileWidget from '../components/TurnstileWidget';
 import OtpCodeInput from '../components/OtpCodeInput';
+import WallpaperPickerModal from '../components/WallpaperPickerModal';
+import { WALLPAPER_PRESETS, resolveWallpaperConfig } from '../utils/wallpapers';
 import { formatFileSize } from '../utils/formatters';
 import { soundService } from '../services/sound.service';
 import {
@@ -33,6 +35,7 @@ import {
   Palette,
   AlertTriangle,
   CheckCircle2,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 const PROFILE_TABS = [
@@ -40,14 +43,21 @@ const PROFILE_TABS = [
   { id: 'security', label: 'Bảo mật tài khoản', icon: Lock },
   { id: 'linked', label: 'Tài khoản liên kết', icon: Link2 },
   { id: 'appearance', label: 'Giao diện & Thông báo', icon: Palette },
+  { id: 'chat', label: 'Tùy chỉnh trò chuyện', icon: ImageIcon },
 ];
 
 export default function Profile() {
   const { user, updateProfile, syncUser, logout } = useAuth();
   const navigate = useNavigate();
   const avatarInputRef = useRef(null);
+  const contentScrollRef = useRef(null);
 
   const [activeTab, setActiveTab] = useState('personal');
+  const [showWallpaperModal, setShowWallpaperModal] = useState(false);
+
+  useEffect(() => {
+    contentScrollRef.current?.scrollTo({ top: 0 });
+  }, [activeTab]);
 
   // Google Link / Unlink state
   const [googlePassword, setGooglePassword] = useState('');
@@ -348,125 +358,140 @@ export default function Profile() {
     }
   };
 
+  const defaultWallpaper = resolveWallpaperConfig(user, null);
+  const defaultPresetInfo =
+    defaultWallpaper?.type === 'preset'
+      ? WALLPAPER_PRESETS.find((p) => p.id === defaultWallpaper.value)
+      : null;
+
   return (
-    <div className="min-h-screen min-h-[100dvh] w-full max-w-full overflow-x-hidden cw-bg-app cw-text-main py-4 px-3 sm:px-6 lg:px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-      <div className="w-full max-w-5xl mx-auto space-y-5">
-        {/* Thanh điều hướng trên cùng */}
-        <header className="cw-surface border cw-border rounded-3xl px-4 py-3.5 sm:px-6 sm:py-4 cw-card-shadow flex flex-wrap items-center justify-between gap-3">
+    <div className="h-screen h-[100dvh] w-full max-w-full overflow-hidden cw-bg-app cw-text-main flex flex-col lg:p-5 xl:p-6">
+      <div className="w-full max-w-6xl mx-auto flex-1 min-h-0 flex flex-col cw-surface lg:border cw-border lg:rounded-3xl lg:cw-card-shadow overflow-hidden">
+        {/* Header cố định phía trên */}
+        <header className="shrink-0 px-4 py-3 sm:px-6 sm:py-3.5 border-b cw-border flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium cw-text-secondary hover:cw-text-main px-3 py-2 rounded-xl hover:bg-blue-500/10 transition"
+            className="inline-flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-medium cw-text-secondary hover:cw-text-main px-2.5 sm:px-3 py-2 rounded-xl hover:bg-blue-500/10 transition shrink-0"
           >
             <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>Quay lại cuộc trò chuyện</span>
+            <span className="hidden sm:inline">Quay lại cuộc trò chuyện</span>
+            <span className="sm:hidden">Quay lại</span>
           </button>
 
-          <h1 className="text-base sm:text-lg font-bold cw-text-main">
+          <h1 className="text-sm sm:text-base lg:text-lg font-bold cw-text-main truncate">
             Hồ sơ & Cài đặt tài khoản
           </h1>
 
-          <ThemeSwitcher />
+          <div className="shrink-0">
+            <ThemeSwitcher />
+          </div>
         </header>
 
-        {/* Header thông tin tài khoản tổng quan */}
-        <section className="cw-surface border cw-border rounded-3xl p-5 sm:p-6 cw-card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <Avatar
-              src={avatarPreviewUrl || user?.avatarUrl}
-              name={formData.displayName || user?.displayName || user?.username}
-              size="lg"
-            />
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-lg font-bold cw-text-main truncate">
-                {user?.displayName || user?.username}
-              </h2>
-              <p className="text-xs cw-text-primary font-medium truncate">@{user?.username}</p>
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                {emailStatus === 'verified' && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="w-3 h-3" />
-                    Đã xác minh email
-                  </span>
-                )}
-                {emailStatus === 'pending' && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                    <AlertTriangle className="w-3 h-3" />
-                    Đang chờ xác minh email
-                  </span>
-                )}
-                {emailStatus === 'unlinked' && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400">
-                    <AlertCircle className="w-3 h-3" />
-                    Chưa liên kết email
-                  </span>
-                )}
-                {user?.isGoogleLinked && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold cw-soft-blue cw-text-primary">
-                    <ShieldCheck className="w-3 h-3" />
-                    Google đã liên kết
-                  </span>
-                )}
+        {/* Khu vực thân cố định: Sidebar trái + Nội dung cuộn độc lập bên phải */}
+        <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 overflow-hidden">
+          {/* Sidebar cố định trên Desktop / Tab bar gọn trên Mobile */}
+          <aside className="shrink-0 lg:col-span-4 xl:col-span-3 lg:min-h-0 lg:overflow-y-auto cw-surface-secondary/45 border-b lg:border-b-0 lg:border-r cw-border p-3.5 sm:p-5 flex flex-col gap-4">
+            {/* Thông tin user gắn liền vào sidebar */}
+            <div className="flex lg:flex-col items-center lg:text-center gap-3 pb-3.5 border-b cw-border">
+              <Avatar
+                src={avatarPreviewUrl || user?.avatarUrl}
+                name={formData.displayName || user?.displayName || user?.username}
+                size="lg"
+              />
+              <div className="min-w-0 flex-1 lg:w-full space-y-1">
+                <h2 className="text-sm sm:text-base font-bold cw-text-main truncate">
+                  {user?.displayName || user?.username}
+                </h2>
+                <p className="text-xs cw-text-primary font-medium truncate">@{user?.username}</p>
+                <div className="flex flex-wrap lg:justify-center items-center gap-1.5 pt-0.5">
+                  {emailStatus === 'verified' && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="w-3 h-3" />
+                      Đã xác minh email
+                    </span>
+                  )}
+                  {emailStatus === 'pending' && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                      <AlertTriangle className="w-3 h-3" />
+                      Chờ xác minh
+                    </span>
+                  )}
+                  {emailStatus === 'unlinked' && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400">
+                      <AlertCircle className="w-3 h-3" />
+                      Chưa liên kết email
+                    </span>
+                  )}
+                  {user?.isGoogleLinked && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cw-soft-blue cw-text-primary">
+                      <ShieldCheck className="w-3 h-3" />
+                      Google
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
 
-          {emailStatus !== 'verified' && (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('security');
-                setEmailFormOpen(true);
-                if (user?.email) setTargetEmail(user.email);
-              }}
-              className="px-4 py-2.5 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold transition shrink-0 self-start sm:self-center"
+            {/* Menu tab */}
+            <nav
+              aria-label="Danh mục cài đặt hồ sơ"
+              className="flex lg:flex-col gap-1.5 overflow-x-auto pb-0.5 lg:pb-0"
             >
-              {emailStatus === 'pending' ? 'Xác minh email ngay' : 'Liên kết email khôi phục'}
-            </button>
-          )}
-        </section>
+              {PROFILE_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`flex items-center gap-2.5 lg:gap-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition text-left cursor-pointer shrink-0 ${
+                      isActive
+                        ? 'cw-btn-primary shadow-xs'
+                        : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{tab.label}</span>
+                    {tab.id === 'security' && emailStatus !== 'verified' && (
+                      <span
+                        className={`ml-auto w-2 h-2 rounded-full shrink-0 ${
+                          isActive ? 'bg-white' : 'bg-amber-500'
+                        }`}
+                        title="Cần liên kết/xác minh email khôi phục"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
 
-        {/* Bố cục chính: Sidebar menu (Desktop) / Tab bar (Mobile) + Nội dung Card bên phải */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Menu điều hướng mục */}
-          <nav
-            aria-label="Danh mục cài đặt hồ sơ"
-            className="lg:col-span-4 cw-surface border cw-border rounded-3xl p-2.5 cw-card-shadow flex lg:flex-col gap-1.5 overflow-x-auto"
+            {emailStatus !== 'verified' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('security');
+                  setEmailFormOpen(true);
+                  if (user?.email) setTargetEmail(user.email);
+                }}
+                className="hidden lg:flex items-center justify-center gap-1.5 mt-auto px-3 py-2.5 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold transition"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>{emailStatus === 'pending' ? 'Xác minh email ngay' : 'Liên kết email ngay'}</span>
+              </button>
+            )}
+          </aside>
+
+          {/* Cột phải: Vùng cuộn nội dung duy nhất */}
+          <main
+            ref={contentScrollRef}
+            className="flex-1 min-h-0 min-w-0 lg:col-span-8 xl:col-span-9 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:p-8 pb-[max(1.75rem,env(safe-area-inset-bottom))]"
           >
-            {PROFILE_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-3 px-4 py-3 rounded-2xl text-xs sm:text-sm font-semibold whitespace-nowrap transition text-left cursor-pointer ${
-                    isActive
-                      ? 'cw-btn-primary shadow-sm'
-                      : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{tab.label}</span>
-                  {tab.id === 'security' && emailStatus !== 'verified' && (
-                    <span
-                      className={`ml-auto w-2 h-2 rounded-full shrink-0 ${
-                        isActive ? 'bg-white' : 'bg-amber-500'
-                      }`}
-                      title="Cần liên kết/xác minh email khôi phục"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Nội dung chi tiết bên phải */}
-          <main className="lg:col-span-8 min-w-0 space-y-5">
+            <div className="w-full max-w-2xl mx-auto space-y-6">
             {/* TAB 1: THÔNG TIN CÁ NHÂN */}
             {activeTab === 'personal' && (
-              <div className="cw-surface border cw-border rounded-3xl p-5 sm:p-7 cw-card-shadow space-y-6">
+              <div className="space-y-6">
                 <div>
                   <h2 className="text-base font-bold cw-text-main">Thông tin cá nhân</h2>
                   <p className="text-xs cw-text-secondary mt-0.5">
@@ -682,7 +707,7 @@ export default function Profile() {
             {activeTab === 'security' && (
               <div className="space-y-5">
                 {/* Card Email khôi phục */}
-                <div className="cw-surface border cw-border rounded-3xl p-5 sm:p-7 cw-card-shadow space-y-4">
+                <div className="rounded-2xl border cw-border cw-surface-secondary/25 p-5 sm:p-6 space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex items-center gap-2.5">
                       <div className="w-9 h-9 rounded-xl cw-soft-blue cw-text-primary flex items-center justify-center shrink-0">
@@ -953,7 +978,7 @@ export default function Profile() {
                 </div>
 
                 {/* Card Đổi mật khẩu / Thiết lập mật khẩu */}
-                <div className="cw-surface border cw-border rounded-3xl p-5 sm:p-7 cw-card-shadow space-y-4">
+                <div className="rounded-2xl border cw-border cw-surface-secondary/25 p-5 sm:p-6 space-y-4">
                   <div className="flex items-center gap-2.5">
                     <div className="w-9 h-9 rounded-xl cw-soft-blue cw-text-primary flex items-center justify-center shrink-0">
                       <Lock className="w-5 h-5" />
@@ -1255,7 +1280,7 @@ export default function Profile() {
 
             {/* TAB 3: TÀI KHOẢN LIÊN KẾT (GOOGLE) */}
             {activeTab === 'linked' && (
-              <div className="cw-surface border cw-border rounded-3xl p-5 sm:p-7 cw-card-shadow space-y-4">
+              <div className="space-y-5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <div className="w-9 h-9 rounded-xl cw-soft-blue cw-text-primary flex items-center justify-center shrink-0">
@@ -1387,7 +1412,7 @@ export default function Profile() {
 
             {/* TAB 4: GIAO DIỆN & THÔNG BÁO */}
             {activeTab === 'appearance' && (
-              <div className="cw-surface border cw-border rounded-3xl p-5 sm:p-7 cw-card-shadow space-y-5">
+              <div className="space-y-5">
                 <div>
                   <h2 className="text-base font-bold cw-text-main">Giao diện & Thông báo</h2>
                   <p className="text-xs cw-text-secondary mt-0.5">
@@ -1523,9 +1548,52 @@ export default function Profile() {
                 </div>
               </div>
             )}
+
+            {/* TAB 5: TÙY CHỈNH TRÒ CHUYỆN */}
+            {activeTab === 'chat' && (
+              <div className="space-y-5">
+                <div>
+                  <h2 className="text-base font-bold cw-text-main">Tùy chỉnh trò chuyện</h2>
+                  <p className="text-xs cw-text-secondary mt-0.5">
+                    Thiết lập hình nền mặc định cho tất cả cuộc trò chuyện (có thể tùy chỉnh riêng từng nhóm/cuộc trò chuyện trong khung chat)
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl cw-surface-secondary border cw-border flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold cw-text-main">Hình nền trò chuyện mặc định</p>
+                    <p className="text-xs cw-text-secondary">
+                      Đang dùng:{' '}
+                      <strong>
+                        {defaultWallpaper.type === 'image'
+                          ? 'Ảnh tải lên riêng'
+                          : defaultPresetInfo?.name || 'Mặc định'}
+                      </strong>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowWallpaperModal(true)}
+                    className="px-4 py-2.5 rounded-xl cw-btn-primary text-xs font-semibold inline-flex items-center gap-2"
+                  >
+                    <ImageIcon className="w-4 h-4" />
+                    <span>Đổi hình nền mặc định</span>
+                  </button>
+                </div>
+              </div>
+            )}
+            </div>
           </main>
         </div>
       </div>
+
+      <WallpaperPickerModal
+        isOpen={showWallpaperModal}
+        onClose={() => setShowWallpaperModal(false)}
+        conversationId={null}
+        currentWallpaper={defaultWallpaper}
+        onSaved={(updatedUser) => syncUser(updatedUser)}
+      />
     </div>
   );
 }

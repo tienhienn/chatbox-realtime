@@ -183,6 +183,23 @@ const userSchema = new mongoose.Schema(
         ref: 'User',
       },
     ],
+    chatSettings: {
+      defaultWallpaper: {
+        type: { type: String, enum: ['preset', 'image'], default: 'preset' },
+        value: { type: String, default: 'default', maxlength: 500 },
+      },
+      conversationWallpapers: {
+        type: Map,
+        of: new mongoose.Schema(
+          {
+            type: { type: String, enum: ['preset', 'image'], default: 'preset' },
+            value: { type: String, default: 'default', maxlength: 500 },
+          },
+          { _id: false }
+        ),
+        default: () => ({}),
+      },
+    },
   },
   {
     timestamps: true,

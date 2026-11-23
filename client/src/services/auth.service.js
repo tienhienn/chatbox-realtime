@@ -95,6 +95,16 @@ export const authService = {
     return res.data;
   },
 
+  async updateWallpaper(payload) {
+    const res = await api.patch('/users/me/wallpaper', payload);
+    return res.data;
+  },
+
+  async getFriendSuggestions() {
+    const res = await api.get('/users/suggestions');
+    return res.data;
+  },
+
   async searchUsers(query, options = {}) {
     const res = await api.get(`/users/search?q=${encodeURIComponent(query)}`, options);
     return res.data;

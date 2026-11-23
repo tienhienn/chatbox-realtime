@@ -183,6 +183,26 @@ export const chatService = {
     return res.data;
   },
 
+  async createOrGetGroupInviteLink(conversationId, regenerate = false) {
+    const res = await api.post(`/conversations/${conversationId}/invite-link`, { regenerate });
+    return res.data;
+  },
+
+  async revokeGroupInviteLink(conversationId) {
+    const res = await api.delete(`/conversations/${conversationId}/invite-link`);
+    return res.data;
+  },
+
+  async getGroupInvitePreview(code) {
+    const res = await api.get(`/conversations/invite/${encodeURIComponent(code)}`);
+    return res.data;
+  },
+
+  async joinGroupByInviteCode(code) {
+    const res = await api.post(`/conversations/invite/${encodeURIComponent(code)}/join`);
+    return res.data;
+  },
+
   async addOrUpdateReaction(messageId, emoji) {
     const res = await api.post(`/messages/${messageId}/reactions`, { emoji });
     return res.data;

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Conversation } from '../models/Conversation.js';
 import { User } from '../models/User.js';
 import { Message } from '../models/Message.js';
@@ -1719,6 +1720,211 @@ export const deleteConversationForMe = async (req, res, next) => {
       message: 'Đã xóa cuộc trò chuyện khỏi danh sách của bạn.',
       conversationId: id,
       clearedAt: now,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/conversations/:id/invite-link
+ * Tạo hoặc lấy mã mời tham gia nhóm (hỗ trợ regenerate để làm mới mã).
+ */
+export const createOrGetGroupInviteLink = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { regenerate = false } = req.body || {};
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: 'ID nhóm không hợp lệ.' });
+    }
+
+    const conv = await Conversation.findById(id);
+    if (!conv || conv.type !== 'group') {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy nhóm trò chuyện.' });
+    }
+
+    const myIdStr = req.user._id.toString();
+    const isMember = (conv.members || []).some((m) => m.toString() === myIdStr);
+    if (!isMember) {
+      return res.status(403).json({
+        success: false,
+        message: 'Bạn không phải thành viên của nhóm này.',
+      });
+    }
+
+    const isAdmin = (conv.admins || []).some((a) => a.toString() === myIdStr);
+    if (conv.allowMemberInvite === false && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Chỉ quản trị viên nhóm mới có quyền tạo link mời khi đã tắt quyền thành viên mời.',
+      });
+    }
+
+    if (!conv.inviteCode || regenerate) {
+      conv.inviteCode = crypto.randomBytes(12).toString('base64url');
+      conv.inviteCodeCreatedAt = new Date();
+      conv.inviteCodeCreatedBy = req.user._id;
+      await conv.save();
+    }
+
+    res.status(200).json({
+      success: true,
+      inviteCode: conv.inviteCode,
+      inviteCodeCreatedAt: conv.inviteCodeCreatedAt,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * DELETE /api/conversations/:id/invite-link
+ * Thu hồi link/QR mời nhóm (chỉ admin nhóm).
+ */
+export const revokeGroupInviteLink = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: 'ID nhóm không hợp lệ.' });
+    }
+
+    const conv = await Conversation.findById(id);
+    if (!conv || conv.type !== 'group') {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy nhóm trò chuyện.' });
+    }
+
+    const myIdStr = req.user._id.toString();
+    const isAdmin = (conv.admins || []).some((a) => a.toString() === myIdStr);
+    if (!isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Chỉ quản trị viên nhóm mới có quyền thu hồi link mời.',
+      });
+    }
+
+    await Conversation.updateOne(
+      { _id: id },
+      {
+        $unset: { inviteCode: 1 },
+        $set: { inviteCodeCreatedAt: null, inviteCodeCreatedBy: null },
+      }
+    );
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã thu hồi link mời tham gia nhóm.',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/conversations/invite/:code
+ * Xem thông tin xem trước an toàn của nhóm từ mã mời (không lộ danh sách thành viên hay tin nhắn).
+ */
+export const getGroupInvitePreview = async (req, res, next) => {
+  try {
+    const code = String(req.params.code || '').trim();
+    if (!code || code.length < 8 || code.length > 64) {
+      return res.status(404).json({
+        success: false,
+        message: 'Link mời nhóm không hợp lệ hoặc đã hết hạn.',
+      });
+    }
+
+    const conv = await Conversation.findOne({ type: 'group', inviteCode: code })
+      .select('name avatarUrl members allowMemberInvite')
+      .lean();
+    if (!conv) {
+      return res.status(404).json({
+        success: false,
+        message: 'Link mời nhóm không tồn tại hoặc đã bị thu hồi.',
+      });
+    }
+
+    const myIdStr = req.user._id.toString();
+    const isAlreadyMember = (conv.members || []).some((m) => m.toString() === myIdStr);
+
+    res.status(200).json({
+      success: true,
+      group: {
+        _id: conv._id,
+        name: conv.name,
+        avatarUrl: conv.avatarUrl || '',
+        membersCount: (conv.members || []).length,
+        isAlreadyMember,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/conversations/invite/:code/join
+ * Tham gia nhóm qua mã mời / mã QR.
+ */
+export const joinGroupByInviteCode = async (req, res, next) => {
+  try {
+    const code = String(req.params.code || '').trim();
+    if (!code || code.length < 8 || code.length > 64) {
+      return res.status(404).json({
+        success: false,
+        message: 'Link mời nhóm không hợp lệ.',
+      });
+    }
+
+    const conv = await Conversation.findOne({ type: 'group', inviteCode: code });
+    if (!conv) {
+      return res.status(404).json({
+        success: false,
+        message: 'Link mời nhóm không tồn tại hoặc đã bị thu hồi.',
+      });
+    }
+
+    const myIdStr = req.user._id.toString();
+    const alreadyMember = (conv.members || []).some((m) => m.toString() === myIdStr);
+
+    const updated = await Conversation.findOneAndUpdate(
+      { _id: conv._id, type: 'group' },
+      { $addToSet: { members: req.user._id } },
+      { new: true }
+    )
+      .populate('members', 'username displayName avatarUrl lastSeen bio')
+      .populate('admins', 'username displayName avatarUrl')
+      .populate({
+        path: 'lastMessageId',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+        populate: {
+          path: 'senderId',
+          select: 'username displayName avatarUrl',
+        },
+      });
+
+    if (!alreadyMember) {
+      const io = req.app.get('io');
+      if (io) {
+        const convIdStr = conv._id.toString();
+        if (typeof io.in === 'function') {
+          io.in(`user:${myIdStr}`).socketsJoin(`conversation:${convIdStr}`);
+        }
+        io.to(`user:${myIdStr}`).emit('conversation:new', updated);
+        io.to(`conversation:${convIdStr}`).emit('group:member-added', {
+          conversationId: convIdStr,
+          addedMemberIds: [myIdStr],
+          conversation: updated,
+        });
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      alreadyMember,
+      message: alreadyMember
+        ? `Bạn đã là thành viên của nhóm "${updated.name}".`
+        : `Đã tham gia nhóm "${updated.name}" thành công.`,
+      conversation: updated,
     });
   } catch (error) {
     next(error);

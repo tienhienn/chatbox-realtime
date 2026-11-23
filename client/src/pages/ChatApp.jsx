@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { chatService } from '../services/chat.service';
 import { authService } from '../services/auth.service';
 import { friendService } from '../services/friend.service';
@@ -14,6 +15,8 @@ import { triggerSecureDownload, invalidateSecureMedia, clearSecureMediaCache } f
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
 import ReactionDetailsModal from '../components/ReactionDetailsModal';
+import WallpaperPickerModal from '../components/WallpaperPickerModal';
+import { resolveWallpaperConfig, getWallpaperContainerStyle } from '../utils/wallpapers';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
 import {
   detectInAppBrowser,
@@ -133,8 +136,14 @@ function deduplicateAndSortMessages(messageList = []) {
 }
 
 export default function ChatApp() {
-  const { user, logout } = useAuth();
+  const { user, syncUser, logout } = useAuth();
+  const { isDark } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [showWallpaperModal, setShowWallpaperModal] = useState(false);
+  const [friendSuggestions, setFriendSuggestions] = useState([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [sendingSuggestionId, setSendingSuggestionId] = useState(null);
 
   // Trạng thái kết nối Socket & danh sách người dùng đang hoạt động
   const [socketStatus, setSocketStatus] = useState(socket.connected ? 'connected' : 'connecting');
@@ -1416,6 +1425,36 @@ export default function ChatApp() {
   // -------------------------------------------------------------
   // 4. Tìm kiếm người dùng (Modal kết nối bạn bè / Tạo nhóm)
   // -------------------------------------------------------------
+  useEffect(() => {
+    const targetConvId = location.state?.openConversationId;
+    if (!targetConvId || conversations.length === 0) return;
+    const found = conversations.find((c) => c._id === targetConvId);
+    if (found) {
+      selectConversation(found);
+      navigate('/', { replace: true, state: {} });
+    }
+  }, [location.state?.openConversationId, conversations]);
+
+  useEffect(() => {
+    if (!showSearchModal) return;
+    let active = true;
+    setLoadingSuggestions(true);
+    authService
+      .getFriendSuggestions()
+      .then((res) => {
+        if (active && res?.success) {
+          setFriendSuggestions(res.suggestions || []);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingSuggestions(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showSearchModal]);
+
   useEffect(() => {
     if (!showSearchModal) return;
 
@@ -4736,6 +4775,16 @@ export default function ChatApp() {
 
                 <button
                   type="button"
+                  onClick={() => setShowWallpaperModal(true)}
+                  aria-label="Đổi hình nền trò chuyện"
+                  title="Đổi hình nền cuộc trò chuyện"
+                  className="inline-flex items-center justify-center p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0"
+                >
+                  <ImageIcon className="w-4 h-4 cw-text-primary shrink-0" />
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setShowSearchMessagesModal(true)}
                   aria-label="Tìm kiếm tin nhắn"
                   title="Tìm kiếm tin nhắn trong cuộc trò chuyện"
@@ -4949,7 +4998,11 @@ export default function ChatApp() {
             <div
               ref={messagesContainerRef}
               onScroll={handleMessagesScroll}
-              className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-2"
+              style={getWallpaperContainerStyle(
+                resolveWallpaperConfig(user, activeConversation?._id),
+                isDark
+              )}
+              className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-2 transition-colors duration-200"
               onClick={() => {
                 if (activeMenuMsgId) setActiveMenuMsgId(null);
                 if (reactionPopoverMsgId) setReactionPopoverMsgId(null);
@@ -6302,11 +6355,100 @@ export default function ChatApp() {
                   <span className="text-xs">Đang tìm kiếm...</span>
                 </div>
               ) : searchResults.length === 0 ? (
-                <div className="py-8 text-center text-xs cw-text-secondary">
-                  {searchQuery.trim()
-                    ? 'Không tìm thấy người dùng nào phù hợp.'
-                    : 'Nhập từ khóa để tìm kiếm người dùng.'}
-                </div>
+                !searchQuery.trim() ? (
+                  <div className="py-2 space-y-2">
+                    <div className="flex items-center justify-between px-1">
+                      <p className="text-xs font-semibold cw-text-main">Gợi ý kết bạn</p>
+                      <span className="text-[11px] cw-text-secondary">
+                        Dựa trên nhóm chung & hoạt động gần đây
+                      </span>
+                    </div>
+                    {loadingSuggestions ? (
+                      <div className="py-6 text-center cw-text-secondary">
+                        <Loader2 className="w-5 h-5 animate-spin mx-auto cw-text-primary mb-1.5" />
+                        <span className="text-xs">Đang tải gợi ý...</span>
+                      </div>
+                    ) : friendSuggestions.length === 0 ? (
+                      <div className="py-6 text-center text-xs cw-text-secondary">
+                        Nhập từ khóa để tìm kiếm người dùng.
+                      </div>
+                    ) : (
+                      <div className="divide-y cw-border">
+                        {friendSuggestions.map((u) => {
+                          const isPending = u.friendshipStatus === 'outgoing_pending';
+                          const isSending = sendingSuggestionId === u._id;
+                          return (
+                            <div
+                              key={u._id}
+                              className="py-2.5 px-1 flex items-center justify-between gap-2.5"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <Avatar src={u.avatarUrl} name={u.displayName || u.username} size="sm" />
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold cw-text-main truncate">
+                                    {u.displayName || u.username}
+                                  </p>
+                                  <p className="text-[11px] cw-text-secondary truncate">
+                                    @{u.username}
+                                    {u.mutualGroupsCount > 0
+                                      ? ` • Chung ${u.mutualGroupsCount} nhóm`
+                                      : ''}
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isPending || isSending}
+                                onClick={async () => {
+                                  setSendingSuggestionId(u._id);
+                                  try {
+                                    await friendService.sendRequest(u._id);
+                                    setFriendSuggestions((prev) =>
+                                      prev.map((item) =>
+                                        item._id === u._id
+                                          ? { ...item, friendshipStatus: 'outgoing_pending' }
+                                          : item
+                                      )
+                                    );
+                                    showToast(
+                                      `Đã gửi lời mời kết bạn tới ${u.displayName || u.username}.`,
+                                      'success'
+                                    );
+                                  } catch (err) {
+                                    showToast(
+                                      err.response?.data?.message || 'Không thể gửi lời mời kết bạn.',
+                                      'error'
+                                    );
+                                  } finally {
+                                    setSendingSuggestionId(null);
+                                  }
+                                }}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 shrink-0 transition ${
+                                  isPending
+                                    ? 'cw-surface-secondary cw-text-secondary border cw-border cursor-default'
+                                    : 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                                }`}
+                              >
+                                {isSending ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : isPending ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <UserPlus className="w-3.5 h-3.5" />
+                                )}
+                                <span>{isPending ? 'Đã gửi' : 'Kết bạn'}</span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="py-8 text-center text-xs cw-text-secondary">
+                    Không tìm thấy người dùng nào phù hợp.
+                  </div>
+                )
               ) : (
                 searchResults.map((u) => {
                   const status = u.friendshipStatus || 'none';
@@ -6714,6 +6856,18 @@ export default function ChatApp() {
           </div>
         </div>
       )}
+
+      <WallpaperPickerModal
+        isOpen={showWallpaperModal}
+        onClose={() => setShowWallpaperModal(false)}
+        conversationId={activeConversation?._id || null}
+        conversationName={activeConversation ? getConversationMeta(activeConversation).name : ''}
+        currentWallpaper={resolveWallpaperConfig(user, activeConversation?._id)}
+        onSaved={(updatedUser) => {
+          syncUser(updatedUser);
+          showToast('Đã cập nhật hình nền trò chuyện.', 'success');
+        }}
+      />
 
       {/* ============================================================== */}
       {/* HỘP THOẠI QUẢN LÝ BẠN BÈ & LỜI MỜI KẾT BẠN                    */}

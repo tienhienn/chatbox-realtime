@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import QRCode from 'qrcode';
 import Avatar from './Avatar';
 import SecureImage from './SecureImage';
 import { triggerSecureDownload } from '../services/mediaService';
@@ -35,6 +36,10 @@ import {
   Video,
   AlertTriangle,
   Trash2,
+  QrCode,
+  Copy,
+  RefreshCw,
+  Link2,
 } from 'lucide-react';
 
 function getFileExtensionBadge(filename = '') {
@@ -99,6 +104,28 @@ export default function GroupDetailsSidebar({
   const [memberSearchResults, setMemberSearchResults] = useState([]);
   const [searchingMembers, setSearchingMembers] = useState(false);
   const [addingMemberId, setAddingMemberId] = useState(null);
+
+  // Link & Mã QR mời tham gia nhóm
+  const [inviteCode, setInviteCode] = useState(conversation?.inviteCode || '');
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [loadingInviteLink, setLoadingInviteLink] = useState(false);
+  const [copiedInviteLink, setCopiedInviteLink] = useState(false);
+  const [showQrPanel, setShowQrPanel] = useState(false);
+
+  useEffect(() => {
+    setInviteCode(conversation?.inviteCode || '');
+  }, [conversation?._id, conversation?.inviteCode]);
+
+  useEffect(() => {
+    if (!inviteCode || !showQrPanel) {
+      setQrDataUrl('');
+      return;
+    }
+    const url = `${window.location.origin}/join/${inviteCode}`;
+    QRCode.toDataURL(url, { width: 220, margin: 2 })
+      .then((dataUrl) => setQrDataUrl(dataUrl))
+      .catch(() => setQrDataUrl(''));
+  }, [inviteCode, showQrPanel]);
 
   // Các mục thu gọn / mở rộng (Accordion sections)
   const [expandedSections, setExpandedSections] = useState({
@@ -879,6 +906,160 @@ export default function GroupDetailsSidebar({
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>Thêm thành viên</span>
                       </button>
+
+                      {/* Link & Mã QR mời tham gia nhóm */}
+                      <div className="p-2.5 rounded-xl cw-surface border cw-border space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold cw-text-main flex items-center gap-1.5">
+                            <QrCode className="w-3.5 h-3.5 cw-text-primary" />
+                            <span>Link & QR mời nhóm</span>
+                          </span>
+                          <button
+                            type="button"
+                            disabled={loadingInviteLink}
+                            onClick={async () => {
+                              if (!inviteCode) {
+                                setLoadingInviteLink(true);
+                                try {
+                                  const res = await chatService.createOrGetGroupInviteLink(
+                                    conversation._id
+                                  );
+                                  if (res.inviteCode) {
+                                    setInviteCode(res.inviteCode);
+                                    setShowQrPanel(true);
+                                  }
+                                } catch (err) {
+                                  onNotify?.(
+                                    err.response?.data?.message || 'Không thể tạo link mời.',
+                                    'error'
+                                  );
+                                } finally {
+                                  setLoadingInviteLink(false);
+                                }
+                              } else {
+                                setShowQrPanel((v) => !v);
+                              }
+                            }}
+                            className="text-[11px] font-semibold cw-text-primary hover:underline cursor-pointer"
+                          >
+                            {loadingInviteLink
+                              ? 'Đang tạo...'
+                              : !inviteCode
+                                ? 'Tạo link mời'
+                                : showQrPanel
+                                  ? 'Thu gọn'
+                                  : 'Hiển thị'}
+                          </button>
+                        </div>
+
+                        {showQrPanel && inviteCode && (
+                          <div className="space-y-2.5 pt-1">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                readOnly
+                                value={`${window.location.origin}/join/${inviteCode}`}
+                                className="flex-1 min-w-0 cw-surface-secondary border cw-border rounded-lg px-2.5 py-1.5 text-[11px] cw-text-secondary"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(
+                                      `${window.location.origin}/join/${inviteCode}`
+                                    );
+                                    setCopiedInviteLink(true);
+                                    setTimeout(() => setCopiedInviteLink(false), 1800);
+                                  } catch {
+                                    onNotify?.('Không thể sao chép link.', 'error');
+                                  }
+                                }}
+                                title="Sao chép link mời"
+                                className="px-2.5 py-1.5 rounded-lg cw-soft-blue cw-text-primary text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>{copiedInviteLink ? 'Đã chép' : 'Copy'}</span>
+                              </button>
+                            </div>
+
+                            {qrDataUrl && (
+                              <div className="flex flex-col items-center gap-2 p-2.5 rounded-xl bg-white border cw-border">
+                                <img
+                                  src={qrDataUrl}
+                                  alt={`Mã QR mời vào nhóm ${conversation.name}`}
+                                  className="w-36 h-36 object-contain"
+                                />
+                                <a
+                                  href={qrDataUrl}
+                                  download={`qr-${conversation.name || 'group'}.png`}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>Tải mã QR</span>
+                                </a>
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={loadingInviteLink}
+                                onClick={async () => {
+                                  setLoadingInviteLink(true);
+                                  try {
+                                    const res = await chatService.createOrGetGroupInviteLink(
+                                      conversation._id,
+                                      true
+                                    );
+                                    if (res.inviteCode) {
+                                      setInviteCode(res.inviteCode);
+                                      onNotify?.('Đã làm mới link mời nhóm.', 'success');
+                                    }
+                                  } catch (err) {
+                                    onNotify?.(
+                                      err.response?.data?.message || 'Không thể làm mới link.',
+                                      'error'
+                                    );
+                                  } finally {
+                                    setLoadingInviteLink(false);
+                                  }
+                                }}
+                                className="flex-1 py-1.5 px-2.5 rounded-lg border cw-border cw-surface-secondary hover:bg-blue-500/10 text-[11px] font-medium cw-text-main inline-flex items-center justify-center gap-1"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                <span>Làm mới</span>
+                              </button>
+
+                              {isCurrentAdmin && (
+                                <button
+                                  type="button"
+                                  disabled={loadingInviteLink}
+                                  onClick={async () => {
+                                    setLoadingInviteLink(true);
+                                    try {
+                                      await chatService.revokeGroupInviteLink(conversation._id);
+                                      setInviteCode('');
+                                      setShowQrPanel(false);
+                                      onNotify?.('Đã thu hồi link mời nhóm.', 'info');
+                                    } catch (err) {
+                                      onNotify?.(
+                                        err.response?.data?.message || 'Không thể thu hồi link.',
+                                        'error'
+                                      );
+                                    } finally {
+                                      setLoadingInviteLink(false);
+                                    }
+                                  }}
+                                  className="py-1.5 px-2.5 rounded-lg border border-rose-500/30 hover:bg-rose-500/10 text-rose-500 text-[11px] font-medium inline-flex items-center gap-1"
+                                >
+                                  <Link2 className="w-3 h-3" />
+                                  <span>Thu hồi</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
 
                       {showAddMemberBox && (
                         <div className="p-2.5 rounded-xl cw-surface border cw-border space-y-2">

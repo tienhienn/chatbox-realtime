@@ -11,6 +11,7 @@ import Profile from './pages/Profile';
 import ChatApp from './pages/ChatApp';
 import Home from './pages/Home';
 import AdminDashboard from './pages/AdminDashboard';
+import JoinGroup from './pages/JoinGroup';
 
 function App() {
   return (
@@ -41,6 +42,14 @@ function App() {
                 <AdminRoute>
                   <AdminDashboard />
                 </AdminRoute>
+              }
+            />
+            <Route
+              path="/join/:code"
+              element={
+                <ProtectedRoute>
+                  <JoinGroup />
+                </ProtectedRoute>
               }
             />
 
