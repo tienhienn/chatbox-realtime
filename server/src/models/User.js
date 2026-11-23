@@ -16,15 +16,18 @@ const userSchema = new mongoose.Schema(
     },
     email: {
       type: String,
-      required: [true, 'Email là bắt buộc'],
-      unique: true,
+      required: false,
+      default: undefined,
       trim: true,
       lowercase: true,
       match: [
         /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/,
         'Định dạng email không hợp lệ',
       ],
-      index: true,
+    },
+    emailLinkedAt: {
+      type: Date,
+      default: null,
     },
     passwordHash: {
       type: String,
@@ -180,6 +183,29 @@ const userSchema = new mongoose.Schema(
         ref: 'User',
       },
     ],
+    chatSettings: {
+      incomingRingtone: {
+        type: String,
+        trim: true,
+        default: 'e-la-khong-the',
+        maxlength: 80,
+      },
+      defaultWallpaper: {
+        type: { type: String, enum: ['preset', 'image'], default: 'preset' },
+        value: { type: String, default: 'default', maxlength: 500 },
+      },
+      conversationWallpapers: {
+        type: Map,
+        of: new mongoose.Schema(
+          {
+            type: { type: String, enum: ['preset', 'image'], default: 'preset' },
+            value: { type: String, default: 'default', maxlength: 500 },
+          },
+          { _id: false }
+        ),
+        default: () => ({}),
+      },
+    },
   },
   {
     timestamps: true,
@@ -208,6 +234,10 @@ const userSchema = new mongoose.Schema(
 
 userSchema.index({ blockedUsers: 1 });
 userSchema.index({ googleSub: 1 }, { unique: true, sparse: true });
+userSchema.index(
+  { email: 1 },
+  { unique: true, partialFilterExpression: { email: { $type: 'string' } } }
+);
 
 // Method kiểm tra mật khẩu
 userSchema.methods.comparePassword = async function (candidatePassword) {
@@ -224,3 +254,23 @@ userSchema.statics.hashPassword = async function (plainPassword) {
 };
 
 export const User = mongoose.model('User', userSchema);
+
+/**
+ * Đảm bảo index email_1 trên MongoDB sử dụng partialFilterExpression
+ * để nhiều tài khoản không có email không bị lỗi E11000, không xóa/sửa dữ liệu cũ.
+ */
+export async function ensureUserEmailPartialIndex() {
+  try {
+    const indexes = await User.collection.indexes();
+    const emailIdx = indexes.find((idx) => idx.name === 'email_1');
+    if (emailIdx && !emailIdx.partialFilterExpression) {
+      await User.collection.dropIndex('email_1');
+    }
+    await User.syncIndexes();
+  } catch (err) {
+    // Bỏ qua nếu collection chưa tồn tại
+    if (err?.codeName !== 'NamespaceNotFound' && err?.code !== 26) {
+      console.warn('[User Index] Không thể đồng bộ partial index email:', err?.message);
+    }
+  }
+}

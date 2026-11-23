@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { chatService } from '../services/chat.service';
 import { authService } from '../services/auth.service';
 import { friendService } from '../services/friend.service';
@@ -13,6 +14,9 @@ import SecureImage from '../components/SecureImage';
 import { triggerSecureDownload, invalidateSecureMedia, clearSecureMediaCache } from '../services/mediaService';
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
+import ReactionDetailsModal from '../components/ReactionDetailsModal';
+import WallpaperPickerModal from '../components/WallpaperPickerModal';
+import { resolveWallpaperConfig, getWallpaperThemeTokens } from '../utils/wallpapers';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
 import {
   detectInAppBrowser,
@@ -132,8 +136,14 @@ function deduplicateAndSortMessages(messageList = []) {
 }
 
 export default function ChatApp() {
-  const { user, logout } = useAuth();
+  const { user, syncUser, logout } = useAuth();
+  const { isDark } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [showWallpaperModal, setShowWallpaperModal] = useState(false);
+  const [friendSuggestions, setFriendSuggestions] = useState([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [sendingSuggestionId, setSendingSuggestionId] = useState(null);
 
   // Trạng thái kết nối Socket & danh sách người dùng đang hoạt động
   const [socketStatus, setSocketStatus] = useState(socket.connected ? 'connected' : 'connecting');
@@ -145,6 +155,15 @@ export default function ChatApp() {
   const [activeConversation, setActiveConversation] = useState(null);
   const [sidebarFilter, setSidebarFilter] = useState('all'); // 'all' | 'unread' | 'group'
   const [sidebarSearch, setSidebarSearch] = useState('');
+
+  const activeWallpaperTheme = useMemo(
+    () =>
+      getWallpaperThemeTokens(
+        resolveWallpaperConfig(user, activeConversation?._id),
+        isDark
+      ),
+    [user, activeConversation?._id, isDark]
+  );
 
   // Điều hướng trên màn hình di động
   const [showMobileChat, setShowMobileChat] = useState(false);
@@ -174,6 +193,10 @@ export default function ChatApp() {
   const [lightboxMedia, setLightboxMedia] = useState(null); // { url, name }
   const [lightboxZoom, setLightboxZoom] = useState(1);
   const [reactionPopoverMsgId, setReactionPopoverMsgId] = useState(null);
+  const [reactionDetailModal, setReactionDetailModal] = useState({
+    messageId: null,
+    initialEmoji: 'all',
+  });
   const [activeMenuMsgId, setActiveMenuMsgId] = useState(null);
   const [brokenImages, setBrokenImages] = useState({});
   const [confirmDialog, setConfirmDialog] = useState({
@@ -232,6 +255,9 @@ export default function ChatApp() {
   const [newGroupSearchResults, setNewGroupSearchResults] = useState([]);
   const [isSearchingNewGroup, setIsSearchingNewGroup] = useState(false);
   const groupRequestIdRef = useRef(null);
+  const newGroupModalRef = useRef(null);
+  const [groupInvitations, setGroupInvitations] = useState([]);
+  const [processingGroupInviteId, setProcessingGroupInviteId] = useState(null);
 
   const handleOpenSearchModal = useCallback(() => {
     lastFocusedElementRef.current = document.activeElement;
@@ -280,18 +306,45 @@ export default function ChatApp() {
   }, []);
 
   const handleOpenNewGroupModal = () => {
+    lastFocusedElementRef.current = document.activeElement;
     groupRequestIdRef.current = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
     setNewGroupSearchQuery('');
     setNewGroupSearchResults([]);
     setShowNewGroupModal(true);
   };
 
-  const handleCloseNewGroupModal = () => {
+  const forceCloseNewGroupModal = useCallback(() => {
     setShowNewGroupModal(false);
     groupRequestIdRef.current = null;
     setNewGroupSearchQuery('');
     setNewGroupSearchResults([]);
-  };
+    if (lastFocusedElementRef.current && typeof lastFocusedElementRef.current.focus === 'function') {
+      try {
+        lastFocusedElementRef.current.focus();
+      } catch (_) {}
+    }
+  }, []);
+
+  const handleCloseNewGroupModal = useCallback(() => {
+    if (creatingGroup) return;
+    const hasUnsavedDraft = Boolean(groupName.trim() || selectedMembers.length > 0);
+    if (hasUnsavedDraft) {
+      setConfirmDialog({
+        isOpen: true,
+        title: 'Hủy tạo nhóm mới?',
+        message: 'Bạn đã nhập thông tin nhóm. Đóng hộp thoại sẽ xóa các thay đổi chưa lưu.',
+        confirmLabel: 'Bỏ thay đổi',
+        variant: 'danger',
+        onConfirm: () => {
+          setGroupName('');
+          setSelectedMembers([]);
+          forceCloseNewGroupModal();
+        },
+      });
+      return;
+    }
+    forceCloseNewGroupModal();
+  }, [creatingGroup, groupName, selectedMembers.length, forceCloseNewGroupModal]);
 
   // Quản lý thành viên & Bảng chi tiết cuộc trò chuyện (Right Sidebar)
   const [showGroupModal, setShowGroupModal] = useState(false);
@@ -445,7 +498,7 @@ export default function ChatApp() {
         if (showSearchMessagesModal) setShowSearchMessagesModal(false);
         if (showGroupModal) setShowGroupModal(false);
         if (showDetailsSidebar) setShowDetailsSidebar(false);
-        if (showNewGroupModal) setShowNewGroupModal(false);
+        if (showNewGroupModal) handleCloseNewGroupModal();
         if (showFriendsModal) setShowFriendsModal(false);
       }
     };
@@ -461,7 +514,38 @@ export default function ChatApp() {
     showDetailsSidebar,
     showNewGroupModal,
     showFriendsModal,
+    handleCloseNewGroupModal,
   ]);
+
+  // Khóa cuộn nền & Focus Trap cho Modal Tạo nhóm
+  useEffect(() => {
+    if (!showNewGroupModal) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleTrapTab = (e) => {
+      if (e.key !== 'Tab' || !newGroupModalRef.current) return;
+      const focusables = newGroupModalRef.current.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleTrapTab);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleTrapTab);
+    };
+  }, [showNewGroupModal]);
 
   // -------------------------------------------------------------
   // 1. Kết nối Socket.IO & đồng bộ lại khi kết nối phục hồi
@@ -470,6 +554,10 @@ export default function ChatApp() {
     const handleConnect = () => {
       setSocketStatus('connected');
       socket.emit('users:get-online');
+      fetchConversations();
+      fetchMessageRequests();
+      fetchGroupInvitations();
+      fetchIncomingFriendRequestsCount();
       const currentConv = activeConversationRef.current;
       if (currentConv) {
         socket.emit('conversation:join', { conversationId: currentConv._id });
@@ -580,11 +668,23 @@ export default function ChatApp() {
     }
   }, []);
 
+  const fetchGroupInvitations = useCallback(async () => {
+    try {
+      const data = await chatService.getGroupInvitations();
+      if (data.success) {
+        setGroupInvitations(data.invitations || []);
+      }
+    } catch (err) {
+      console.error('Lỗi nạp danh sách lời mời nhóm:', err);
+    }
+  }, []);
+
   useEffect(() => {
     fetchConversations();
     fetchMessageRequests();
+    fetchGroupInvitations();
     fetchIncomingFriendRequestsCount();
-  }, [fetchConversations, fetchMessageRequests, fetchIncomingFriendRequestsCount]);
+  }, [fetchConversations, fetchMessageRequests, fetchGroupInvitations, fetchIncomingFriendRequestsCount]);
 
   // -------------------------------------------------------------
   // 3. Lắng nghe các sự kiện thời gian thực qua Socket.IO
@@ -1071,46 +1171,90 @@ export default function ChatApp() {
       const friendIdStr = friendId ? friendId.toString() : null;
 
       if (friendIdStr) {
+        const acceptedAt = payload?.messageRequest?.acceptedAt || new Date().toISOString();
+        const isPrivateMatch = (c) =>
+          c?.type === 'private' &&
+          (c._id === payload?.conversationId ||
+            (c.members || []).some((m) => (m._id || m).toString() === friendIdStr));
+
         // Cập nhật trạng thái người dùng trong kết quả tìm kiếm sang Bạn bè ngay lập tức
         setSearchResults((prev) =>
           prev.map((u) => (u._id === friendIdStr ? { ...u, friendshipStatus: 'friends' } : u))
         );
 
-        // Cập nhật danh sách conversations sidebar
-        setConversations((prev) =>
-          prev.map((c) => {
-            if (c.type === 'private') {
-              const isMatch = (c.members || []).some(
-                (m) => (m._id || m).toString() === friendIdStr
-              );
-              if (isMatch) {
-                return { ...c, isFriend: true, friendshipStatus: 'friends' };
-              }
+        // Chuyển hội thoại từ Tin nhắn chờ (nếu có) sang danh sách Bạn bè/Chính và mở khóa messageRequest
+        let movedFromRequests = null;
+        setMessageRequests((prev) => {
+          const remaining = [];
+          for (const reqConv of prev) {
+            if (isPrivateMatch(reqConv)) {
+              movedFromRequests = {
+                ...reqConv,
+                isFriend: true,
+                friendshipStatus: 'friends',
+                messageRequest: {
+                  ...(reqConv.messageRequest || {}),
+                  ...(payload?.messageRequest || {}),
+                  status: 'accepted',
+                  acceptedAt,
+                },
+              };
+            } else {
+              remaining.push(reqConv);
+            }
+          }
+          return remaining;
+        });
+
+        setConversations((prev) => {
+          let found = false;
+          const updated = prev.map((c) => {
+            if (isPrivateMatch(c)) {
+              found = true;
+              return {
+                ...c,
+                isFriend: true,
+                friendshipStatus: 'friends',
+                messageRequest: {
+                  ...(c.messageRequest || {}),
+                  ...(payload?.messageRequest || {}),
+                  status: 'accepted',
+                  acceptedAt,
+                },
+              };
             }
             return c;
-          })
-        );
+          });
+          if (!found && movedFromRequests) {
+            return [movedFromRequests, ...updated];
+          }
+          return updated;
+        });
 
         // Cập nhật conversation đang mở và thanh banner kết bạn
         setActiveConversation((prev) => {
-          if (!prev || prev.type !== 'private') return prev;
-          const isMatch = (prev.members || []).some(
-            (m) => (m._id || m).toString() === friendIdStr
-          );
-          return isMatch ? { ...prev, isFriend: true, friendshipStatus: 'friends' } : prev;
+          if (!prev || !isPrivateMatch(prev)) return prev;
+          return {
+            ...prev,
+            isFriend: true,
+            friendshipStatus: 'friends',
+            messageRequest: {
+              ...(prev.messageRequest || {}),
+              ...(payload?.messageRequest || {}),
+              status: 'accepted',
+              acceptedAt,
+            },
+          };
         });
 
         const currentConv = activeConversationRef.current;
-        if (currentConv && currentConv.type === 'private') {
-          const otherMember = currentConv.members?.find(
-            (m) => (m._id || m).toString() !== user?._id?.toString()
-          );
-          const otherIdStr = otherMember ? (otherMember._id || otherMember).toString() : null;
-          if (otherIdStr && (otherIdStr === friendIdStr || (currentConv.members || []).some((m) => (m._id || m).toString() === friendIdStr))) {
-            setActiveFriendshipStatus('friends');
-          }
+        if (currentConv && isPrivateMatch(currentConv)) {
+          setActiveFriendshipStatus('friends');
         }
       }
+
+      fetchConversations();
+      fetchMessageRequests();
 
       const name = friendObj?.displayName || friendObj?.username || 'Người dùng';
       showToast(`${name} đã đồng ý kết bạn!`, 'success');
@@ -1221,6 +1365,27 @@ export default function ChatApp() {
       }
     };
 
+    const handleGroupInvitationReceived = ({ invitation }) => {
+      if (!invitation?._id) return;
+      setGroupInvitations((prev) => {
+        const exists = prev.some((i) => i._id === invitation._id);
+        return exists ? prev : [invitation, ...prev];
+      });
+      const inviterName =
+        invitation.inviter?.displayName || invitation.inviter?.username || 'Ai đó';
+      const groupName = invitation.group?.name || 'nhóm mới';
+      showToast(`${inviterName} đã mời bạn tham gia nhóm "${groupName}".`, 'info');
+    };
+
+    const handleGroupInvitationUpdated = ({ invitationId, status }) => {
+      if (invitationId) {
+        setGroupInvitations((prev) => prev.filter((i) => i._id !== invitationId));
+      }
+      if (status === 'accepted') {
+        fetchConversations();
+      }
+    };
+
     socket.on('friend:request-received', handleFriendRequestReceived);
     socket.on('friend:request-sent', handleFriendRequestSent);
     socket.on('friend:request-accepted', handleFriendRequestAccepted);
@@ -1230,6 +1395,8 @@ export default function ChatApp() {
     socket.on('message:request-received', handleMessageRequestReceived);
     socket.on('message:request-accepted', handleMessageRequestAccepted);
     socket.on('message:request-rejected', handleMessageRequestRejected);
+    socket.on('group:invitation-received', handleGroupInvitationReceived);
+    socket.on('group:invitation-updated', handleGroupInvitationUpdated);
 
     return () => {
       socket.off('users:online', handleUsersOnline);
@@ -1259,12 +1426,48 @@ export default function ChatApp() {
       socket.off('message:request-received', handleMessageRequestReceived);
       socket.off('message:request-accepted', handleMessageRequestAccepted);
       socket.off('message:request-rejected', handleMessageRequestRejected);
+      socket.off('group:invitation-received', handleGroupInvitationReceived);
+      socket.off('group:invitation-updated', handleGroupInvitationUpdated);
     };
   }, [user?._id, scrollToBottom, fetchConversations, fetchMessageRequests, fetchIncomingFriendRequestsCount, showToast]);
 
   // -------------------------------------------------------------
   // 4. Tìm kiếm người dùng (Modal kết nối bạn bè / Tạo nhóm)
   // -------------------------------------------------------------
+  useEffect(() => {
+    soundService.syncFromUser(user);
+  }, [user?.chatSettings?.incomingRingtone]);
+
+  useEffect(() => {
+    const targetConvId = location.state?.openConversationId;
+    if (!targetConvId || conversations.length === 0) return;
+    const found = conversations.find((c) => c._id === targetConvId);
+    if (found) {
+      selectConversation(found);
+      navigate('/', { replace: true, state: {} });
+    }
+  }, [location.state?.openConversationId, conversations]);
+
+  useEffect(() => {
+    if (!showSearchModal) return;
+    let active = true;
+    setLoadingSuggestions(true);
+    authService
+      .getFriendSuggestions()
+      .then((res) => {
+        if (active && res?.success) {
+          setFriendSuggestions(res.suggestions || []);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingSuggestions(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showSearchModal]);
+
   useEffect(() => {
     if (!showSearchModal) return;
 
@@ -1623,11 +1826,23 @@ export default function ChatApp() {
         if (otherIdStr && targetUserId.toString() === otherIdStr) {
           setActiveFriendshipStatus('friends');
           setActiveConversation((prev) =>
-            prev ? { ...prev, friendshipStatus: 'friends', isFriend: true } : prev
+            prev
+              ? {
+                  ...prev,
+                  friendshipStatus: 'friends',
+                  isFriend: true,
+                  messageRequest: {
+                    ...(prev.messageRequest || {}),
+                    status: 'accepted',
+                    acceptedAt: new Date().toISOString(),
+                  },
+                }
+              : prev
           );
         }
 
         fetchIncomingFriendRequestsCount();
+        fetchMessageRequests();
         fetchConversations();
       }
     } catch (err) {
@@ -2802,28 +3017,77 @@ export default function ChatApp() {
     if (docInputRef.current) docInputRef.current.value = '';
   };
 
+  const validateAndSelectImageFile = useCallback(
+    (file) => {
+      if (!file) return false;
+      const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
+      const ext = file.name?.includes('.')
+        ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+        : '';
+      const allowedExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+
+      if (!allowed.includes(file.type) && !allowedExts.includes(ext)) {
+        showToast('Chỉ hỗ trợ định dạng ảnh JPG, JPEG, PNG, WEBP hoặc GIF.', 'error');
+        return false;
+      }
+      if (file.size <= 0) {
+        showToast('Tệp hình ảnh không hợp lệ.', 'error');
+        return false;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        showToast('Dung lượng ảnh tối đa là 5MB.', 'error');
+        return false;
+      }
+
+      clearSelectedDoc();
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+      setSelectedImageFile(file);
+      setImagePreviewUrl(URL.createObjectURL(file));
+      composerInputRef.current?.focus();
+      return true;
+    },
+    [imagePreviewUrl, showToast]
+  );
+
   const handleImageSelect = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    validateAndSelectImageFile(file);
+  };
 
-    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
-    const ext = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase() : '';
-    const allowedExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+  const handleComposerPaste = (e) => {
+    const clipboardData = e.clipboardData;
+    if (!clipboardData) return;
 
-    if (!allowed.includes(file.type) && !allowedExts.includes(ext)) {
-      showToast('Chỉ hỗ trợ định dạng ảnh JPG, JPEG, PNG, WEBP hoặc GIF.', 'error');
+    let pastedImageFile = null;
+    if (clipboardData.items && clipboardData.items.length > 0) {
+      for (const item of Array.from(clipboardData.items)) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          pastedImageFile = item.getAsFile();
+          break;
+        }
+      }
+    }
+    if (!pastedImageFile && clipboardData.files && clipboardData.files.length > 0) {
+      const candidate = Array.from(clipboardData.files).find((f) => f.type?.startsWith('image/'));
+      if (candidate) pastedImageFile = candidate;
+    }
+
+    if (!pastedImageFile) {
+      // Không có ảnh trong clipboard -> cho phép dán văn bản bình thường
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      showToast('Dung lượng ảnh tối đa là 5MB.', 'error');
-      return;
-    }
 
-    clearSelectedDoc();
-    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
-    setSelectedImageFile(file);
-    setImagePreviewUrl(URL.createObjectURL(file));
-    composerInputRef.current?.focus();
+    e.preventDefault();
+    const ext = (pastedImageFile.type?.split('/')[1] || 'png').replace('jpeg', 'jpg');
+    const namedFile =
+      pastedImageFile.name && pastedImageFile.name !== 'image.png'
+        ? pastedImageFile
+        : new File([pastedImageFile], `pasted-image-${Date.now()}.${ext}`, {
+            type: pastedImageFile.type || 'image/png',
+          });
+
+    validateAndSelectImageFile(namedFile);
   };
 
   const handleDocSelect = (e) => {
@@ -2891,7 +3155,7 @@ export default function ChatApp() {
         );
         return;
       }
-      if (activeConversation.messageRequest?.status === 'pending') {
+      if (!activeConversation.isFriend && activeConversation.messageRequest?.status === 'pending') {
         const isSender = String(activeConversation.messageRequest.requesterId) === String(user?._id);
         showToast(
           isSender
@@ -3510,6 +3774,7 @@ export default function ChatApp() {
 
   const isMessageRequestPending =
     activeConversation?.type === 'private' &&
+    !activeConversation?.isFriend &&
     activeConversation?.messageRequest?.status === 'pending';
   const isRequestRecipient =
     isMessageRequestPending &&
@@ -3974,7 +4239,10 @@ export default function ChatApp() {
               { id: 'group', label: 'Nhóm' },
               {
                 id: 'requests',
-                label: messageRequests.length > 0 ? `Tin nhắn chờ (${messageRequests.length})` : 'Tin nhắn chờ',
+                label:
+                  messageRequests.length + groupInvitations.length > 0
+                    ? `Tin nhắn chờ (${messageRequests.length + groupInvitations.length})`
+                    : 'Tin nhắn chờ',
               },
             ].map((tab) => {
               const active = sidebarFilter === tab.id;
@@ -4012,7 +4280,8 @@ export default function ChatApp() {
                 </div>
               ))}
             </div>
-          ) : filteredConversations.length === 0 ? (
+          ) : filteredConversations.length === 0 &&
+            (sidebarFilter !== 'requests' || groupInvitations.length === 0) ? (
             <div className="flex flex-col items-center justify-center py-12 px-6 text-center space-y-3">
               <div className="w-12 h-12 rounded-2xl cw-soft-blue cw-text-primary flex items-center justify-center">
                 <MessageSquare className="w-6 h-6" />
@@ -4027,7 +4296,7 @@ export default function ChatApp() {
                 </p>
                 <p className="text-xs cw-text-secondary">
                   {sidebarFilter === 'requests'
-                    ? 'Tin nhắn từ người lạ chưa phải bạn bè sẽ xuất hiện tại đây.'
+                    ? 'Tin nhắn từ người lạ hoặc lời mời tham gia nhóm sẽ xuất hiện tại đây.'
                     : sidebarSearch || sidebarFilter !== 'all'
                       ? 'Hãy thử từ khóa khác hoặc chuyển về mục Tất cả.'
                       : 'Nhấn biểu tượng Kết nối ở thanh bên trái hoặc nút bên dưới để tìm bạn bè.'}
@@ -4045,7 +4314,120 @@ export default function ChatApp() {
               )}
             </div>
           ) : (
-            filteredConversations.map((conv) => {
+            <>
+              {sidebarFilter === 'requests' && groupInvitations.length > 0 && (
+                <div className="space-y-2 pb-2 mb-2 border-b cw-border">
+                  <p className="px-2 pt-1 text-[11px] font-semibold uppercase tracking-wider cw-text-secondary">
+                    Lời mời nhóm ({groupInvitations.length})
+                  </p>
+                  {groupInvitations.map((inv) => {
+                    const isBusy = processingGroupInviteId === inv._id;
+                    const groupNameLabel = inv.group?.name || 'Nhóm trò chuyện';
+                    const inviterName =
+                      inv.inviter?.displayName || inv.inviter?.username || 'Người dùng';
+                    const memberCount = inv.group?.membersCount ?? 0;
+
+                    return (
+                      <div
+                        key={inv._id}
+                        className="p-3 rounded-2xl border cw-border cw-surface-secondary/60 space-y-2.5"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Avatar
+                            src={inv.group?.avatarUrl}
+                            name={groupNameLabel}
+                            size="md"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold cw-text-main truncate">
+                              {groupNameLabel}
+                            </p>
+                            <p className="text-xs cw-text-secondary truncate">
+                              {inviterName} mời bạn tham gia • {memberCount} thành viên
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setProcessingGroupInviteId(inv._id);
+                              try {
+                                const res = await chatService.acceptGroupInvitation(inv._id);
+                                setGroupInvitations((prev) =>
+                                  prev.filter((item) => item._id !== inv._id)
+                                );
+                                if (res.conversation) {
+                                  setConversations((prev) => {
+                                    const exists = prev.some(
+                                      (c) => c._id === res.conversation._id
+                                    );
+                                    if (exists) {
+                                      return prev.map((c) =>
+                                        c._id === res.conversation._id ? res.conversation : c
+                                      );
+                                    }
+                                    return [res.conversation, ...prev];
+                                  });
+                                  setSidebarFilter('all');
+                                  selectConversation(res.conversation);
+                                }
+                                showToast(
+                                  res.message || `Đã tham gia nhóm "${groupNameLabel}".`,
+                                  'success'
+                                );
+                              } catch (err) {
+                                showToast(
+                                  err.response?.data?.message ||
+                                    'Không thể chấp nhận lời mời nhóm.',
+                                  'error'
+                                );
+                              } finally {
+                                setProcessingGroupInviteId(null);
+                              }
+                            }}
+                            className="flex-1 py-1.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-1 transition disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Chấp nhận</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setProcessingGroupInviteId(inv._id);
+                              try {
+                                const res = await chatService.rejectGroupInvitation(inv._id);
+                                setGroupInvitations((prev) =>
+                                  prev.filter((item) => item._id !== inv._id)
+                                );
+                                showToast(
+                                  res.message || 'Đã từ chối lời mời tham gia nhóm.',
+                                  'info'
+                                );
+                              } catch (err) {
+                                showToast(
+                                  err.response?.data?.message ||
+                                    'Không thể từ chối lời mời nhóm.',
+                                  'error'
+                                );
+                              } finally {
+                                setProcessingGroupInviteId(null);
+                              }
+                            }}
+                            className="py-1.5 px-3 rounded-xl cw-surface hover:bg-rose-500/10 text-rose-500 border cw-border text-xs font-semibold transition disabled:opacity-50"
+                          >
+                            Từ chối
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {filteredConversations.map((conv) => {
               const meta = getConversationMeta(conv);
               const isActive = activeConversation?._id === conv._id;
               const rawLastMsg = conv.lastMessageId;
@@ -4167,7 +4549,8 @@ export default function ChatApp() {
                   </div>
                 </button>
               );
-            })
+            })}
+            </>
           )}
         </div>
 
@@ -4293,7 +4676,7 @@ export default function ChatApp() {
         {activeConversation ? (
           <>
             {/* Thanh tiêu đề cuộc trò chuyện */}
-            <header className="h-16 border-b cw-border px-4 sm:px-6 flex items-center justify-between cw-surface z-10 shrink-0 gap-3">
+            <header className={`h-16 border-b cw-border px-4 sm:px-6 flex items-center justify-between z-10 shrink-0 gap-3 transition-colors ${activeWallpaperTheme.headerClass}`}>
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <button
                   type="button"
@@ -4402,6 +4785,16 @@ export default function ChatApp() {
                     </button>
                   </>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowWallpaperModal(true)}
+                  aria-label="Đổi hình nền trò chuyện"
+                  title="Đổi hình nền cuộc trò chuyện"
+                  className="inline-flex items-center justify-center p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0"
+                >
+                  <ImageIcon className="w-4 h-4 cw-text-primary shrink-0" />
+                </button>
 
                 <button
                   type="button"
@@ -4618,7 +5011,8 @@ export default function ChatApp() {
             <div
               ref={messagesContainerRef}
               onScroll={handleMessagesScroll}
-              className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-2"
+              style={activeWallpaperTheme.containerStyle}
+              className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-2 transition-colors duration-200"
               onClick={() => {
                 if (activeMenuMsgId) setActiveMenuMsgId(null);
                 if (reactionPopoverMsgId) setReactionPopoverMsgId(null);
@@ -4664,16 +5058,18 @@ export default function ChatApp() {
                 </div>
               ) : messages.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-center space-y-3 py-12">
-                  <div className="w-14 h-14 rounded-2xl cw-soft-blue cw-text-primary flex items-center justify-center">
-                    <Smile className="w-7 h-7" />
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-sm font-semibold cw-text-main">
-                      Bắt đầu cuộc trò chuyện với {activeMeta.name}
-                    </p>
-                    <p className="text-xs cw-text-secondary">
-                      Hãy gửi lời chào đầu tiên hoặc chia sẻ hình ảnh, tài liệu tại đây.
-                    </p>
+                  <div className={`flex flex-col items-center space-y-3 ${activeWallpaperTheme.emptyCardClass}`}>
+                    <div className="w-14 h-14 rounded-2xl cw-soft-blue cw-text-primary flex items-center justify-center">
+                      <Smile className="w-7 h-7" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold cw-text-main">
+                        Bắt đầu cuộc trò chuyện với {activeMeta.name}
+                      </p>
+                      <p className="text-xs cw-text-secondary">
+                        Hãy gửi lời chào đầu tiên hoặc chia sẻ hình ảnh, tài liệu tại đây.
+                      </p>
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -4734,7 +5130,7 @@ export default function ChatApp() {
                       {/* Nhãn phân cách ngày */}
                       {showDateSeparator && (
                         <div className="flex items-center justify-center my-4">
-                          <span className="px-3.5 py-1 rounded-full text-[11px] font-medium cw-surface cw-text-secondary border cw-border shadow-2xs">
+                          <span className={`px-3.5 py-1 rounded-full text-[11px] font-medium shadow-2xs ${activeWallpaperTheme.datePillClass}`}>
                             {formatDateSeparatorVN(msg.createdAt)}
                           </span>
                         </div>
@@ -4750,7 +5146,7 @@ export default function ChatApp() {
                         {!isMine &&
                           activeConversation.type === 'group' &&
                           !isSameGroupAsPrev && (
-                            <span className="text-[11px] cw-text-secondary font-medium ml-10 mb-1">
+                            <span className={`text-[11px] font-medium ml-10 mb-1 ${activeWallpaperTheme.metaPillClass}`}>
                               {msg.senderId?.displayName || msg.senderId?.username}
                             </span>
                           )}
@@ -4788,10 +5184,11 @@ export default function ChatApp() {
                               ) : (
                                 /* Bong bóng tin nhắn */
                                 <div
+                                  style={isMine ? activeWallpaperTheme.ownBubbleStyle : undefined}
                                   className={`rounded-2xl px-4 py-2.5 text-sm transition min-w-0 max-w-full [overflow-wrap:anywhere] [word-break:break-word] ${isMine
-                                      ? `cw-bubble-own ${!isSameGroupAsNext ? 'rounded-br-xs' : ''
+                                      ? `${activeWallpaperTheme.ownBubbleClass} ${!isSameGroupAsNext ? 'rounded-br-xs' : ''
                                       }`
-                                      : `cw-bubble-other ${!isSameGroupAsNext ? 'rounded-bl-xs' : ''
+                                      : `${activeWallpaperTheme.otherBubbleClass} ${!isSameGroupAsNext ? 'rounded-bl-xs' : ''
                                       }`
                                     } ${isRecalled ? 'opacity-75 italic' : ''} ${isFailed ? 'ring-2 ring-rose-500' : ''
                                     }`}
@@ -4804,8 +5201,8 @@ export default function ChatApp() {
                                         scrollToMessage(msg.replyTo._id || msg.replyTo)
                                       }
                                       className={`w-full text-left mb-2 p-2.5 rounded-xl text-xs border-l-3 transition block ${isMine
-                                          ? 'bg-black/15 hover:bg-black/25 border-white/80 text-white'
-                                          : 'cw-soft-blue-subtle hover:cw-soft-blue border-blue-500 cw-text-main'
+                                          ? activeWallpaperTheme.replyOwnClass
+                                          : activeWallpaperTheme.replyOtherClass
                                         }`}
                                       title="Nhấn để xem tin nhắn gốc"
                                     >
@@ -4917,7 +5314,7 @@ export default function ChatApp() {
 
                                   {/* Thời gian & trạng thái gửi/đọc */}
                                   <div
-                                    className={`flex items-center gap-1.5 mt-1 text-[10px] ${isMine ? 'text-blue-100 justify-end' : 'cw-text-secondary'
+                                    className={`flex items-center gap-1.5 mt-1 text-[10px] ${isMine ? `${activeWallpaperTheme.ownMetaClass} justify-end` : activeWallpaperTheme.otherMetaClass
                                       }`}
                                   >
                                     {msg.editedAt && !isRecalled && <span>(đã chỉnh sửa)</span>}
@@ -4970,12 +5367,18 @@ export default function ChatApp() {
                                           <button
                                             key={emoji}
                                             type="button"
-                                            onClick={() => handleToggleReaction(msg._id, emoji)}
-                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition shadow-2xs ${isMyReact
-                                                ? 'cw-soft-blue border-blue-500 cw-text-primary font-semibold'
-                                                : 'cw-surface cw-border cw-text-main hover:bg-blue-500/10'
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setReactionDetailModal({
+                                                messageId: msg._id,
+                                                initialEmoji: emoji,
+                                              });
+                                            }}
+                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition shadow-2xs cursor-pointer ${isMyReact
+                                                ? activeWallpaperTheme.reactionActiveClass
+                                                : activeWallpaperTheme.reactionDefaultClass
                                               }`}
-                                            title={`${userList.length} người đã bày tỏ ${emoji}`}
+                                            title={`Xem ${userList.length} người đã bày tỏ ${emoji}`}
                                           >
                                             <span>{emoji}</span>
                                             <span className="text-[10px]">{userList.length}</span>
@@ -5161,7 +5564,7 @@ export default function ChatApp() {
             {/* ============================================================== */}
             {/* KHUNG SOẠN THẢO TIN NHẮN (MESSAGE COMPOSER)                    */}
             {/* ============================================================== */}
-            <div className="p-3 sm:p-4 border-t cw-border cw-surface relative">
+            <div className={`p-3 sm:p-4 border-t cw-border relative transition-colors ${activeWallpaperTheme.composerClass}`}>
               {/* Hộp chọn biểu tượng cảm xúc */}
               {showEmojiPicker && (
                 <div className="absolute bottom-20 left-4 cw-surface border cw-border rounded-2xl p-3 cw-popover-shadow z-30 w-72 max-h-60 overflow-y-auto">
@@ -5444,6 +5847,7 @@ export default function ChatApp() {
                     rows={1}
                     value={inputText}
                     onChange={handleInputChange}
+                    onPaste={handleComposerPaste}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
@@ -5964,11 +6368,100 @@ export default function ChatApp() {
                   <span className="text-xs">Đang tìm kiếm...</span>
                 </div>
               ) : searchResults.length === 0 ? (
-                <div className="py-8 text-center text-xs cw-text-secondary">
-                  {searchQuery.trim()
-                    ? 'Không tìm thấy người dùng nào phù hợp.'
-                    : 'Nhập từ khóa để tìm kiếm người dùng.'}
-                </div>
+                !searchQuery.trim() ? (
+                  <div className="py-2 space-y-2">
+                    <div className="flex items-center justify-between px-1">
+                      <p className="text-xs font-semibold cw-text-main">Gợi ý kết bạn</p>
+                      <span className="text-[11px] cw-text-secondary">
+                        Dựa trên nhóm chung & hoạt động gần đây
+                      </span>
+                    </div>
+                    {loadingSuggestions ? (
+                      <div className="py-6 text-center cw-text-secondary">
+                        <Loader2 className="w-5 h-5 animate-spin mx-auto cw-text-primary mb-1.5" />
+                        <span className="text-xs">Đang tải gợi ý...</span>
+                      </div>
+                    ) : friendSuggestions.length === 0 ? (
+                      <div className="py-6 text-center text-xs cw-text-secondary">
+                        Nhập từ khóa để tìm kiếm người dùng.
+                      </div>
+                    ) : (
+                      <div className="divide-y cw-border">
+                        {friendSuggestions.map((u) => {
+                          const isPending = u.friendshipStatus === 'outgoing_pending';
+                          const isSending = sendingSuggestionId === u._id;
+                          return (
+                            <div
+                              key={u._id}
+                              className="py-2.5 px-1 flex items-center justify-between gap-2.5"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <Avatar src={u.avatarUrl} name={u.displayName || u.username} size="sm" />
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold cw-text-main truncate">
+                                    {u.displayName || u.username}
+                                  </p>
+                                  <p className="text-[11px] cw-text-secondary truncate">
+                                    @{u.username}
+                                    {u.mutualGroupsCount > 0
+                                      ? ` • Chung ${u.mutualGroupsCount} nhóm`
+                                      : ''}
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isPending || isSending}
+                                onClick={async () => {
+                                  setSendingSuggestionId(u._id);
+                                  try {
+                                    await friendService.sendRequest(u._id);
+                                    setFriendSuggestions((prev) =>
+                                      prev.map((item) =>
+                                        item._id === u._id
+                                          ? { ...item, friendshipStatus: 'outgoing_pending' }
+                                          : item
+                                      )
+                                    );
+                                    showToast(
+                                      `Đã gửi lời mời kết bạn tới ${u.displayName || u.username}.`,
+                                      'success'
+                                    );
+                                  } catch (err) {
+                                    showToast(
+                                      err.response?.data?.message || 'Không thể gửi lời mời kết bạn.',
+                                      'error'
+                                    );
+                                  } finally {
+                                    setSendingSuggestionId(null);
+                                  }
+                                }}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 shrink-0 transition ${
+                                  isPending
+                                    ? 'cw-surface-secondary cw-text-secondary border cw-border cursor-default'
+                                    : 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                                }`}
+                              >
+                                {isSending ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : isPending ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <UserPlus className="w-3.5 h-3.5" />
+                                )}
+                                <span>{isPending ? 'Đã gửi' : 'Kết bạn'}</span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="py-8 text-center text-xs cw-text-secondary">
+                    Không tìm thấy người dùng nào phù hợp.
+                  </div>
+                )
               ) : (
                 searchResults.map((u) => {
                   const status = u.friendshipStatus || 'none';
@@ -6090,17 +6583,20 @@ export default function ChatApp() {
       {showNewGroupModal && (
         <div
           className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs z-50 flex items-center justify-center p-4"
-          onClick={handleCloseNewGroupModal}
           role="dialog"
           aria-modal="true"
-          aria-label="Tạo nhóm trò chuyện mới"
+          aria-labelledby="new-group-modal-title"
         >
           <div
+            ref={newGroupModalRef}
             className="cw-surface border cw-border rounded-3xl w-full max-w-md p-6 cw-popover-shadow space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b cw-border">
-              <h3 className="text-base font-bold cw-text-main flex items-center gap-2">
+              <h3
+                id="new-group-modal-title"
+                className="text-base font-bold cw-text-main flex items-center gap-2"
+              >
                 <Users className="w-4 h-4 cw-text-primary" />
                 <span>Tạo nhóm trò chuyện mới</span>
               </h3>
@@ -6143,9 +6639,7 @@ export default function ChatApp() {
                       return [data.conversation, ...prev];
                     });
                     selectConversation(data.conversation);
-                    handleCloseNewGroupModal();
-                    setGroupName('');
-                    setSelectedMembers([]);
+                    forceCloseNewGroupModal();
                     showToast(
                       `Đã tạo nhóm "${data.conversation.name}" thành công.`,
                       'success'
@@ -6376,6 +6870,18 @@ export default function ChatApp() {
         </div>
       )}
 
+      <WallpaperPickerModal
+        isOpen={showWallpaperModal}
+        onClose={() => setShowWallpaperModal(false)}
+        conversationId={activeConversation?._id || null}
+        conversationName={activeConversation ? getConversationMeta(activeConversation).name : ''}
+        currentWallpaper={resolveWallpaperConfig(user, activeConversation?._id)}
+        onSaved={(updatedUser) => {
+          syncUser(updatedUser);
+          showToast('Đã cập nhật hình nền trò chuyện.', 'success');
+        }}
+      />
+
       {/* ============================================================== */}
       {/* HỘP THOẠI QUẢN LÝ BẠN BÈ & LỜI MỜI KẾT BẠN                    */}
       {/* ============================================================== */}
@@ -6416,6 +6922,24 @@ export default function ChatApp() {
                 prev ? { ...prev, isFriend: false, friendshipStatus: 'none' } : prev
               );
             }
+          }
+        }}
+      />
+
+      {/* ============================================================== */}
+      {/* MODAL XEM AI ĐÃ THẢ CẢM XÚC VÀO TIN NHẮN                      */}
+      {/* ============================================================== */}
+      <ReactionDetailsModal
+        isOpen={Boolean(reactionDetailModal.messageId)}
+        onClose={() => setReactionDetailModal({ messageId: null, initialEmoji: 'all' })}
+        reactions={
+          messages.find((m) => m._id === reactionDetailModal.messageId)?.reactions || []
+        }
+        initialEmoji={reactionDetailModal.initialEmoji}
+        currentUserId={user?._id}
+        onRemoveMyReaction={(emoji) => {
+          if (reactionDetailModal.messageId) {
+            handleToggleReaction(reactionDetailModal.messageId, emoji);
           }
         }}
       />

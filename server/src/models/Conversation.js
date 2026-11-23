@@ -35,6 +35,24 @@ const conversationSchema = new mongoose.Schema(
         ref: 'User',
       },
     ],
+    allowMemberInvite: {
+      type: Boolean,
+      default: true,
+    },
+    inviteCode: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    inviteCodeCreatedAt: {
+      type: Date,
+      default: null,
+    },
+    inviteCodeCreatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     mutedBy: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -138,6 +156,9 @@ conversationSchema.index({ members: 1, lastMessageAt: -1, updatedAt: -1 });
 
 // Index phục vụ lọc trạng thái xóa cuộc trò chuyện ở phía cá nhân
 conversationSchema.index({ 'clearedBy.userId': 1 });
+
+// Index duy nhất thưa cho mã mời tham gia nhóm
+conversationSchema.index({ inviteCode: 1 }, { unique: true, sparse: true });
 
 // Index chống tạo trùng nhóm khi client gửi cùng một clientRequestId
 conversationSchema.index(

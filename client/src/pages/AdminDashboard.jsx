@@ -15,7 +15,6 @@ import {
   AUDIT_ACTION_OPTIONS,
 } from '../utils/adminAuditFormatter';
 import {
-  Shield,
   LayoutDashboard,
   Users,
   UserCheck,
@@ -67,8 +66,24 @@ export default function AdminDashboard() {
     ? searchParams.get('section')
     : 'overview';
   const [activeSection, setActiveSection] = useState(initialSection);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('chatweb_admin_sidebar_collapsed') === 'true';
+    } catch (_) {
+      return false;
+    }
+  });
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('chatweb_admin_sidebar_collapsed', String(next));
+      } catch (_) {}
+      return next;
+    });
+  };
 
   const selectSection = (sectionId) => {
     setActiveSection(sectionId);
@@ -587,79 +602,111 @@ export default function AdminDashboard() {
   const sys = overview?.systemSettings;
   const turn = overview?.turnStatus;
 
-  const renderSidebarContent = (isMobile = false) => (
-    <div className="flex flex-col h-full overflow-hidden">
-      {/* A. Header cố định phía trên */}
-      <div className="h-16 px-4 flex items-center justify-between border-b cw-border shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <ChatWebLogo size={36} className="shrink-0 drop-shadow-xs" />
-          {(!sidebarCollapsed || isMobile) && (
-            <div className="min-w-0">
-              <div className="text-sm font-bold cw-text-main truncate">ChatWeb Admin Control</div>
-              <div className="text-[11px] cw-text-secondary truncate">@{user?.username}</div>
-            </div>
+  const renderSidebarContent = (isMobile = false) => {
+    const isCollapsedDesktop = sidebarCollapsed && !isMobile;
+
+    return (
+      <div className="flex flex-col h-full overflow-hidden">
+        {/* A. Header cố định phía trên */}
+        <div
+          className={`border-b cw-border shrink-0 ${
+            isCollapsedDesktop
+              ? 'py-3 px-2 flex flex-col items-center justify-center gap-2'
+              : 'min-h-16 py-2.5 px-3.5 flex items-center justify-between gap-2'
+          }`}
+        >
+          <div
+            className={`flex items-center min-w-0 ${
+              isCollapsedDesktop ? 'justify-center' : 'gap-2.5 flex-1'
+            }`}
+          >
+            <ChatWebLogo size={isCollapsedDesktop ? 32 : 36} className="shrink-0 drop-shadow-xs" />
+            {!isCollapsedDesktop && (
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="text-sm font-extrabold cw-text-main tracking-tight">
+                  ChatWeb
+                </div>
+                <div className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                  Admin Control
+                </div>
+                <div className="text-[11px] cw-text-secondary truncate mt-0.5">
+                  @{user?.username}
+                </div>
+              </div>
+            )}
+          </div>
+          {isMobile ? (
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(false)}
+              className="p-1.5 rounded-lg hover:bg-slate-500/10 cw-text-secondary cursor-pointer shrink-0"
+              aria-label="Đóng menu"
+              title="Đóng menu"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              data-testid="admin-sidebar-toggle"
+              aria-label={isCollapsedDesktop ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
+              title={isCollapsedDesktop ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
+              className="p-1.5 rounded-lg border border-transparent hover:border-slate-500/20 hover:bg-slate-500/10 cw-text-secondary hover:cw-text-main cursor-pointer shrink-0 transition"
+            >
+              {isCollapsedDesktop ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
+            </button>
           )}
         </div>
-        {isMobile ? (
-          <button
-            type="button"
-            onClick={() => setMobileDrawerOpen(false)}
-            className="p-1.5 rounded-lg hover:bg-slate-500/10 cw-text-secondary cursor-pointer"
-            aria-label="Đóng menu"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            className="p-1.5 rounded-lg hover:bg-slate-500/10 cw-text-secondary cursor-pointer"
-            title={sidebarCollapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="w-4 h-4" />
-            ) : (
-              <PanelLeftClose className="w-4 h-4" />
-            )}
-          </button>
-        )}
-      </div>
 
-      {/* B. Navigation cuộn độc lập khi vượt chiều cao */}
-      <nav className="flex-1 min-h-0 p-3 space-y-1 overflow-y-auto overflow-x-hidden">
-        {SIDEBAR_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeSection === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => selectSection(item.id)}
-              title={sidebarCollapsed && !isMobile ? item.label : undefined}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer ${isActive
-                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
-                  : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+        {/* B. Navigation cuộn độc lập khi vượt chiều cao */}
+        <nav className="flex-1 min-h-0 p-2.5 space-y-1 overflow-y-auto overflow-x-hidden">
+          {SIDEBAR_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => selectSection(item.id)}
+                title={isCollapsedDesktop ? item.label : undefined}
+                aria-label={item.label}
+                className={`w-full flex items-center ${
+                  isCollapsedDesktop ? 'justify-center px-2' : 'gap-3 px-3'
+                } py-2.5 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer ${
+                  isActive
+                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
+                    : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
                 }`}
-            >
-              <Icon className="w-4 h-4 shrink-0" />
-              {(!sidebarCollapsed || isMobile) && <span className="truncate">{item.label}</span>}
-            </button>
-          );
-        })}
-      </nav>
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                {!isCollapsedDesktop && <span className="truncate">{item.label}</span>}
+              </button>
+            );
+          })}
+        </nav>
 
-      <div className="p-3 border-t cw-border shrink-0">
-        <button
-          type="button"
-          onClick={() => navigate('/')}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold cw-text-secondary hover:cw-text-main hover:bg-slate-500/10 transition cursor-pointer"
-        >
-          <ArrowLeft className="w-4 h-4 shrink-0" />
-          {(!sidebarCollapsed || isMobile) && <span>Quay lại ChatWeb</span>}
-        </button>
+        <div className="p-2.5 border-t cw-border shrink-0">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            title={isCollapsedDesktop ? 'Quay lại ChatWeb' : undefined}
+            aria-label="Quay lại ChatWeb"
+            className={`w-full flex items-center ${
+              isCollapsedDesktop ? 'justify-center px-2' : 'gap-3 px-3'
+            } py-2.5 rounded-xl text-xs font-semibold cw-text-secondary hover:cw-text-main hover:bg-slate-500/10 transition cursor-pointer`}
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            {!isCollapsedDesktop && <span>Quay lại ChatWeb</span>}
+          </button>
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const currentSectionTitle =
     SIDEBAR_ITEMS.find((i) => i.id === activeSection)?.label || 'Tổng quan';
@@ -689,17 +736,17 @@ export default function AdminDashboard() {
 
       {/* Main Content Area (cuộn độc lập bên phải) */}
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
-        <header className="cw-surface border-b cw-border h-16 px-4 sm:px-6 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="cw-surface border-b cw-border h-16 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
-              className="md:hidden p-2 rounded-xl border cw-border cw-surface-secondary"
+              className="md:hidden p-2 rounded-xl border cw-border cw-surface-secondary shrink-0"
               aria-label="Mở menu quản trị"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <h1 className="text-base sm:text-lg font-bold truncate">{currentSectionTitle}</h1>
+            <h1 className="text-sm sm:text-lg font-bold truncate">{currentSectionTitle}</h1>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

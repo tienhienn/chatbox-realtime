@@ -14,6 +14,14 @@ import {
   acceptMessageRequest,
   rejectMessageRequest,
   deleteConversationForMe,
+  getGroupInvitations,
+  acceptGroupInvitation,
+  rejectGroupInvitation,
+  cancelGroupInvitation,
+  createOrGetGroupInviteLink,
+  revokeGroupInviteLink,
+  getGroupInvitePreview,
+  joinGroupByInviteCode,
 } from '../controllers/conversation.controller.js';
 import { getMessages, createMessage, searchMessages } from '../controllers/message.controller.js';
 import { protect } from '../middleware/auth.js';
@@ -27,6 +35,14 @@ router.post('/private', createPrivateConversation);
 router.post('/group', createGroupConversation);
 router.get('/', getConversations);
 router.get('/requests', getMessageRequests);
+router.get('/group-invitations', getGroupInvitations);
+router.post('/group-invitations/:invitationId/accept', acceptGroupInvitation);
+router.post('/group-invitations/:invitationId/reject', rejectGroupInvitation);
+router.post('/group-invitations/:invitationId/cancel', cancelGroupInvitation);
+router.get('/invite/:code', getGroupInvitePreview);
+router.post('/invite/:code/join', joinGroupByInviteCode);
+router.post('/:id/invite-link', createOrGetGroupInviteLink);
+router.delete('/:id/invite-link', revokeGroupInviteLink);
 router.post('/:id/accept-request', acceptMessageRequest);
 router.post('/:id/reject-request', rejectMessageRequest);
 router.get('/:id', getConversationById);

@@ -22,6 +22,7 @@ import adminRoutes from './routes/admin.routes.js';
 import activityRoutes from './routes/activity.routes.js';
 import { protectUploadedFiles } from './middleware/upload.js';
 import { setupSocketIO } from './socket/socketHandler.js';
+import { ensureUserEmailPartialIndex } from './models/User.js';
 
 const { PORT, MONGODB_URI, CLIENT_URL, CLIENT_ORIGINS } = env;
 
@@ -98,8 +99,9 @@ mongoose
   .connect(MONGODB_URI, {
     serverSelectionTimeoutMS: 5000,
   })
-  .then(() => {
+  .then(async () => {
     mongoStatus = 'connected';
+    await ensureUserEmailPartialIndex();
     if (!env.isTest) {
       console.log(`[Database] Kết nối thành công tới MongoDB: ${maskMongoUri(MONGODB_URI)}`);
     }

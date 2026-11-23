@@ -60,6 +60,26 @@ export const authService = {
     return res.data;
   },
 
+  async requestEmailLinkOtp({ email, currentPassword = '', googleIdToken = '', turnstileToken = '' }) {
+    const res = await api.post('/auth/email/request-otp', {
+      email,
+      currentPassword,
+      googleIdToken,
+      turnstileToken,
+    });
+    return res.data;
+  },
+
+  async confirmEmailLinkOtp({ challengeId, otp }) {
+    const res = await api.post('/auth/email/confirm', { challengeId, otp });
+    return res.data;
+  },
+
+  async unlinkEmail({ currentPassword = '', googleIdToken = '' }) {
+    const res = await api.post('/auth/email/unlink', { currentPassword, googleIdToken });
+    return res.data;
+  },
+
   async logout() {
     const res = await api.post('/auth/logout');
     return res.data;
@@ -72,6 +92,21 @@ export const authService = {
 
   async updateProfile(updates) {
     const res = await api.patch('/users/me', updates);
+    return res.data;
+  },
+
+  async updateWallpaper(payload) {
+    const res = await api.patch('/users/me/wallpaper', payload);
+    return res.data;
+  },
+
+  async updateRingtone(ringtoneId) {
+    const res = await api.patch('/users/me/ringtone', { ringtoneId });
+    return res.data;
+  },
+
+  async getFriendSuggestions() {
+    const res = await api.get('/users/suggestions');
     return res.data;
   },
 

@@ -19,17 +19,24 @@ export const validateRegister = (req, res, next) => {
     });
   }
 
-  if (!email || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-    return res.status(400).json({
-      success: false,
-      message: 'Email không đúng định dạng.',
-    });
+  const trimmedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (trimmedEmail) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email không đúng định dạng.',
+      });
+    }
+    req.body.email = trimmedEmail;
+  } else {
+    delete req.body.email;
   }
 
-  if (!displayName || typeof displayName !== 'string' || displayName.trim().length < 1) {
+  const trimmedDisplayName = typeof displayName === 'string' ? displayName.trim() : '';
+  if (trimmedDisplayName.length > 50) {
     return res.status(400).json({
       success: false,
-      message: 'Tên hiển thị là bắt buộc.',
+      message: 'Tên hiển thị tối đa 50 ký tự.',
     });
   }
 
@@ -41,8 +48,7 @@ export const validateRegister = (req, res, next) => {
   }
 
   req.body.username = username.trim().toLowerCase();
-  req.body.email = email.trim().toLowerCase();
-  req.body.displayName = displayName.trim();
+  req.body.displayName = trimmedDisplayName || username.trim();
 
   next();
 };

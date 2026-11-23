@@ -581,6 +581,63 @@ export const deleteMessageForMe = async (req, res, next) => {
 /**
  * Thả cảm xúc hoặc thay đổi cảm xúc vào tin nhắn (Message Reactions)
  */
+export const getMessageReactions = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Message ID không hợp lệ.',
+      });
+    }
+
+    const message = await Message.findById(id)
+      .select('conversationId reactions deletedForEveryoneAt')
+      .populate('reactions.userId', 'username displayName avatarUrl')
+      .lean();
+
+    if (!message) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy tin nhắn.',
+      });
+    }
+
+    const conversation = await Conversation.findById(message.conversationId).select('members').lean();
+    if (!conversation || !conversation.members.some((m) => m.toString() === req.user._id.toString())) {
+      return res.status(403).json({
+        success: false,
+        message: 'Bạn không có quyền xem cảm xúc của tin nhắn này.',
+      });
+    }
+
+    // Chống đếm trùng cùng user cho cùng emoji
+    const seen = new Set();
+    const reactions = [];
+    for (const r of message.reactions || []) {
+      const uid = r.userId?._id ? r.userId._id.toString() : r.userId?.toString();
+      if (!uid || !r.emoji) continue;
+      const key = `${uid}:${r.emoji}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      reactions.push({
+        user: r.userId && typeof r.userId === 'object' ? r.userId : { _id: uid },
+        emoji: r.emoji,
+        createdAt: r.createdAt || null,
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      messageId: id,
+      totalCount: reactions.length,
+      reactions,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const addOrUpdateReaction = async (req, res, next) => {
   try {
     const { id } = req.params;

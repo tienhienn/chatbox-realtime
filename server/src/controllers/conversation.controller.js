@@ -1,8 +1,10 @@
+import crypto from 'crypto';
 import { Conversation } from '../models/Conversation.js';
 import { User } from '../models/User.js';
 import { Message } from '../models/Message.js';
 import { Friendship, areFriends } from '../models/Friendship.js';
 import { FriendRequest } from '../models/FriendRequest.js';
+import { GroupInvitation } from '../models/GroupInvitation.js';
 import { isValidObjectId } from '../middleware/validate.js';
 import { checkBlockBetweenUsers } from './user.controller.js';
 
@@ -536,7 +538,7 @@ export const getConversationById = async (req, res, next) => {
 export const updateConversation = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { name, avatarUrl } = req.body;
+    const { name, avatarUrl, allowMemberInvite } = req.body;
 
     if (!isValidObjectId(id)) {
       return res.status(400).json({
@@ -572,6 +574,15 @@ export const updateConversation = async (req, res, next) => {
           success: false,
           message: 'Chỉ quản trị viên nhóm mới có quyền thay đổi tên nhóm.',
         });
+      }
+      if (allowMemberInvite !== undefined && !isAdmin) {
+        return res.status(403).json({
+          success: false,
+          message: 'Chỉ quản trị viên nhóm mới có quyền thay đổi quyền mời thành viên.',
+        });
+      }
+      if (typeof allowMemberInvite === 'boolean') {
+        conversation.allowMemberInvite = allowMemberInvite;
       }
     }
 
@@ -663,29 +674,320 @@ export const addMembers = async (req, res, next) => {
       });
     }
 
-    const isAdmin = conversation.admins.some((a) => a.toString() === req.user._id.toString());
-    if (!isAdmin) {
+    const currentUserIdStr = req.user._id.toString();
+    const isMember = conversation.members.some((m) => m.toString() === currentUserIdStr);
+    if (!isMember) {
       return res.status(403).json({
         success: false,
-        message: 'Chỉ quản trị viên mới có quyền thêm thành viên.',
+        message: 'Chỉ thành viên trong nhóm mới có quyền mời người khác.',
+      });
+    }
+
+    const isAdmin = conversation.admins.some((a) => a.toString() === currentUserIdStr);
+    if (conversation.allowMemberInvite === false && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Quản trị viên đã tắt quyền mời thành viên đối với thành viên thường.',
       });
     }
 
     const validNewIds = [...new Set(memberIds.filter(isValidObjectId).map((m) => m.toString()))];
-    const currentMemberStrs = conversation.members.map((m) => m.toString());
+    const currentMemberStrs = new Set(conversation.members.map((m) => m.toString()));
+    const candidateIds = validNewIds.filter((newId) => !currentMemberStrs.has(newId));
 
-    const toAdd = validNewIds.filter((newId) => !currentMemberStrs.includes(newId));
-    if (toAdd.length === 0) {
+    if (candidateIds.length === 0) {
       return res.status(400).json({
         success: false,
-        message: 'Tất cả các thành viên được chọn đã có mặt trong nhóm.',
+        message: 'Tất cả người dùng được chọn đã có mặt trong nhóm.',
       });
     }
 
-    conversation.members.push(...toAdd);
-    await conversation.save();
+    const directAddIds = [];
+    const invitedIds = [];
+    const createdInvitations = [];
+    const skippedReasons = [];
 
-    const updated = await Conversation.findById(id)
+    const now = new Date();
+    const inviteExpiry = new Date(now.getTime() + 7 * 24 * 3600 * 1000); // 7 ngày
+
+    // Chống spam lời mời nhóm: giới hạn tối đa 20 lời mời đang chờ cho mỗi người mời
+    const pendingOutgoingCount = await GroupInvitation.countDocuments({
+      inviterId: req.user._id,
+      status: 'pending',
+      expiresAt: { $gt: now },
+    });
+
+    for (const targetId of candidateIds) {
+      const targetUser = await User.findById(targetId).select('_id accountStatus');
+      if (!targetUser || targetUser.accountStatus === 'suspended') {
+        skippedReasons.push({ userId: targetId, reason: 'Tài khoản không khả dụng.' });
+        continue;
+      }
+
+      const blockInfo = await checkBlockBetweenUsers(currentUserIdStr, targetId);
+      if (blockInfo.isBlocked) {
+        skippedReasons.push({
+          userId: targetId,
+          reason: 'Không thể mời người dùng do cài đặt chặn giữa hai bên.',
+        });
+        continue;
+      }
+
+      const friends = await areFriends(currentUserIdStr, targetId);
+      if (friends) {
+        directAddIds.push(targetId);
+      } else {
+        if (pendingOutgoingCount + createdInvitations.length >= 20) {
+          skippedReasons.push({
+            userId: targetId,
+            reason: 'Bạn đã đạt giới hạn 20 lời mời nhóm đang chờ xử lý.',
+          });
+          continue;
+        }
+
+        // Chống spam mời lại liên tục khi đối phương đã từ chối
+        const recentRejected = await GroupInvitation.countDocuments({
+          conversationId: id,
+          inviteeId: targetId,
+          status: 'rejected',
+          respondedAt: { $gte: new Date(now.getTime() - 24 * 3600 * 1000) },
+        });
+        if (recentRejected >= 2) {
+          skippedReasons.push({
+            userId: targetId,
+            reason: 'Người dùng đã từ chối lời mời vào nhóm này nhiều lần gần đây.',
+          });
+          continue;
+        }
+
+        let inv = await GroupInvitation.findOne({
+          conversationId: id,
+          inviteeId: targetId,
+          status: 'pending',
+          expiresAt: { $gt: now },
+        });
+
+        if (!inv) {
+          try {
+            inv = await GroupInvitation.create({
+              conversationId: id,
+              inviterId: req.user._id,
+              inviteeId: targetId,
+              status: 'pending',
+              expiresAt: inviteExpiry,
+            });
+          } catch (dupErr) {
+            if (dupErr?.code === 11000) {
+              inv = await GroupInvitation.findOne({
+                conversationId: id,
+                inviteeId: targetId,
+                status: 'pending',
+              });
+            } else {
+              throw dupErr;
+            }
+          }
+        }
+
+        if (inv) {
+          invitedIds.push(targetId);
+          createdInvitations.push(inv);
+        }
+      }
+    }
+
+    if (directAddIds.length === 0 && createdInvitations.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message:
+          skippedReasons[0]?.reason || 'Không thể mời người dùng đã chọn vào nhóm.',
+        skippedReasons,
+      });
+    }
+
+    let updated = null;
+    if (directAddIds.length > 0) {
+      updated = await Conversation.findByIdAndUpdate(
+        id,
+        { $addToSet: { members: { $each: directAddIds } } },
+        { new: true }
+      )
+        .populate('members', 'username displayName avatarUrl lastSeen bio')
+        .populate('admins', 'username displayName avatarUrl')
+        .populate({
+          path: 'lastMessageId',
+          select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+          populate: {
+            path: 'senderId',
+            select: 'username displayName avatarUrl',
+          },
+        });
+    } else {
+      updated = await Conversation.findById(id)
+        .populate('members', 'username displayName avatarUrl lastSeen bio')
+        .populate('admins', 'username displayName avatarUrl')
+        .populate({
+          path: 'lastMessageId',
+          select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+          populate: {
+            path: 'senderId',
+            select: 'username displayName avatarUrl',
+          },
+        });
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      if (directAddIds.length > 0) {
+        io.to(`conversation:${id}`).emit('group:member-added', {
+          conversationId: id,
+          addedMemberIds: directAddIds,
+          conversation: updated,
+        });
+        (updated.members || []).forEach((m) => {
+          const mId = (m._id || m).toString();
+          if (directAddIds.includes(mId)) {
+            io.to(`user:${mId}`).emit('conversation:new', updated);
+          } else {
+            io.to(`user:${mId}`).emit('group:member-added', {
+              conversationId: id,
+              addedMemberIds: directAddIds,
+              conversation: updated,
+            });
+          }
+        });
+      }
+
+      // Gửi lời mời nhóm realtime cho người chưa kết bạn (KHÔNG join room nhóm)
+      for (const inv of createdInvitations) {
+        const invPayload = {
+          _id: inv._id,
+          conversationId: id,
+          group: {
+            _id: updated._id,
+            name: updated.name,
+            avatarUrl: updated.avatarUrl,
+            membersCount: (updated.members || []).length,
+          },
+          inviter: {
+            _id: req.user._id,
+            username: req.user.username,
+            displayName: req.user.displayName,
+            avatarUrl: req.user.avatarUrl,
+          },
+          status: inv.status,
+          expiresAt: inv.expiresAt,
+          createdAt: inv.createdAt,
+        };
+        io.to(`user:${inv.inviteeId.toString()}`).emit('group:invitation-received', {
+          invitation: invPayload,
+        });
+      }
+    }
+
+    const parts = [];
+    if (directAddIds.length > 0) parts.push(`đã thêm ${directAddIds.length} bạn bè vào nhóm`);
+    if (invitedIds.length > 0) {
+      parts.push(`đã gửi ${invitedIds.length} lời mời chờ xác nhận`);
+    }
+
+    res.status(200).json({
+      success: true,
+      message: parts.length > 0 ? `Thành công: ${parts.join(', ')}.` : 'Hoàn tất xử lý.',
+      addedMemberIds: directAddIds,
+      invitedUserIds: invitedIds,
+      invitations: createdInvitations,
+      skippedReasons,
+      conversation: updated,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/conversations/group-invitations
+ * Lấy danh sách lời mời tham gia nhóm đang chờ duyệt (chỉ trả thông tin nhóm cơ bản, không lộ tin nhắn).
+ */
+export const getGroupInvitations = async (req, res, next) => {
+  try {
+    const now = new Date();
+    const invitations = await GroupInvitation.find({
+      inviteeId: req.user._id,
+      status: 'pending',
+      expiresAt: { $gt: now },
+    })
+      .sort({ createdAt: -1 })
+      .populate('inviterId', 'username displayName avatarUrl')
+      .populate('conversationId', 'name avatarUrl members type')
+      .lean();
+
+    const formatted = invitations
+      .filter((inv) => inv.conversationId && inv.conversationId.type === 'group')
+      .map((inv) => ({
+        _id: inv._id,
+        conversationId: inv.conversationId._id,
+        group: {
+          _id: inv.conversationId._id,
+          name: inv.conversationId.name,
+          avatarUrl: inv.conversationId.avatarUrl || '',
+          membersCount: Array.isArray(inv.conversationId.members)
+            ? inv.conversationId.members.length
+            : 0,
+        },
+        inviter: inv.inviterId,
+        status: inv.status,
+        expiresAt: inv.expiresAt,
+        createdAt: inv.createdAt,
+      }));
+
+    res.status(200).json({
+      success: true,
+      invitations: formatted,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/conversations/group-invitations/:invitationId/accept
+ * Chấp nhận lời mời nhóm (nguyên tử, chống race condition) -> thêm vào members & thông báo realtime.
+ */
+export const acceptGroupInvitation = async (req, res, next) => {
+  try {
+    const { invitationId } = req.params;
+    if (!isValidObjectId(invitationId)) {
+      return res.status(400).json({ success: false, message: 'ID lời mời không hợp lệ.' });
+    }
+
+    const now = new Date();
+    const invitation = await GroupInvitation.findOneAndUpdate(
+      {
+        _id: invitationId,
+        inviteeId: req.user._id,
+        status: 'pending',
+        expiresAt: { $gt: now },
+      },
+      {
+        $set: { status: 'accepted', respondedAt: now },
+      },
+      { new: true }
+    );
+
+    if (!invitation) {
+      return res.status(404).json({
+        success: false,
+        message: 'Lời mời tham gia nhóm không tồn tại, đã hết hạn hoặc đã được xử lý.',
+      });
+    }
+
+    const convIdStr = invitation.conversationId.toString();
+    const updated = await Conversation.findOneAndUpdate(
+      { _id: convIdStr, type: 'group' },
+      { $addToSet: { members: req.user._id } },
+      { new: true }
+    )
       .populate('members', 'username displayName avatarUrl lastSeen bio')
       .populate('admins', 'username displayName avatarUrl')
       .populate({
@@ -697,32 +999,140 @@ export const addMembers = async (req, res, next) => {
         },
       });
 
-    // Socket.IO event thông báo cho tất cả thành viên trong phòng và thành viên mới được thêm
+    if (!updated) {
+      return res.status(404).json({ success: false, message: 'Nhóm trò chuyện không còn tồn tại.' });
+    }
+
     const io = req.app.get('io');
     if (io) {
-      io.to(`conversation:${id}`).emit('group:member-added', {
-        conversationId: id,
-        addedMemberIds: toAdd,
+      const myIdStr = req.user._id.toString();
+      io.to(`user:${myIdStr}`).emit('conversation:new', updated);
+      io.to(`conversation:${convIdStr}`).emit('group:member-added', {
+        conversationId: convIdStr,
+        addedMemberIds: [myIdStr],
         conversation: updated,
       });
       (updated.members || []).forEach((m) => {
         const mId = (m._id || m).toString();
-        if (toAdd.includes(mId)) {
-          io.to(`user:${mId}`).emit('conversation:new', updated);
-        } else {
+        if (mId !== myIdStr) {
           io.to(`user:${mId}`).emit('group:member-added', {
-            conversationId: id,
-            addedMemberIds: toAdd,
+            conversationId: convIdStr,
+            addedMemberIds: [myIdStr],
             conversation: updated,
           });
         }
+      });
+      io.to(`user:${invitation.inviterId.toString()}`).emit('group:invitation-updated', {
+        invitationId: invitation._id.toString(),
+        conversationId: convIdStr,
+        status: 'accepted',
+        inviteeId: myIdStr,
       });
     }
 
     res.status(200).json({
       success: true,
-      message: `Đã thêm ${toAdd.length} thành viên vào nhóm`,
+      message: `Bạn đã tham gia nhóm "${updated.name}".`,
       conversation: updated,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/conversations/group-invitations/:invitationId/reject
+ * Từ chối lời mời tham gia nhóm (không thêm vào members, không join room).
+ */
+export const rejectGroupInvitation = async (req, res, next) => {
+  try {
+    const { invitationId } = req.params;
+    if (!isValidObjectId(invitationId)) {
+      return res.status(400).json({ success: false, message: 'ID lời mời không hợp lệ.' });
+    }
+
+    const invitation = await GroupInvitation.findOneAndUpdate(
+      {
+        _id: invitationId,
+        inviteeId: req.user._id,
+        status: 'pending',
+      },
+      {
+        $set: { status: 'rejected', respondedAt: new Date() },
+      },
+      { new: true }
+    );
+
+    if (!invitation) {
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy lời mời nhóm đang chờ.',
+      });
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`user:${invitation.inviterId.toString()}`).emit('group:invitation-updated', {
+        invitationId: invitation._id.toString(),
+        conversationId: invitation.conversationId.toString(),
+        status: 'rejected',
+        inviteeId: req.user._id.toString(),
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã từ chối lời mời tham gia nhóm.',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/conversations/group-invitations/:invitationId/cancel
+ * Thu hồi lời mời nhóm đang pending (người mời hoặc quản trị viên nhóm).
+ */
+export const cancelGroupInvitation = async (req, res, next) => {
+  try {
+    const { invitationId } = req.params;
+    if (!isValidObjectId(invitationId)) {
+      return res.status(400).json({ success: false, message: 'ID lời mời không hợp lệ.' });
+    }
+
+    const invitation = await GroupInvitation.findOne({ _id: invitationId, status: 'pending' });
+    if (!invitation) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy lời mời đang chờ.' });
+    }
+
+    const conversation = await Conversation.findById(invitation.conversationId).select('admins');
+    const myIdStr = req.user._id.toString();
+    const isInviter = invitation.inviterId.toString() === myIdStr;
+    const isGroupAdmin = conversation?.admins?.some((a) => a.toString() === myIdStr);
+
+    if (!isInviter && !isGroupAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Bạn không có quyền thu hồi lời mời này.',
+      });
+    }
+
+    invitation.status = 'cancelled';
+    invitation.respondedAt = new Date();
+    await invitation.save();
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`user:${invitation.inviteeId.toString()}`).emit('group:invitation-updated', {
+        invitationId: invitation._id.toString(),
+        conversationId: invitation.conversationId.toString(),
+        status: 'cancelled',
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã thu hồi lời mời tham gia nhóm.',
     });
   } catch (error) {
     next(error);
@@ -1310,6 +1720,211 @@ export const deleteConversationForMe = async (req, res, next) => {
       message: 'Đã xóa cuộc trò chuyện khỏi danh sách của bạn.',
       conversationId: id,
       clearedAt: now,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/conversations/:id/invite-link
+ * Tạo hoặc lấy mã mời tham gia nhóm (hỗ trợ regenerate để làm mới mã).
+ */
+export const createOrGetGroupInviteLink = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { regenerate = false } = req.body || {};
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: 'ID nhóm không hợp lệ.' });
+    }
+
+    const conv = await Conversation.findById(id);
+    if (!conv || conv.type !== 'group') {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy nhóm trò chuyện.' });
+    }
+
+    const myIdStr = req.user._id.toString();
+    const isMember = (conv.members || []).some((m) => m.toString() === myIdStr);
+    if (!isMember) {
+      return res.status(403).json({
+        success: false,
+        message: 'Bạn không phải thành viên của nhóm này.',
+      });
+    }
+
+    const isAdmin = (conv.admins || []).some((a) => a.toString() === myIdStr);
+    if (conv.allowMemberInvite === false && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Chỉ quản trị viên nhóm mới có quyền tạo link mời khi đã tắt quyền thành viên mời.',
+      });
+    }
+
+    if (!conv.inviteCode || regenerate) {
+      conv.inviteCode = crypto.randomBytes(12).toString('base64url');
+      conv.inviteCodeCreatedAt = new Date();
+      conv.inviteCodeCreatedBy = req.user._id;
+      await conv.save();
+    }
+
+    res.status(200).json({
+      success: true,
+      inviteCode: conv.inviteCode,
+      inviteCodeCreatedAt: conv.inviteCodeCreatedAt,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * DELETE /api/conversations/:id/invite-link
+ * Thu hồi link/QR mời nhóm (chỉ admin nhóm).
+ */
+export const revokeGroupInviteLink = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: 'ID nhóm không hợp lệ.' });
+    }
+
+    const conv = await Conversation.findById(id);
+    if (!conv || conv.type !== 'group') {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy nhóm trò chuyện.' });
+    }
+
+    const myIdStr = req.user._id.toString();
+    const isAdmin = (conv.admins || []).some((a) => a.toString() === myIdStr);
+    if (!isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Chỉ quản trị viên nhóm mới có quyền thu hồi link mời.',
+      });
+    }
+
+    await Conversation.updateOne(
+      { _id: id },
+      {
+        $unset: { inviteCode: 1 },
+        $set: { inviteCodeCreatedAt: null, inviteCodeCreatedBy: null },
+      }
+    );
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã thu hồi link mời tham gia nhóm.',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/conversations/invite/:code
+ * Xem thông tin xem trước an toàn của nhóm từ mã mời (không lộ danh sách thành viên hay tin nhắn).
+ */
+export const getGroupInvitePreview = async (req, res, next) => {
+  try {
+    const code = String(req.params.code || '').trim();
+    if (!code || code.length < 8 || code.length > 64) {
+      return res.status(404).json({
+        success: false,
+        message: 'Link mời nhóm không hợp lệ hoặc đã hết hạn.',
+      });
+    }
+
+    const conv = await Conversation.findOne({ type: 'group', inviteCode: code })
+      .select('name avatarUrl members allowMemberInvite')
+      .lean();
+    if (!conv) {
+      return res.status(404).json({
+        success: false,
+        message: 'Link mời nhóm không tồn tại hoặc đã bị thu hồi.',
+      });
+    }
+
+    const myIdStr = req.user._id.toString();
+    const isAlreadyMember = (conv.members || []).some((m) => m.toString() === myIdStr);
+
+    res.status(200).json({
+      success: true,
+      group: {
+        _id: conv._id,
+        name: conv.name,
+        avatarUrl: conv.avatarUrl || '',
+        membersCount: (conv.members || []).length,
+        isAlreadyMember,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/conversations/invite/:code/join
+ * Tham gia nhóm qua mã mời / mã QR.
+ */
+export const joinGroupByInviteCode = async (req, res, next) => {
+  try {
+    const code = String(req.params.code || '').trim();
+    if (!code || code.length < 8 || code.length > 64) {
+      return res.status(404).json({
+        success: false,
+        message: 'Link mời nhóm không hợp lệ.',
+      });
+    }
+
+    const conv = await Conversation.findOne({ type: 'group', inviteCode: code });
+    if (!conv) {
+      return res.status(404).json({
+        success: false,
+        message: 'Link mời nhóm không tồn tại hoặc đã bị thu hồi.',
+      });
+    }
+
+    const myIdStr = req.user._id.toString();
+    const alreadyMember = (conv.members || []).some((m) => m.toString() === myIdStr);
+
+    const updated = await Conversation.findOneAndUpdate(
+      { _id: conv._id, type: 'group' },
+      { $addToSet: { members: req.user._id } },
+      { new: true }
+    )
+      .populate('members', 'username displayName avatarUrl lastSeen bio')
+      .populate('admins', 'username displayName avatarUrl')
+      .populate({
+        path: 'lastMessageId',
+        select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+        populate: {
+          path: 'senderId',
+          select: 'username displayName avatarUrl',
+        },
+      });
+
+    if (!alreadyMember) {
+      const io = req.app.get('io');
+      if (io) {
+        const convIdStr = conv._id.toString();
+        if (typeof io.in === 'function') {
+          io.in(`user:${myIdStr}`).socketsJoin(`conversation:${convIdStr}`);
+        }
+        io.to(`user:${myIdStr}`).emit('conversation:new', updated);
+        io.to(`conversation:${convIdStr}`).emit('group:member-added', {
+          conversationId: convIdStr,
+          addedMemberIds: [myIdStr],
+          conversation: updated,
+        });
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      alreadyMember,
+      message: alreadyMember
+        ? `Bạn đã là thành viên của nhóm "${updated.name}".`
+        : `Đã tham gia nhóm "${updated.name}" thành công.`,
+      conversation: updated,
     });
   } catch (error) {
     next(error);

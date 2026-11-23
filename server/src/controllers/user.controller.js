@@ -1,6 +1,7 @@
 import { User } from '../models/User.js';
 import { Friendship } from '../models/Friendship.js';
 import { FriendRequest } from '../models/FriendRequest.js';
+import { Conversation } from '../models/Conversation.js';
 import { isValidObjectId } from '../middleware/validate.js';
 
 /**
@@ -121,6 +122,15 @@ export const getUserById = async (req, res, next) => {
 
 export const updateMe = async (req, res, next) => {
   try {
+    if (req.body && ('email' in req.body || 'emailVerified' in req.body)) {
+      return res.status(400).json({
+        success: false,
+        code: 'EMAIL_UPDATE_FORBIDDEN_HERE',
+        message:
+          'Không thể thay đổi email trực tiếp tại đây. Vui lòng sử dụng mục Email khôi phục trong Bảo mật tài khoản.',
+      });
+    }
+
     const { displayName, bio, avatarUrl } = req.body;
     const updates = {};
 
@@ -299,6 +309,253 @@ export const unblockUser = async (req, res, next) => {
         targetUserId,
         isBlockedByMe: false,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/users/suggestions
+ * Gợi ý kết bạn: loại trừ chính mình, bạn bè, lời mời pending 2 chiều và người bị chặn.
+ * Ưu tiên người dùng chung nhóm chat, sau đó đến người dùng hoạt động gần đây.
+ */
+export const getFriendSuggestions = async (req, res, next) => {
+  try {
+    const myId = req.user._id;
+    const myIdStr = myId.toString();
+
+    const [friendships, pendingReqs, meDoc, sharedGroups, blockedByOthers] = await Promise.all([
+      Friendship.find({ users: myId }).lean(),
+      FriendRequest.find({
+        status: 'pending',
+        $or: [{ requesterId: myId }, { recipientId: myId }],
+      }).lean(),
+      User.findById(myId).select('blockedUsers').lean(),
+      Conversation.find({ type: 'group', members: myId }).select('members').lean(),
+      User.find({ blockedUsers: myId }).select('_id').lean(),
+    ]);
+
+    const excludedIds = new Set([myIdStr]);
+    friendships.forEach((f) => {
+      (f.users || []).forEach((id) => excludedIds.add(id.toString()));
+    });
+    pendingReqs.forEach((r) => {
+      if (r.requesterId) excludedIds.add(r.requesterId.toString());
+      if (r.recipientId) excludedIds.add(r.recipientId.toString());
+    });
+    (meDoc?.blockedUsers || []).forEach((id) => excludedIds.add(id.toString()));
+    blockedByOthers.forEach((u) => excludedIds.add(u._id.toString()));
+
+    // Đếm số nhóm chung với các thành viên khác
+    const mutualGroupCountMap = new Map();
+    sharedGroups.forEach((grp) => {
+      (grp.members || []).forEach((mId) => {
+        const mStr = mId.toString();
+        if (!excludedIds.has(mStr)) {
+          mutualGroupCountMap.set(mStr, (mutualGroupCountMap.get(mStr) || 0) + 1);
+        }
+      });
+    });
+
+    const excludedObjectIds = Array.from(excludedIds).filter((id) => isValidObjectId(id));
+    const mutualIds = Array.from(mutualGroupCountMap.keys());
+
+    const [mutualUsers, generalUsers] = await Promise.all([
+      mutualIds.length > 0
+        ? User.find({
+            _id: { $in: mutualIds },
+            accountStatus: 'active',
+          })
+            .select('username displayName avatarUrl bio lastSeen')
+            .limit(12)
+            .lean()
+        : Promise.resolve([]),
+      User.find({
+        _id: { $nin: [...excludedObjectIds, ...mutualIds] },
+        accountStatus: 'active',
+      })
+        .select('username displayName avatarUrl bio lastSeen')
+        .sort({ lastSeen: -1, createdAt: -1 })
+        .limit(12)
+        .lean(),
+    ]);
+
+    const combined = [...mutualUsers, ...generalUsers]
+      .map((u) => ({
+        ...u,
+        mutualGroupsCount: mutualGroupCountMap.get(u._id.toString()) || 0,
+        friendshipStatus: 'none',
+      }))
+      .sort((a, b) => {
+        if (b.mutualGroupsCount !== a.mutualGroupsCount) {
+          return b.mutualGroupsCount - a.mutualGroupsCount;
+        }
+        return new Date(b.lastSeen || 0).getTime() - new Date(a.lastSeen || 0).getTime();
+      })
+      .slice(0, 10);
+
+    res.status(200).json({
+      success: true,
+      suggestions: combined,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const ALLOWED_WALLPAPER_PRESETS = new Set([
+  'default',
+  'ocean',
+  'aurora',
+  'sunset',
+  'lavender',
+  'forest',
+  'midnight',
+  'dots',
+]);
+
+/**
+ * PATCH /api/users/me/wallpaper
+ * Lưu cài đặt hình nền mặc định hoặc riêng cho từng cuộc trò chuyện.
+ */
+export const updateMyWallpaper = async (req, res, next) => {
+  try {
+    const {
+      scope = 'conversation',
+      conversationId = '',
+      type = 'preset',
+      value = 'default',
+      reset = false,
+    } = req.body || {};
+
+    if (scope !== 'conversation' && scope !== 'default') {
+      return res.status(400).json({
+        success: false,
+        message: 'Phạm vi hình nền không hợp lệ (conversation hoặc default).',
+      });
+    }
+
+    if (scope === 'conversation' && !isValidObjectId(conversationId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'ID cuộc trò chuyện không hợp lệ.',
+      });
+    }
+
+    let updatedUser;
+    if (reset) {
+      if (scope === 'default') {
+        updatedUser = await User.findByIdAndUpdate(
+          req.user._id,
+          {
+            $set: {
+              'chatSettings.defaultWallpaper': { type: 'preset', value: 'default' },
+            },
+          },
+          { new: true }
+        );
+      } else {
+        updatedUser = await User.findByIdAndUpdate(
+          req.user._id,
+          {
+            $unset: {
+              [`chatSettings.conversationWallpapers.${conversationId}`]: 1,
+            },
+          },
+          { new: true }
+        );
+      }
+    } else {
+      if (type !== 'preset' && type !== 'image') {
+        return res.status(400).json({
+          success: false,
+          message: 'Loại hình nền không hợp lệ.',
+        });
+      }
+
+      const cleanValue = typeof value === 'string' ? value.trim() : '';
+      if (type === 'preset' && !ALLOWED_WALLPAPER_PRESETS.has(cleanValue)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Mẫu hình nền mặc định không hợp lệ.',
+        });
+      }
+      if (
+        type === 'image' &&
+        (!cleanValue ||
+          cleanValue.length > 500 ||
+          (!cleanValue.startsWith('https://') &&
+            !cleanValue.startsWith('http://') &&
+            !cleanValue.startsWith('/uploads/')))
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Đường dẫn ảnh nền không hợp lệ.',
+        });
+      }
+
+      const wallpaperEntry = { type, value: cleanValue };
+      const updatePath =
+        scope === 'default'
+          ? 'chatSettings.defaultWallpaper'
+          : `chatSettings.conversationWallpapers.${conversationId}`;
+
+      updatedUser = await User.findByIdAndUpdate(
+        req.user._id,
+        { $set: { [updatePath]: wallpaperEntry } },
+        { new: true }
+      );
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã cập nhật hình nền trò chuyện.',
+      user: updatedUser.toJSON(),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const ALLOWED_RINGTONE_IDS = new Set([
+  'e-la-khong-the',
+  'da-khuc-saxophone',
+  'fantastic-baby',
+  'het-tinh-can-nghia-remix',
+  'lo-thuong-nhau-roi',
+  'luu-nien-remix',
+  'bao-thuc-quan-doi',
+  'tay-du-ky',
+]);
+
+/**
+ * PATCH /api/users/me/ringtone
+ * Lưu lựa chọn nhạc chuông cuộc gọi đến của người dùng vào MongoDB.
+ */
+export const updateMyRingtone = async (req, res, next) => {
+  try {
+    const rawId = typeof req.body?.ringtoneId === 'string' ? req.body.ringtoneId.trim() : '';
+    const ringtoneId = rawId || 'e-la-khong-the';
+
+    if (!ALLOWED_RINGTONE_IDS.has(ringtoneId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Nhạc chuông được chọn không hợp lệ.',
+      });
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: { 'chatSettings.incomingRingtone': ringtoneId } },
+      { new: true }
+    );
+
+    res.status(200).json({
+      success: true,
+      message: 'Đã lưu lựa chọn nhạc chuông cuộc gọi đến.',
+      incomingRingtone: ringtoneId,
+      user: updatedUser.toJSON(),
     });
   } catch (error) {
     next(error);
