@@ -92,12 +92,22 @@ const callMetadataSchema = new mongoose.Schema(
     receiverId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      required: false,
+      default: null,
     },
     callType: {
       type: String,
       enum: ['audio', 'video'],
       default: 'audio',
+    },
+    isGroupCall: {
+      type: Boolean,
+      default: false,
+    },
+    callMode: {
+      type: String,
+      enum: ['direct', 'group'],
+      default: 'direct',
     },
     status: {
       type: String,

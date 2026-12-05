@@ -29,10 +29,18 @@ export default function CallMessageCard({
   const isOutgoing = callerIdStr === myIdStr;
 
   const isVideoCall = callInfo.callType === 'video';
+  const isGroupCall = Boolean(callInfo.isGroupCall || callInfo.callMode === 'group');
+  const baseCallTitle = isVideoCall
+    ? isGroupCall
+      ? 'Cuộc gọi video nhóm'
+      : 'Cuộc gọi video'
+    : isGroupCall
+      ? 'Cuộc gọi thoại nhóm'
+      : 'Cuộc gọi thoại';
   const status = callInfo.status || 'completed';
   const duration = callInfo.durationSeconds || 0;
 
-  let title = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+  let title = baseCallTitle;
   let subtitle = '';
   let icon = null;
   // Tone màu icon: dịu mắt cho Light mode và tương phản cao cho Dark mode
@@ -42,7 +50,7 @@ export default function CallMessageCard({
 
   switch (status) {
     case 'completed':
-      title = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+      title = baseCallTitle;
       subtitle =
         duration > 0
           ? `Đã kết thúc • ${formatCallDurationVN(duration, true)}`
@@ -63,7 +71,7 @@ export default function CallMessageCard({
       iconBg =
         'bg-rose-50 text-rose-500 border border-rose-100 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800/40';
       title = 'Cuộc gọi nhỡ';
-      subtitle = isVideoCall ? 'Cuộc gọi video • Không trả lời' : 'Không trả lời';
+      subtitle = isVideoCall ? `${baseCallTitle} • Không trả lời` : 'Không trả lời';
       icon = isVideoCall ? (
         <VideoOff className="w-5 h-5 text-rose-500 dark:text-rose-400" />
       ) : (
@@ -75,7 +83,7 @@ export default function CallMessageCard({
       isMissedOrRejected = true;
       iconBg =
         'bg-rose-50 text-rose-500 border border-rose-100 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800/40';
-      title = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+      title = baseCallTitle;
       subtitle = 'Cuộc gọi đã bị từ chối';
       icon = isVideoCall ? (
         <VideoOff className="w-5 h-5 text-rose-500 dark:text-rose-400" />
@@ -87,7 +95,7 @@ export default function CallMessageCard({
     case 'cancelled':
       iconBg =
         'bg-slate-50 text-slate-500 border border-slate-200/60 dark:bg-slate-800/60 dark:text-slate-400 dark:border-slate-700/60';
-      title = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+      title = baseCallTitle;
       subtitle = 'Cuộc gọi đã hủy';
       icon = isVideoCall ? (
         <VideoOff className="w-5 h-5 text-slate-500 dark:text-slate-400" />
@@ -101,7 +109,7 @@ export default function CallMessageCard({
       isMissedOrRejected = true;
       iconBg =
         'bg-rose-50 text-rose-500 border border-rose-100 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800/40';
-      title = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+      title = baseCallTitle;
       subtitle = 'Cuộc gọi không thành công';
       icon = isVideoCall ? (
         <VideoOff className="w-5 h-5 text-rose-500 dark:text-rose-400" />
@@ -159,10 +167,22 @@ export default function CallMessageCard({
                 : isCallActive
                 ? 'Đang có cuộc gọi khác'
                 : isVideoCall
-                ? 'Gọi lại video cho người dùng này'
+                ? isGroupCall
+                  ? 'Gọi lại video nhóm'
+                  : 'Gọi lại video cho người dùng này'
+                : isGroupCall
+                ? 'Gọi lại thoại nhóm'
                 : 'Gọi lại thoại cho người dùng này'
             }
-            aria-label={isVideoCall ? 'Gọi lại video' : 'Gọi lại thoại'}
+            aria-label={
+              isVideoCall
+                ? isGroupCall
+                  ? 'Gọi lại video nhóm'
+                  : 'Gọi lại video'
+                : isGroupCall
+                ? 'Gọi lại thoại nhóm'
+                : 'Gọi lại thoại'
+            }
           >
             {isVideoCall ? (
               <Video className="w-3.5 h-3.5 shrink-0" />

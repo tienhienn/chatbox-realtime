@@ -20,13 +20,6 @@ const userActiveGroupCall = new Map(); // userId -> callId
 
 let sweeperStarted = false;
 
-function formatDurationMMSS(seconds = 0) {
-  const s = Math.max(0, Math.floor(seconds));
-  const mins = Math.floor(s / 60);
-  const secs = s % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
 function serializeParticipant(p) {
   return {
     userId: p.userId,
@@ -61,32 +54,120 @@ function serializeGroupCall(call) {
   };
 }
 
-async function persistSystemMessage(io, conversationId, senderId, content) {
+async function recordGroupCallHistoryMessage(io, call, { totalDurationSec = 0, endedAtMs = Date.now() } = {}) {
+  if (!call?.callId || !call?.conversationId || !call?.callerId) return null;
+
+  const isVideo = call.callType === 'video';
+  const isConnected = Boolean(call.hadTwoJoined) || totalDurationSec > 0;
+  const cardStatus = isConnected ? 'completed' : 'failed';
+  const durationSeconds = isConnected ? Math.max(0, Math.floor(totalDurationSec)) : 0;
+  const contentText = isConnected
+    ? isVideo
+      ? 'Cuộc gọi video nhóm'
+      : 'Cuộc gọi thoại nhóm'
+    : 'Cuộc gọi không thành công';
+
+  const endedAt = new Date(endedAtMs);
+  const startedAt = call.startedAt ? new Date(call.startedAt) : endedAt;
+  const connectedAt = call.connectedAt ? new Date(call.connectedAt) : null;
+
+  const callInfo = {
+    callId: call.callId,
+    callerId: call.callerId,
+    receiverId: null,
+    callType: isVideo ? 'video' : 'audio',
+    isGroupCall: true,
+    callMode: 'group',
+    status: cardStatus,
+    startedAt,
+    answeredAt: connectedAt,
+    connectedAt,
+    endedAt,
+    durationSeconds,
+  };
+
   try {
-    const msg = await Message.create({
-      conversationId,
-      senderId,
-      content,
-      type: 'system',
-      readBy: [{ userId: senderId, readAt: new Date() }],
-    });
-    await Conversation.findByIdAndUpdate(conversationId, {
-      lastMessageId: msg._id,
-      lastMessageAt: msg.createdAt,
-    });
-    const populated = await Message.findById(msg._id).populate(
-      'senderId',
-      'username displayName avatarUrl'
+    // Atomic Upsert với $setOnInsert: Đảm bảo mỗi cuộc gọi nhóm chỉ tạo đúng 1 thẻ Call Card duy nhất
+    const upsertResult = await Message.findOneAndUpdate(
+      { 'callInfo.callId': call.callId },
+      {
+        $setOnInsert: {
+          conversationId: call.conversationId,
+          senderId: call.callerId,
+          content: contentText,
+          type: 'call',
+          callInfo,
+          readBy: [{ userId: call.callerId, readAt: endedAt }],
+        },
+      },
+      {
+        upsert: true,
+        new: true,
+        setDefaultsOnInsert: true,
+        includeResultMetadata: true,
+      }
     );
-    if (io && populated) {
-      io.to(`conversation:${conversationId}`).emit('message:new', {
-        message: populated,
-        conversationId: conversationId.toString(),
-      });
+
+    const callMessage = upsertResult?.value || upsertResult;
+    const wasInserted = upsertResult?.lastErrorObject
+      ? Boolean(upsertResult.lastErrorObject.upserted)
+      : true;
+
+    if (!callMessage || !wasInserted) {
+      return callMessage;
     }
-    return populated;
+
+    await Conversation.findByIdAndUpdate(call.conversationId, {
+      lastMessageId: callMessage._id,
+      lastMessageAt: callMessage.createdAt,
+    });
+
+    const populatedMessage = await Message.findById(callMessage._id)
+      .populate('senderId', 'username displayName avatarUrl')
+      .populate('callInfo.callerId', 'username displayName avatarUrl');
+
+    if (io && populatedMessage) {
+      const convIdStr = call.conversationId.toString();
+      const memberIds = Array.from(call.participants.keys());
+
+      // Chained .to() giúp Socket.IO tự động khử trùng lặp socket (mỗi kết nối nhận đúng 1 sự kiện)
+      let msgTarget = io.to(`conversation:${convIdStr}`);
+      for (const memberId of memberIds) {
+        msgTarget = msgTarget.to(`user:${memberId}`);
+      }
+      msgTarget.emit('message:new', {
+        message: populatedMessage,
+        conversationId: convIdStr,
+      });
+
+      const updatedConv = await Conversation.findById(call.conversationId)
+        .populate('members', 'username displayName avatarUrl lastSeen bio blockedUsers')
+        .populate('admins', 'username displayName avatarUrl')
+        .populate({
+          path: 'lastMessageId',
+          select: 'content senderId type attachments createdAt deletedForEveryoneAt readBy callInfo',
+          populate: { path: 'senderId', select: 'username displayName avatarUrl' },
+        });
+
+      if (updatedConv && memberIds.length > 0) {
+        const convPayload = {
+          ...updatedConv.toObject(),
+          conversationId: convIdStr,
+          lastMessageId: populatedMessage,
+          lastMessageAt: callMessage.createdAt,
+          updatedAt: callMessage.createdAt,
+        };
+        let convTarget = io.to(`user:${memberIds[0]}`);
+        for (let i = 1; i < memberIds.length; i += 1) {
+          convTarget = convTarget.to(`user:${memberIds[i]}`);
+        }
+        convTarget.emit('conversation:updated', convPayload);
+      }
+    }
+
+    return populatedMessage;
   } catch (err) {
-    console.warn('[GroupCall] persistSystemMessage warning:', err?.message);
+    console.warn('[GroupCall] recordGroupCallHistoryMessage warning:', err?.message);
     return null;
   }
 }
@@ -211,15 +292,10 @@ async function endGroupCall(io, callId, { dbStatus = 'ended', reason = 'Cuộc g
     io.in(`call:${callId}`).socketsLeave(`call:${callId}`);
   }
 
-  const label = call.callType === 'video' ? 'Cuộc gọi video nhóm' : 'Cuộc gọi thoại nhóm';
-  const sysText =
-    dbStatus === 'missed'
-      ? `${label} đã kết thúc (không có thành viên nào bắt máy).`
-      : totalDurationSec > 0
-        ? `${label} đã kết thúc • Thời lượng ${formatDurationMMSS(totalDurationSec)}.`
-        : `${label} đã kết thúc.`;
-
-  await persistSystemMessage(io, call.conversationId, call.callerId, sysText);
+  await recordGroupCallHistoryMessage(io, call, {
+    totalDurationSec,
+    endedAtMs: nowMs,
+  });
   return call;
 }
 
@@ -609,14 +685,6 @@ export function registerGroupCallHandlers(io, socket, userId, { isUserInDirectCa
         conversationId: convIdStr,
         activeCall: serialized,
       });
-
-      const callLabel = validCallType === 'video' ? 'cuộc gọi video nhóm' : 'cuộc gọi thoại nhóm';
-      await persistSystemMessage(
-        io,
-        convIdStr,
-        userId,
-        `${socket.user.displayName || socket.user.username} đã bắt đầu ${callLabel}.`
-      );
 
       if (typeof callback === 'function') {
         callback({ success: true, callState: serialized });
