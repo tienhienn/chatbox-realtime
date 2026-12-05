@@ -94,6 +94,9 @@ async function run() {
     const callId = startRes.callState.callId;
     assert.equal(startRes.callState.maxParticipants, 4, '2b. Trần cuộc gọi video nhóm là 4 người');
 
+    const msgsOnStart = await Message.find({ conversationId: group._id }).lean();
+    assert.equal(msgsOnStart.length, 0, '2b2. Không tạo tin nhắn hệ thống hay Call Card khi bắt đầu gọi nhóm');
+
     // Chống tạo trùng cuộc gọi khi nhóm đang có cuộc gọi diễn ra
     const dupStart = await new Promise((r) =>
       sB.emit('group-call:start', { conversationId: group._id.toString(), callType: 'video' }, r)
@@ -170,7 +173,26 @@ async function run() {
     assert.equal(aEnded?.callId, callId, '6c. Khi tụt xuống < 2 người, cuộc gọi kết thúc hoàn toàn cho A');
 
     const sysMsgs = await Message.find({ conversationId: group._id, type: 'system' }).lean();
-    assert.ok(sysMsgs.length >= 2, '6d. Ghi nhận tin nhắn hệ thống bắt đầu & kết thúc cuộc gọi nhóm');
+    assert.equal(sysMsgs.length, 0, '6d. Không tạo tin nhắn chữ xám type=system khi gọi nhóm');
+
+    const completedCallMsgs = await Message.find({
+      conversationId: group._id,
+      type: 'call',
+      'callInfo.callId': callId,
+    }).lean();
+    assert.equal(completedCallMsgs.length, 1, '6e. Tạo đúng 1 thẻ Call Card (type=call) khi kết thúc gọi nhóm');
+    assert.equal(completedCallMsgs[0].callInfo.isGroupCall, true, '6f. Call Card đánh dấu isGroupCall=true');
+    assert.equal(completedCallMsgs[0].callInfo.callMode, 'group', '6g. Call Card đánh dấu callMode=group');
+    assert.equal(completedCallMsgs[0].callInfo.callType, 'video', '6h. Call Card lưu đúng callType=video');
+    assert.equal(completedCallMsgs[0].callInfo.status, 'completed', '6i. Call Card lưu trạng thái completed');
+    assert.equal(completedCallMsgs[0].content, 'Cuộc gọi video nhóm', '6j. Content preview sidebar chuẩn');
+
+    const updatedGroupAfterEnd = await Conversation.findById(group._id).lean();
+    assert.equal(
+      updatedGroupAfterEnd.lastMessageId?.toString(),
+      completedCallMsgs[0]._id.toString(),
+      '6k. Conversation.lastMessageId trỏ tới Call Card mới tạo'
+    );
 
     // 7. Kiểm tra timeout chờ khi không ai bắt máy (600ms trong test, 30s mặc định)
     let bRingTimeout = null;
@@ -197,6 +219,21 @@ async function run() {
 
     const missedDoc = await CallSession.findOne({ callId: startVoice.callState.callId });
     assert.equal(missedDoc.status, 'missed', '7d. CallSession lưu trạng thái missed');
+
+    const failedCallMsgs = await Message.find({
+      conversationId: group._id,
+      type: 'call',
+      'callInfo.callId': startVoice.callState.callId,
+    }).lean();
+    assert.equal(failedCallMsgs.length, 1, '7e. Tạo đúng 1 Call Card khi không ai bắt máy');
+    assert.equal(failedCallMsgs[0].callInfo.status, 'failed', '7f. Call Card không ai bắt máy dùng status=failed');
+    assert.equal(failedCallMsgs[0].callInfo.callType, 'audio', '7g. Call Card thoại nhóm lưu callType=audio');
+    assert.equal(failedCallMsgs[0].callInfo.durationSeconds, 0, '7h. Thời lượng bằng 0 khi không ai bắt máy');
+    assert.equal(
+      failedCallMsgs[0].content,
+      'Cuộc gọi không thành công',
+      '7i. Content preview hiển thị Cuộc gọi không thành công'
+    );
 
     // 8. Partial Ring Timeout: A gọi nhóm -> B bắt máy, C KHÔNG bắt máy -> hết 600ms chỉ C nhận ring-timeout, A & B vẫn gọi bình thường!
     let cPartialTimeout = null;

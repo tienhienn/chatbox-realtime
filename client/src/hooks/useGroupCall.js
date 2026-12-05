@@ -150,8 +150,37 @@ export function useGroupCall({ user, activeConversation, showToast, isInDirectCa
       };
 
       pc.ontrack = (event) => {
-        const remoteStream = event.streams?.[0] || new MediaStream([event.track]);
-        setRemoteStreams((prev) => ({ ...prev, [uid]: remoteStream }));
+        const incomingTracks =
+          event.streams?.[0]?.getTracks?.()?.length > 0
+            ? event.streams[0].getTracks()
+            : [event.track];
+
+        const publishStream = () => {
+          setRemoteStreams((prev) => {
+            const existing = prev[uid];
+            const trackMap = new Map();
+            if (existing) {
+              existing.getTracks().forEach((t) => {
+                if (t.readyState !== 'ended') trackMap.set(t.id, t);
+              });
+            }
+            incomingTracks.forEach((t) => {
+              if (t && t.readyState !== 'ended') trackMap.set(t.id, t);
+            });
+            if (event.track && event.track.readyState !== 'ended') {
+              trackMap.set(event.track.id, event.track);
+            }
+            // Tạo MediaStream mới mỗi lần có track/unmute để React re-render & VideoTrackView chạy ngay
+            return { ...prev, [uid]: new MediaStream(Array.from(trackMap.values())) };
+          });
+        };
+
+        publishStream();
+
+        if (event.track) {
+          event.track.onunmute = () => publishStream();
+          event.track.onended = () => publishStream();
+        }
       };
 
       pc.onconnectionstatechange = () => {
@@ -614,6 +643,7 @@ export function useGroupCall({ user, activeConversation, showToast, isInDirectCa
           if (sender) await sender.replaceTrack(result.newTrack).catch(() => {});
         }
       }
+      setLocalStream(new MediaStream(stream.getTracks()));
       setCameraFacingMode(nextMode);
     } catch {
       showToast?.('Không thể chuyển camera trên thiết bị này.', 'warning');

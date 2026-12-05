@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Avatar from './Avatar';
-import { attachMediaStreamToElement } from '../utils/webrtcMedia';
 import {
   Phone,
   PhoneOff,
@@ -10,9 +9,16 @@ import {
   MicOff,
   RotateCcw,
   Users,
+  User,
   Loader2,
   Volume2,
 } from 'lucide-react';
+
+function formatCallDuration(seconds = 0) {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 /**
  * Component phát âm thanh độc lập cho từng remote peer trong cuộc gọi nhóm.
@@ -43,35 +49,97 @@ function RemoteAudioPlayer({ stream, unlockSignal, onAutoplayBlocked }) {
   return <audio ref={audioRef} autoPlay playsInline className="sr-only" />;
 }
 
-function formatCallDuration(seconds = 0) {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+/**
+ * Component VideoTrackView chuyên biệt chống đứng hình (freeze) trên iOS Safari & Android Chrome:
+ * - Luôn đặt autoPlay, playsInline, muted={true} (âm thanh remote phát qua RemoteAudioPlayer)
+ * - Gọi play() ngay khi gắn srcObject, khi loadedmetadata/canplay, và khi video track unmute/addtrack
+ */
+function VideoTrackView({ stream, isMirrored }) {
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !stream) return undefined;
+
+    const tryPlay = () => {
+      if (!videoRef.current) return;
+      videoRef.current.muted = true;
+      const p = videoRef.current.play();
+      if (p !== undefined) {
+        p.catch(() => {});
+      }
+    };
+
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    tryPlay();
+
+    el.addEventListener('loadedmetadata', tryPlay);
+    el.addEventListener('canplay', tryPlay);
+
+    const handleAddTrack = () => {
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        tryPlay();
+      }
+    };
+    if (typeof stream.addEventListener === 'function') {
+      stream.addEventListener('addtrack', handleAddTrack);
+    }
+
+    const videoTracks = stream.getVideoTracks?.() || [];
+    videoTracks.forEach((track) => {
+      if (typeof track.addEventListener === 'function') {
+        track.addEventListener('unmute', tryPlay);
+      }
+    });
+
+    return () => {
+      el.removeEventListener('loadedmetadata', tryPlay);
+      el.removeEventListener('canplay', tryPlay);
+      if (typeof stream.removeEventListener === 'function') {
+        stream.removeEventListener('addtrack', handleAddTrack);
+      }
+      videoTracks.forEach((track) => {
+        if (typeof track.removeEventListener === 'function') {
+          track.removeEventListener('unmute', tryPlay);
+        }
+      });
+    };
+  }, [stream]);
+
+  return (
+    <video
+      ref={videoRef}
+      autoPlay
+      playsInline
+      muted
+      className={`w-full h-full object-cover ${isMirrored ? '-scale-x-100' : ''}`}
+    />
+  );
 }
 
 /**
- * Thẻ thành viên trong cuộc gọi nhóm:
- * - Hiển thị Video hoặc Avatar + tên hiển thị
- * - Nhận diện người đang nói bằng Web Audio API (AnalyserNode) và dọn dẹp AudioContext khi unmount
+ * Thẻ thành viên trong cuộc gọi nhóm (chuẩn bố cục Messenger/Zalo trên nền đen):
+ * - Ánh xạ chính xác 1-1 theo userId
+ * - Nhận diện người đang nói bằng Web Audio API (AnalyserNode) mà không remount <video>
  */
-function ParticipantTile({
+const ParticipantTile = React.memo(function ParticipantTile({
   participant,
   stream,
   isLocal,
   isVideoCall,
+  cameraFacingMode,
   connectionState,
+  extraClass = '',
 }) {
-  const videoRef = useRef(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
-  const showVideo =
-    isVideoCall && !participant.isVideoOff && Boolean(stream?.getVideoTracks?.().some((t) => t.enabled));
-
-  useEffect(() => {
-    if (videoRef.current && stream && showVideo) {
-      attachMediaStreamToElement(videoRef.current, stream, { muted: true });
-    }
-  }, [stream, showVideo]);
+  const hasLiveVideoTrack = Boolean(
+    stream?.getVideoTracks?.().some((t) => t.readyState !== 'ended' && t.enabled)
+  );
+  const showVideo = isVideoCall && !participant.isVideoOff && hasLiveVideoTrack;
 
   // Phát hiện người đang nói qua Web Audio API (dọn AudioContext sạch sẽ)
   useEffect(() => {
@@ -117,55 +185,61 @@ function ParticipantTile({
 
   const isConnecting =
     !isLocal && connectionState && connectionState !== 'connected' && connectionState !== 'completed';
+  const cameraOffLabel = isLocal
+    ? 'Camera đang tắt'
+    : `Camera của ${participant.displayName} đang tắt`;
 
   return (
     <div
-      className={`relative rounded-2xl overflow-hidden bg-slate-900 border-2 flex items-center justify-center min-h-[160px] sm:min-h-[200px] transition-colors ${
-        isSpeaking ? 'border-emerald-400 shadow-lg shadow-emerald-500/20' : 'border-slate-700/80'
-      }`}
+      className={`relative rounded-2xl overflow-hidden bg-[#262626] border-2 flex items-center justify-center w-full h-full min-h-[140px] transition-colors ${
+        isSpeaking ? 'border-emerald-400 shadow-lg shadow-emerald-500/20' : 'border-neutral-800'
+      } ${extraClass}`}
     >
       {showVideo ? (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className={`w-full h-full object-cover ${isLocal ? '-scale-x-100' : ''}`}
+        <VideoTrackView
+          stream={stream}
+          isMirrored={isLocal && cameraFacingMode === 'user'}
         />
       ) : (
         <div className="flex flex-col items-center justify-center gap-2.5 p-4 text-center">
-          <div className={`rounded-full p-1 transition ${isSpeaking ? 'ring-4 ring-emerald-400/60' : ''}`}>
-            <Avatar src={participant.avatarUrl} name={participant.displayName} size="xl" />
+          <div className={`rounded-full p-0.5 transition ${isSpeaking ? 'ring-4 ring-emerald-400/60' : ''}`}>
+            {participant.avatarUrl ? (
+              <Avatar src={participant.avatarUrl} name={participant.displayName} size="xl" />
+            ) : (
+              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-neutral-700 text-neutral-300 flex items-center justify-center">
+                <User className="w-8 h-8 sm:w-10 sm:h-10" />
+              </div>
+            )}
           </div>
-          <p className="text-sm font-semibold text-white truncate max-w-[180px]">
-            {participant.displayName} {isLocal ? '(Bạn)' : ''}
+          <p className="text-xs sm:text-sm font-medium text-white/90 text-center max-w-[90%] leading-snug">
+            {isVideoCall ? cameraOffLabel : participant.displayName}
           </p>
         </div>
       )}
 
       {/* Nhãn tên & trạng thái mic ở góc dưới */}
-      <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 pointer-events-none">
-        <span className="px-2.5 py-1 rounded-lg bg-slate-950/70 backdrop-blur-xs text-white text-xs font-medium truncate max-w-[75%]">
-          {participant.displayName} {isLocal ? '(Bạn)' : ''}
+      <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-1.5 pointer-events-none">
+        <span className="px-2 py-0.5 rounded-lg bg-black/60 backdrop-blur-xs text-white text-[11px] sm:text-xs font-medium truncate max-w-[75%]">
+          {isLocal ? 'Bạn' : participant.displayName}
         </span>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {isConnecting && (
-            <span className="px-2 py-1 rounded-lg bg-amber-500/85 text-white text-[10px] font-semibold inline-flex items-center gap-1">
+            <span className="px-1.5 py-0.5 rounded-lg bg-amber-500/90 text-black text-[10px] font-semibold inline-flex items-center gap-1">
               <Loader2 className="w-3 h-3 animate-spin" />
-              Đang kết nối
+              <span className="hidden sm:inline">Đang kết nối</span>
             </span>
           )}
           {participant.isMuted && (
             <span className="p-1.5 rounded-lg bg-rose-600/90 text-white" title="Đang tắt micro">
-              <MicOff className="w-3.5 h-3.5" />
+              <MicOff className="w-3 h-3" />
             </span>
           )}
         </div>
       </div>
     </div>
   );
-}
+});
 
 export default function GroupCallOverlay({
   groupCallState,
@@ -173,6 +247,7 @@ export default function GroupCallOverlay({
   localStream,
   remoteStreams,
   peerStatuses,
+  cameraFacingMode = 'user',
   onAccept,
   onDecline,
   onLeave,
@@ -207,8 +282,8 @@ export default function GroupCallOverlay({
     const callerName =
       groupCallState.caller?.displayName || groupCallState.caller?.username || 'Thành viên';
     return (
-      <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-        <div className="w-full max-w-sm rounded-3xl bg-slate-900 border border-slate-700/80 p-6 text-center space-y-6 shadow-2xl">
+      <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="w-full max-w-sm rounded-3xl bg-neutral-900 border border-neutral-800 p-6 text-center space-y-6 shadow-2xl">
           <div className="flex flex-col items-center gap-3">
             <div className="relative">
               <Avatar
@@ -216,7 +291,7 @@ export default function GroupCallOverlay({
                 name={groupCallState.conversationName}
                 size="xl"
               />
-              <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center border-2 border-slate-900">
+              <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center border-2 border-neutral-900">
                 {isVideoCall ? <Video className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
               </span>
             </div>
@@ -227,7 +302,7 @@ export default function GroupCallOverlay({
               <h2 className="text-xl font-bold text-white truncate max-w-[260px]">
                 {groupCallState.conversationName}
               </h2>
-              <p className="text-xs text-slate-300">
+              <p className="text-xs text-neutral-300">
                 {callerName} đang mời bạn tham gia cuộc gọi...
               </p>
             </div>
@@ -242,7 +317,7 @@ export default function GroupCallOverlay({
               <span className="w-14 h-14 rounded-full bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center shadow-lg transition">
                 <PhoneOff className="w-6 h-6" />
               </span>
-              <span className="text-xs font-medium text-slate-300">Từ chối</span>
+              <span className="text-xs font-medium text-neutral-300">Từ chối</span>
             </button>
 
             <button
@@ -253,7 +328,7 @@ export default function GroupCallOverlay({
               <span className="w-14 h-14 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shadow-lg transition">
                 {isVideoCall ? <Video className="w-6 h-6" /> : <Phone className="w-6 h-6" />}
               </span>
-              <span className="text-xs font-medium text-slate-300">Tham gia</span>
+              <span className="text-xs font-medium text-neutral-300">Tham gia</span>
             </button>
           </div>
         </div>
@@ -261,11 +336,14 @@ export default function GroupCallOverlay({
     );
   }
 
-  const allParticipants = groupCallState.participants || [];
+  const allParticipants = (groupCallState.participants || []).map((p) => ({
+    ...p,
+    userId: String(p.userId),
+  }));
   const joinedParticipants = allParticipants.filter((p) => p.status === 'joined');
   const ringingParticipants = allParticipants.filter((p) => p.status === 'ringing');
 
-  // Đảm bảo bản thân luôn xuất hiện trong lưới
+  // Đảm bảo bản thân luôn xuất hiện đúng 1 lần trong lưới với userId chuẩn hóa
   const tiles = joinedParticipants.some((p) => p.userId === myId)
     ? joinedParticipants
     : [
@@ -280,21 +358,29 @@ export default function GroupCallOverlay({
       ];
 
   const tileCount = tiles.length;
+
+  // Quy tắc chia lưới chuẩn Messenger/Zalo trên điện thoại (<768px) và cân đối trên Desktop (>=768px)
   const gridClass =
-    tileCount <= 2
-      ? 'grid-cols-1 sm:grid-cols-2'
-      : tileCount <= 4
-        ? 'grid-cols-2'
-        : 'grid-cols-2 md:grid-cols-3';
+    tileCount <= 1
+      ? 'grid-cols-1 grid-rows-1'
+      : tileCount === 2
+        ? 'grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1'
+        : tileCount === 3
+          ? 'grid-cols-2 grid-rows-2 md:grid-cols-3 md:grid-rows-1'
+          : tileCount === 4
+            ? 'grid-cols-2 grid-rows-2'
+            : tileCount === 5
+              ? 'grid-cols-2 grid-rows-3 md:grid-cols-3 md:grid-rows-2'
+              : 'grid-cols-2 grid-rows-3 md:grid-cols-3 md:grid-rows-2';
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col h-screen h-[100dvh]">
+    <div className="fixed inset-0 z-50 bg-black text-white flex flex-col h-screen h-[100dvh]">
       {/* Vùng phát âm thanh độc lập cho từng peer (tránh mất tiếng trên iOS Safari khi gọi thoại/tắt cam) */}
       <div className="sr-only" aria-hidden="true">
         {Object.entries(remoteStreams || {}).map(([peerId, stream]) =>
-          peerId !== myId && stream ? (
+          String(peerId) !== myId && stream ? (
             <RemoteAudioPlayer
-              key={peerId}
+              key={String(peerId)}
               stream={stream}
               unlockSignal={audioUnlockTick}
               onAutoplayBlocked={setAudioAutoplayBlocked}
@@ -303,9 +389,9 @@ export default function GroupCallOverlay({
         )}
       </div>
 
-      {/* Header cuộc gọi nhóm */}
-      <header className="shrink-0 px-4 py-3 sm:px-6 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-900/80 backdrop-blur-md">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Header cuộc gọi nhóm gọn trên nền đen */}
+      <header className="shrink-0 px-3.5 py-2.5 sm:px-5 border-b border-neutral-900 flex items-center justify-between gap-3 bg-black/90">
+        <div className="flex items-center gap-2.5 min-w-0">
           <Avatar
             src={groupCallState.conversationAvatar}
             name={groupCallState.conversationName}
@@ -315,7 +401,7 @@ export default function GroupCallOverlay({
             <h2 className="text-sm sm:text-base font-bold truncate">
               {groupCallState.conversationName}
             </h2>
-            <p className="text-xs text-slate-400 flex items-center gap-2">
+            <p className="text-[11px] sm:text-xs text-neutral-400 flex items-center gap-2">
               <span className="inline-flex items-center gap-1">
                 <Users className="w-3.5 h-3.5" />
                 {tileCount}/{groupCallState.maxParticipants}
@@ -337,7 +423,7 @@ export default function GroupCallOverlay({
               setAudioAutoplayBlocked(false);
               setAudioUnlockTick((t) => t + 1);
             }}
-            className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-black text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
           >
             <Volume2 className="w-3.5 h-3.5" />
             <span>Chạm để bật tiếng</span>
@@ -345,38 +431,49 @@ export default function GroupCallOverlay({
         )}
       </header>
 
-      {/* Lưới động (Dynamic Grid) các thành viên */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 flex flex-col gap-3">
-        <div className={`grid ${gridClass} gap-3 flex-1 auto-rows-fr`}>
-          {tiles.map((p) => {
-            const isLocal = p.userId === myId;
+      {/* Lưới động chuẩn Messenger/Zalo trên nền đen */}
+      <div className="flex-1 min-h-0 overflow-hidden p-2 flex flex-col gap-1.5 sm:gap-2">
+        <div className={`grid ${gridClass} gap-1.5 sm:gap-2 flex-1 min-h-0`}>
+          {tiles.map((p, idx) => {
+            const uid = String(p.userId);
+            const isLocal = uid === myId;
             const effectiveParticipant = isLocal
               ? { ...p, isMuted: groupCallState.isMuted, isVideoOff: groupCallState.isVideoOff }
               : p;
+
+            // Với 3 hoặc 5 người trên mobile (<768px): ô cuối cùng ở hàng dưới có cùng chiều rộng 1 ô (w-1/2) và căn giữa
+            const isOddLastMobile =
+              (tileCount === 3 || tileCount === 5) && idx === tileCount - 1;
+            const tileWrapperClass = isOddLastMobile
+              ? 'col-span-2 w-1/2 mx-auto md:col-span-1 md:w-full'
+              : '';
+
             return (
-              <ParticipantTile
-                key={p.userId}
-                participant={effectiveParticipant}
-                stream={isLocal ? localStream : remoteStreams[p.userId]}
-                isLocal={isLocal}
-                isVideoCall={isVideoCall}
-                connectionState={peerStatuses[p.userId]}
-              />
+              <div key={uid} className={`min-h-0 min-w-0 h-full ${tileWrapperClass}`}>
+                <ParticipantTile
+                  participant={effectiveParticipant}
+                  stream={isLocal ? localStream : remoteStreams?.[uid] || null}
+                  isLocal={isLocal}
+                  isVideoCall={isVideoCall}
+                  cameraFacingMode={cameraFacingMode}
+                  connectionState={peerStatuses?.[uid]}
+                />
+              </div>
             );
           })}
         </div>
 
         {/* Thành viên đang đổ chuông */}
         {ringingParticipants.length > 0 && (
-          <div className="shrink-0 flex flex-wrap items-center gap-2 px-2 py-1.5">
-            <span className="text-[11px] text-slate-400 font-medium">Đang gọi:</span>
+          <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-1 py-1">
+            <span className="text-[11px] text-neutral-400 font-medium">Đang gọi:</span>
             {ringingParticipants.map((rp) => (
               <span
-                key={rp.userId}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-xs text-slate-300 opacity-80"
+                key={String(rp.userId)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-neutral-900 border border-neutral-800 text-[11px] text-neutral-300"
               >
                 <Avatar src={rp.avatarUrl} name={rp.displayName} size="xs" />
-                <span className="truncate max-w-[120px]">{rp.displayName}</span>
+                <span className="truncate max-w-[110px]">{rp.displayName}</span>
                 <span className="text-[10px] text-amber-400">Đang đổ chuông...</span>
               </span>
             ))}
@@ -384,31 +481,28 @@ export default function GroupCallOverlay({
         )}
       </div>
 
-      {/* Thanh điều khiển phía dưới (hỗ trợ safe-area mobile) */}
-      <footer className="shrink-0 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-800 bg-slate-900/90 backdrop-blur-md flex items-center justify-center gap-3 sm:gap-5">
-        <button
-          type="button"
-          onClick={onToggleAudio}
-          aria-label={groupCallState.isMuted ? 'Bật micro' : 'Tắt micro'}
-          className={`w-12 h-12 sm:w-13 sm:h-13 rounded-full flex items-center justify-center transition cursor-pointer ${
-            groupCallState.isMuted
-              ? 'bg-rose-600/20 text-rose-400 border border-rose-500/40'
-              : 'bg-slate-800 hover:bg-slate-700 text-white'
-          }`}
-        >
-          {groupCallState.isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-        </button>
-
+      {/* Thanh điều khiển phía dưới gọn, hỗ trợ safe-area điện thoại */}
+      <footer className="shrink-0 px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/95 border-t border-neutral-900 flex items-center justify-center gap-4 sm:gap-5">
         {isVideoCall && (
           <>
             <button
               type="button"
+              onClick={onSwitchCamera}
+              aria-label="Chuyển camera trước/sau"
+              title="Đổi camera"
+              className="w-12 h-12 rounded-full bg-neutral-800 hover:bg-neutral-700 text-white flex items-center justify-center transition cursor-pointer"
+            >
+              <RotateCcw className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleVideo}
               aria-label={groupCallState.isVideoOff ? 'Bật camera' : 'Tắt camera'}
-              className={`w-12 h-12 sm:w-13 sm:h-13 rounded-full flex items-center justify-center transition cursor-pointer ${
+              className={`w-12 h-12 rounded-full flex items-center justify-center transition cursor-pointer ${
                 groupCallState.isVideoOff
-                  ? 'bg-rose-600/20 text-rose-400 border border-rose-500/40'
-                  : 'bg-slate-800 hover:bg-slate-700 text-white'
+                  ? 'bg-white text-black'
+                  : 'bg-neutral-800 hover:bg-neutral-700 text-white'
               }`}
             >
               {groupCallState.isVideoOff ? (
@@ -417,27 +511,30 @@ export default function GroupCallOverlay({
                 <Video className="w-5 h-5" />
               )}
             </button>
-
-            <button
-              type="button"
-              onClick={onSwitchCamera}
-              aria-label="Chuyển camera trước/sau"
-              title="Đổi camera"
-              className="w-12 h-12 sm:w-13 sm:h-13 rounded-full bg-slate-800 hover:bg-slate-700 text-white flex items-center justify-center transition cursor-pointer"
-            >
-              <RotateCcw className="w-5 h-5" />
-            </button>
           </>
         )}
 
         <button
           type="button"
+          onClick={onToggleAudio}
+          aria-label={groupCallState.isMuted ? 'Bật micro' : 'Tắt micro'}
+          className={`w-12 h-12 rounded-full flex items-center justify-center transition cursor-pointer ${
+            groupCallState.isMuted
+              ? 'bg-white text-black'
+              : 'bg-neutral-800 hover:bg-neutral-700 text-white'
+          }`}
+        >
+          {groupCallState.isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+        </button>
+
+        <button
+          type="button"
           onClick={onLeave}
           aria-label="Rời cuộc gọi nhóm"
-          className="px-5 h-12 sm:h-13 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm inline-flex items-center gap-2 shadow-lg shadow-rose-600/30 transition cursor-pointer"
+          title="Rời cuộc gọi"
+          className="w-14 h-12 rounded-full bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center shadow-lg shadow-rose-600/30 transition cursor-pointer"
         >
           <PhoneOff className="w-5 h-5" />
-          <span>Rời cuộc gọi</span>
         </button>
       </footer>
     </div>

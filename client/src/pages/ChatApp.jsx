@@ -428,6 +428,7 @@ export default function ChatApp() {
     remoteStreams: groupRemoteStreams,
     peerStatuses: groupPeerStatuses,
     activeGroupCallsByConv,
+    cameraFacingMode: groupCameraFacingMode,
     startGroupCall,
     joinGroupCall,
     declineGroupCall,
@@ -5317,13 +5318,34 @@ export default function ChatApp() {
                                 <CallMessageCard
                                   message={msg}
                                   currentUserId={user?._id}
-                                  onCallAgain={(callType) =>
-                                    callType === 'video'
-                                      ? handleStartVideoCall()
-                                      : handleStartVoiceCall()
+                                  onCallAgain={(callType) => {
+                                    if (
+                                      activeConversation?.type === 'group' ||
+                                      msg.callInfo?.isGroupCall ||
+                                      msg.callInfo?.callMode === 'group'
+                                    ) {
+                                      const ongoing =
+                                        activeGroupCallsByConv[activeConversation?._id];
+                                      if (ongoing?.callId) {
+                                        joinGroupCall(ongoing.callId, ongoing.callType || callType, {
+                                          conversationName: activeConversation?.name,
+                                          conversationAvatar: activeConversation?.avatarUrl,
+                                        });
+                                      } else if (activeConversation) {
+                                        startGroupCall(activeConversation, callType);
+                                      }
+                                      return;
+                                    }
+                                    if (callType === 'video') {
+                                      handleStartVideoCall();
+                                    } else {
+                                      handleStartVoiceCall();
+                                    }
+                                  }}
+                                  isCallActive={callState !== null || groupCallState !== null}
+                                  isBlocked={
+                                    activeConversation?.type === 'private' ? isBlocked : false
                                   }
-                                  isCallActive={callState !== null}
-                                  isBlocked={isBlocked}
                                 />
                               ) : (
                                 /* Bong bóng tin nhắn */
@@ -7117,6 +7139,7 @@ export default function ChatApp() {
           localStream={groupLocalStream}
           remoteStreams={groupRemoteStreams}
           peerStatuses={groupPeerStatuses}
+          cameraFacingMode={groupCameraFacingMode}
           onAccept={() =>
             joinGroupCall(groupCallState.callId, groupCallState.callType, {
               conversationName: groupCallState.conversationName,
