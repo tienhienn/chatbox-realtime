@@ -281,7 +281,11 @@ export const getIceServers = async (req, res, next) => {
       const activeSession = await CallSession.findOne({
         callId,
         status: { $in: ['ringing', 'connected'] },
-        $or: [{ callerId: req.user._id }, { calleeId: req.user._id }],
+        $or: [
+          { callerId: req.user._id },
+          { calleeId: req.user._id },
+          { 'participants.userId': req.user._id },
+        ],
       });
       if (!activeSession) {
         return res.status(403).json({
