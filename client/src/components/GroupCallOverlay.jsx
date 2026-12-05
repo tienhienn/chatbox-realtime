@@ -191,15 +191,17 @@ const ParticipantTile = React.memo(function ParticipantTile({
 
   return (
     <div
-      className={`relative rounded-2xl overflow-hidden bg-[#262626] border-2 flex items-center justify-center w-full h-full min-h-[140px] transition-colors ${
+      className={`relative w-full h-full min-h-0 min-w-0 rounded-2xl overflow-hidden bg-[#262626] border-2 flex items-center justify-center transition-colors ${
         isSpeaking ? 'border-emerald-400 shadow-lg shadow-emerald-500/20' : 'border-neutral-800'
       } ${extraClass}`}
     >
       {showVideo ? (
-        <VideoTrackView
-          stream={stream}
-          isMirrored={isLocal && cameraFacingMode === 'user'}
-        />
+        <div className="absolute inset-0 w-full h-full">
+          <VideoTrackView
+            stream={stream}
+            isMirrored={isLocal && cameraFacingMode === 'user'}
+          />
+        </div>
       ) : (
         <div className="flex flex-col items-center justify-center gap-2.5 p-4 text-center">
           <div className={`rounded-full p-0.5 transition ${isSpeaking ? 'ring-4 ring-emerald-400/60' : ''}`}>
@@ -344,7 +346,7 @@ export default function GroupCallOverlay({
   const ringingParticipants = allParticipants.filter((p) => p.status === 'ringing');
 
   // Đảm bảo bản thân luôn xuất hiện đúng 1 lần trong lưới với userId chuẩn hóa
-  const tiles = joinedParticipants.some((p) => p.userId === myId)
+  const rawTiles = joinedParticipants.some((p) => p.userId === myId)
     ? joinedParticipants
     : [
         {
@@ -356,6 +358,15 @@ export default function GroupCallOverlay({
         },
         ...joinedParticipants,
       ];
+
+  // Khi có đúng 2 người: đặt đối phương ở ô trên (mobile) / ô trái (desktop), chính mình ("Bạn") ở ô dưới / ô phải
+  const tiles =
+    rawTiles.length === 2
+      ? [
+          ...rawTiles.filter((p) => p.userId !== myId),
+          ...rawTiles.filter((p) => p.userId === myId),
+        ]
+      : rawTiles;
 
   const tileCount = tiles.length;
 
@@ -374,7 +385,7 @@ export default function GroupCallOverlay({
               : 'grid-cols-2 grid-rows-3 md:grid-cols-3 md:grid-rows-2';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black text-white flex flex-col h-screen h-[100dvh]">
+    <div className="fixed inset-0 z-50 h-[100dvh] max-h-[100dvh] flex flex-col overflow-hidden bg-black text-white">
       {/* Vùng phát âm thanh độc lập cho từng peer (tránh mất tiếng trên iOS Safari khi gọi thoại/tắt cam) */}
       <div className="sr-only" aria-hidden="true">
         {Object.entries(remoteStreams || {}).map(([peerId, stream]) =>
@@ -401,17 +412,25 @@ export default function GroupCallOverlay({
             <h2 className="text-sm sm:text-base font-bold truncate">
               {groupCallState.conversationName}
             </h2>
-            <p className="text-[11px] sm:text-xs text-neutral-400 flex items-center gap-2">
-              <span className="inline-flex items-center gap-1">
+            <p className="text-[11px] sm:text-xs text-neutral-400 flex items-center gap-1.5 min-w-0 truncate">
+              <span className="inline-flex items-center gap-1 shrink-0">
                 <Users className="w-3.5 h-3.5" />
                 {tileCount}/{groupCallState.maxParticipants}
               </span>
-              <span>•</span>
-              <span>
+              <span className="shrink-0">•</span>
+              <span className="shrink-0">
                 {groupCallState.status === 'connected'
                   ? formatCallDuration(durationSec)
-                  : 'Đang chờ thành viên bắt máy...'}
+                  : 'Đang đổ chuông...'}
               </span>
+              {ringingParticipants.length > 0 && (
+                <>
+                  <span className="shrink-0">•</span>
+                  <span className="text-amber-400/90 truncate">
+                    Đang gọi thêm {ringingParticipants.length} người...
+                  </span>
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -431,9 +450,9 @@ export default function GroupCallOverlay({
         )}
       </header>
 
-      {/* Lưới động chuẩn Messenger/Zalo trên nền đen */}
-      <div className="flex-1 min-h-0 overflow-hidden p-2 flex flex-col gap-1.5 sm:gap-2">
-        <div className={`grid ${gridClass} gap-1.5 sm:gap-2 flex-1 min-h-0`}>
+      {/* Lưới động chuẩn Messenger/Zalo trên nền đen, khóa chặt trong không gian còn lại giữa Header và Footer */}
+      <div className="flex-1 min-h-0 w-full p-2 overflow-hidden">
+        <div className={`grid ${gridClass} gap-2 w-full h-full min-h-0`}>
           {tiles.map((p, idx) => {
             const uid = String(p.userId);
             const isLocal = uid === myId;
@@ -449,7 +468,7 @@ export default function GroupCallOverlay({
               : '';
 
             return (
-              <div key={uid} className={`min-h-0 min-w-0 h-full ${tileWrapperClass}`}>
+              <div key={uid} className={`w-full h-full min-h-0 min-w-0 ${tileWrapperClass}`}>
                 <ParticipantTile
                   participant={effectiveParticipant}
                   stream={isLocal ? localStream : remoteStreams?.[uid] || null}
@@ -462,23 +481,6 @@ export default function GroupCallOverlay({
             );
           })}
         </div>
-
-        {/* Thành viên đang đổ chuông */}
-        {ringingParticipants.length > 0 && (
-          <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-1 py-1">
-            <span className="text-[11px] text-neutral-400 font-medium">Đang gọi:</span>
-            {ringingParticipants.map((rp) => (
-              <span
-                key={String(rp.userId)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-neutral-900 border border-neutral-800 text-[11px] text-neutral-300"
-              >
-                <Avatar src={rp.avatarUrl} name={rp.displayName} size="xs" />
-                <span className="truncate max-w-[110px]">{rp.displayName}</span>
-                <span className="text-[10px] text-amber-400">Đang đổ chuông...</span>
-              </span>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* Thanh điều khiển phía dưới gọn, hỗ trợ safe-area điện thoại */}
