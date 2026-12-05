@@ -23,7 +23,14 @@ const callSessionSchema = new mongoose.Schema(
     calleeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      required: false,
+      default: null,
+      index: true,
+    },
+    callMode: {
+      type: String,
+      enum: ['direct', 'group'],
+      default: 'direct',
       index: true,
     },
     callType: {
@@ -31,6 +38,26 @@ const callSessionSchema = new mongoose.Schema(
       enum: ['voice', 'video'],
       required: true,
     },
+    maxParticipants: {
+      type: Number,
+      default: 2,
+      min: 2,
+      max: 12,
+    },
+    participants: [
+      {
+        _id: false,
+        userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+        status: {
+          type: String,
+          enum: ['ringing', 'joined', 'declined', 'missed', 'left'],
+          default: 'ringing',
+        },
+        joinedAt: { type: Date, default: null },
+        leftAt: { type: Date, default: null },
+        durationSeconds: { type: Number, default: 0, min: 0 },
+      },
+    ],
     status: {
       type: String,
       enum: [

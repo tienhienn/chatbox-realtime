@@ -18,6 +18,8 @@ import ReactionDetailsModal from '../components/ReactionDetailsModal';
 import WallpaperPickerModal from '../components/WallpaperPickerModal';
 import { resolveWallpaperConfig, getWallpaperThemeTokens } from '../utils/wallpapers';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
+import GroupCallOverlay from '../components/GroupCallOverlay';
+import { useGroupCall } from '../hooks/useGroupCall';
 import {
   detectInAppBrowser,
   findVideoSender,
@@ -419,6 +421,29 @@ export default function ChatApp() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3500);
   }, []);
+
+  const {
+    groupCallState,
+    localStream: groupLocalStream,
+    remoteStreams: groupRemoteStreams,
+    peerStatuses: groupPeerStatuses,
+    activeGroupCallsByConv,
+    startGroupCall,
+    joinGroupCall,
+    declineGroupCall,
+    leaveGroupCall,
+    toggleGroupAudio,
+    toggleGroupVideo,
+    switchGroupCamera,
+  } = useGroupCall({
+    user,
+    activeConversation,
+    showToast,
+    isInDirectCall: callState !== null,
+  });
+
+  const groupCallStateRef = useRef(null);
+  groupCallStateRef.current = groupCallState;
 
   const handleToggleSound = useCallback(() => {
     const nextState = soundService.toggleSound();
@@ -2757,11 +2782,17 @@ export default function ChatApp() {
       offer,
       maxAllowedSeconds: payloadMaxAllowedSeconds,
     }) => {
-      if (callStateRef.current) {
+      if (callStateRef.current || groupCallStateRef.current) {
         socket.emit('call:reject', {
           callId,
           reason: 'Người dùng đang bận trong một cuộc gọi khác.',
         });
+        if (groupCallStateRef.current) {
+          showToast(
+            `${caller?.displayName || caller?.username || 'Ai đó'} vừa gọi cho bạn khi bạn đang trong cuộc gọi nhóm.`,
+            'info'
+          );
+        }
         return;
       }
 
@@ -4786,6 +4817,62 @@ export default function ChatApp() {
                   </>
                 )}
 
+                {activeConversation.type === 'group' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ongoing = activeGroupCallsByConv[activeConversation._id];
+                        if (ongoing?.callId) {
+                          joinGroupCall(ongoing.callId, ongoing.callType || 'voice', {
+                            conversationName: activeConversation.name,
+                            conversationAvatar: activeConversation.avatarUrl,
+                          });
+                        } else {
+                          startGroupCall(activeConversation, 'voice');
+                        }
+                      }}
+                      disabled={callState !== null || groupCallState !== null}
+                      aria-label="Gọi thoại nhóm"
+                      title={
+                        activeGroupCallsByConv[activeConversation._id]
+                          ? 'Tham gia cuộc gọi nhóm đang diễn ra'
+                          : 'Gọi thoại nhóm (tối đa 6 người)'
+                      }
+                      className="inline-flex items-center gap-1.5 p-2 sm:p-2.5 lg:px-3 lg:py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                    >
+                      <Phone className="w-4 h-4 cw-text-primary shrink-0" />
+                      <span className="hidden xl:inline">Gọi thoại</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ongoing = activeGroupCallsByConv[activeConversation._id];
+                        if (ongoing?.callId) {
+                          joinGroupCall(ongoing.callId, ongoing.callType || 'video', {
+                            conversationName: activeConversation.name,
+                            conversationAvatar: activeConversation.avatarUrl,
+                          });
+                        } else {
+                          startGroupCall(activeConversation, 'video');
+                        }
+                      }}
+                      disabled={callState !== null || groupCallState !== null}
+                      aria-label="Gọi video nhóm"
+                      title={
+                        activeGroupCallsByConv[activeConversation._id]
+                          ? 'Tham gia cuộc gọi nhóm đang diễn ra'
+                          : 'Gọi video nhóm (tối đa 4 người)'
+                      }
+                      className="inline-flex items-center gap-1.5 p-2 sm:p-2.5 lg:px-3 lg:py-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-main border cw-border text-xs font-medium transition shrink-0 disabled:opacity-40"
+                    >
+                      <Video className="w-4 h-4 cw-text-primary shrink-0" />
+                      <span className="hidden xl:inline">Gọi video</span>
+                    </button>
+                  </>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setShowWallpaperModal(true)}
@@ -4925,6 +5012,56 @@ export default function ChatApp() {
                 )}
               </div>
             )}
+
+            {/* Banner tham gia muộn (Late Join Banner) cho cuộc gọi nhóm đang diễn ra */}
+            {activeConversation.type === 'group' &&
+              activeGroupCallsByConv[activeConversation._id] &&
+              groupCallState?.callId !== activeGroupCallsByConv[activeConversation._id].callId && (
+                <div className="w-full bg-emerald-500/12 border-b border-emerald-500/25 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 shrink-0 z-10 backdrop-blur-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                      {activeGroupCallsByConv[activeConversation._id].callType === 'video' ? (
+                        <Video className="w-4 h-4" />
+                      ) : (
+                        <Phone className="w-4 h-4" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-semibold cw-text-main truncate">
+                        {activeGroupCallsByConv[activeConversation._id].callType === 'video'
+                          ? 'Cuộc gọi video nhóm đang diễn ra'
+                          : 'Cuộc gọi thoại nhóm đang diễn ra'}
+                      </p>
+                      <p className="text-[11px] cw-text-secondary">
+                        {activeGroupCallsByConv[activeConversation._id].joinedCount || 1}/
+                        {activeGroupCallsByConv[activeConversation._id].maxParticipants || 6} đang tham gia
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={
+                      callState !== null ||
+                      groupCallState !== null ||
+                      (activeGroupCallsByConv[activeConversation._id].joinedCount || 0) >=
+                        (activeGroupCallsByConv[activeConversation._id].maxParticipants || 6)
+                    }
+                    onClick={() => {
+                      const ongoing = activeGroupCallsByConv[activeConversation._id];
+                      joinGroupCall(ongoing.callId, ongoing.callType || 'voice', {
+                        conversationName: activeConversation.name,
+                        conversationAvatar: activeConversation.avatarUrl,
+                      });
+                    }}
+                    className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition shrink-0 disabled:opacity-50 cursor-pointer"
+                  >
+                    {(activeGroupCallsByConv[activeConversation._id].joinedCount || 0) >=
+                    (activeGroupCallsByConv[activeConversation._id].maxParticipants || 6)
+                      ? 'Đã đầy'
+                      : 'Tham gia'}
+                  </button>
+                </div>
+              )}
 
             {/* Thanh thông báo kết bạn theo ngữ cảnh (Contextual Friendship Banner) */}
             {showFriendshipBanner && (
@@ -5136,6 +5273,13 @@ export default function ChatApp() {
                         </div>
                       )}
 
+                      {msg.type === 'system' ? (
+                        <div className="flex items-center justify-center my-2.5 px-2">
+                          <span className={`px-3.5 py-1 rounded-full text-[11px] font-medium text-center shadow-2xs ${activeWallpaperTheme.datePillClass}`}>
+                            {msg.content}
+                          </span>
+                        </div>
+                      ) : (
                       <div
                         id={`msg-${msg._id}`}
                         className={`flex flex-col ${isMine ? 'items-end' : 'items-start'
@@ -5537,6 +5681,7 @@ export default function ChatApp() {
                           )}
                           </div>
                         </div>
+                      )}
                     </React.Fragment>
                   );
                 })
@@ -6959,6 +7104,30 @@ export default function ChatApp() {
           localStream={localStream}
           remoteStream={remoteStream}
           cameraFacingMode={cameraFacingMode}
+        />
+      )}
+
+      {/* ============================================================== */}
+      {/* GIAO DIỆN CUỘC GỌI NHÓM WEBRTC MESH (GROUP CALL OVERLAY)       */}
+      {/* ============================================================== */}
+      {groupCallState && (
+        <GroupCallOverlay
+          groupCallState={groupCallState}
+          currentUser={user}
+          localStream={groupLocalStream}
+          remoteStreams={groupRemoteStreams}
+          peerStatuses={groupPeerStatuses}
+          onAccept={() =>
+            joinGroupCall(groupCallState.callId, groupCallState.callType, {
+              conversationName: groupCallState.conversationName,
+              conversationAvatar: groupCallState.conversationAvatar,
+            })
+          }
+          onDecline={declineGroupCall}
+          onLeave={leaveGroupCall}
+          onToggleAudio={toggleGroupAudio}
+          onToggleVideo={toggleGroupVideo}
+          onSwitchCamera={switchGroupCamera}
         />
       )}
     </div>

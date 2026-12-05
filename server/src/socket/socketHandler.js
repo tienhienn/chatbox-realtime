@@ -17,6 +17,11 @@ import {
   checkAndRecordMessageSend,
   resolveAutoLockExpiration,
 } from '../services/antiSpam.service.js';
+import {
+  registerGroupCallHandlers,
+  handleUserDisconnectFromGroupCall,
+  getActiveGroupCallForUser,
+} from './groupCallHandler.js';
 
 const ALLOWED_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡'];
 const CALL_RING_TIMEOUT_MS = env.getCallRingTimeoutMs();
@@ -1355,8 +1360,8 @@ export function setupSocketIO(io) {
           return;
         }
 
-        // Kiểm tra người gọi đã đang ở trong cuộc gọi khác chưa (chống tạo phiên gọi trùng)
-        if (userActiveCall.has(callerIdStr)) {
+        // Kiểm tra người gọi đã đang ở trong cuộc gọi khác chưa (cả 1-1 lẫn nhóm)
+        if (userActiveCall.has(callerIdStr) || Boolean(getActiveGroupCallForUser(callerIdStr))) {
           const err = {
             success: false,
             code: 'ALREADY_IN_CALL',
@@ -1378,8 +1383,8 @@ export function setupSocketIO(io) {
           return;
         }
 
-        // Kiểm tra người nhận có đang bận trong một cuộc gọi khác không
-        if (userActiveCall.has(calleeIdStr)) {
+        // Kiểm tra người nhận có đang bận trong một cuộc gọi khác không (cả 1-1 lẫn nhóm)
+        if (userActiveCall.has(calleeIdStr) || Boolean(getActiveGroupCallForUser(calleeIdStr))) {
           const err = {
             success: false,
             code: 'BUSY',
@@ -2004,6 +2009,13 @@ export function setupSocketIO(io) {
     });
 
     // -------------------------------------------------------------
+    // WEBRTC MESH GROUP CALL SIGNALING
+    // -------------------------------------------------------------
+    registerGroupCallHandlers(io, socket, userId, {
+      isUserInDirectCall: (uid) => userActiveCall.has(String(uid)),
+    });
+
+    // -------------------------------------------------------------
     // EVENT: disconnect
     // -------------------------------------------------------------
     socket.on('disconnect', async (reason) => {
@@ -2012,6 +2024,10 @@ export function setupSocketIO(io) {
       const userSet = onlineUsers.get(userId);
       if (userSet) {
         userSet.delete(socket.id);
+      }
+
+      if (!userSet || userSet.size === 0) {
+        await handleUserDisconnectFromGroupCall(io, userId);
       }
 
       // Kiểm tra nếu socket đang tham gia cuộc gọi bị mất kết nối hoặc người dùng đóng hết các tab

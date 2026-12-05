@@ -357,7 +357,11 @@ export const updateUserCallPolicy = async (req, res, next) => {
       const io = req.app.get('io');
       const activeCalls = await CallSession.find({
         status: { $in: ['ringing', 'connected'] },
-        $or: [{ callerId: targetUser._id }, { calleeId: targetUser._id }],
+        $or: [
+          { callerId: targetUser._id },
+          { calleeId: targetUser._id },
+          { 'participants.userId': targetUser._id },
+        ],
       }).select('callId');
       for (const c of activeCalls) {
         await terminateCallSessionUnified({
@@ -1010,7 +1014,15 @@ export const getUserActivityDetail = async (req, res, next) => {
       UserActivitySession.findOne({ userId: id }).sort({ startedAt: -1 }).lean(),
       Message.countDocuments({ senderId: id, type: { $ne: 'call' }, deletedForEveryoneAt: null }),
       CallSession.aggregate([
-        { $match: { $or: [{ callerId: targetUser._id }, { calleeId: targetUser._id }] } },
+        {
+          $match: {
+            $or: [
+              { callerId: targetUser._id },
+              { calleeId: targetUser._id },
+              { 'participants.userId': targetUser._id },
+            ],
+          },
+        },
         {
           $group: {
             _id: null,

@@ -152,8 +152,8 @@ const messageSchema = new mongoose.Schema(
     type: {
       type: String,
       enum: {
-        values: ['text', 'image', 'file', 'call'],
-        message: 'Loại tin nhắn phải là text, image, file hoặc call',
+        values: ['text', 'image', 'file', 'call', 'system'],
+        message: 'Loại tin nhắn phải là text, image, file, call hoặc system',
       },
       default: 'text',
       required: true,
