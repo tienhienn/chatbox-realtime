@@ -6808,7 +6808,9 @@ export default function ChatApp() {
                     selectConversation(data.conversation);
                     forceCloseNewGroupModal();
                     showToast(
-                      `Đã tạo nhóm "${data.conversation.name}" thành công.`,
+                      data.invitedUserIds?.length > 0 && data.message
+                        ? data.message
+                        : `Đã tạo nhóm "${data.conversation.name}" thành công.`,
                       'success'
                     );
                   }
