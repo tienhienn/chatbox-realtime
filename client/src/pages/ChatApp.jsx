@@ -6582,16 +6582,24 @@ export default function ChatApp() {
                                 onClick={async () => {
                                   setSendingSuggestionId(u._id);
                                   try {
-                                    await friendService.sendRequest(u._id);
-                                    setFriendSuggestions((prev) =>
-                                      prev.map((item) =>
-                                        item._id === u._id
-                                          ? { ...item, friendshipStatus: 'outgoing_pending' }
-                                          : item
-                                      )
-                                    );
+                                    const res = await friendService.sendFriendRequest(u._id);
+                                    if (res?.autoAccepted) {
+                                      setFriendSuggestions((prev) =>
+                                        prev.filter((item) => item._id !== u._id)
+                                      );
+                                      fetchConversations();
+                                    } else {
+                                      setFriendSuggestions((prev) =>
+                                        prev.map((item) =>
+                                          item._id === u._id
+                                            ? { ...item, friendshipStatus: 'outgoing_pending' }
+                                            : item
+                                        )
+                                      );
+                                    }
                                     showToast(
-                                      `Đã gửi lời mời kết bạn tới ${u.displayName || u.username}.`,
+                                      res?.message ||
+                                        `Đã gửi lời mời kết bạn tới ${u.displayName || u.username}.`,
                                       'success'
                                     );
                                   } catch (err) {
