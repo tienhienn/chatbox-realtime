@@ -3,8 +3,8 @@
 > **Đồ án cuối kỳ môn học:** Cơ sở dữ liệu Phi quan hệ (NoSQL — MongoDB)
 >
 > **Nhóm thực hiện (2 sinh viên):**
-> - **Huỳnh Lê Tiến Hiển** (Nhóm trưởng — 60%)
-> - **Nguyễn Bảo Trung** (Thành viên — 40%)
+> - **Huỳnh Lê Tiến Hiển** (Nhóm trưởng)
+> - **Nguyễn Bảo Trung** (Thành viên)
 >
 > **Ngăn xếp công nghệ:** MongoDB (Atlas / Docker 8.0) • Node.js • Express.js • Mongoose • Socket.IO • WebRTC • Cloudflare TURN • React 19 • Vite 8 • Tailwind CSS v4 • Cloudinary
 
