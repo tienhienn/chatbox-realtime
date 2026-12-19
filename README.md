@@ -1,198 +1,215 @@
-# ChatWeb - Ứng Dụng Nhắn Tin Web Thời Gian Thực
+# ChatWeb — Ứng Dụng Nhắn Tin & Gọi Thoại/Video Thời Gian Thực
 
-> **Đồ án cuối kỳ môn học: Cơ sở dữ liệu phi quan hệ (NoSQL)**  
-> **Số lượng thành viên:** 2 sinh viên  
-> **Ngăn xếp công nghệ:** MongoDB 8.0 (Docker Compose) • Express.js • React.js • Node.js • Socket.IO • Tailwind CSS
+> **Đồ án cuối kỳ môn học:** Cơ sở dữ liệu Phi quan hệ (NoSQL — MongoDB)
+>
+> **Nhóm thực hiện (2 sinh viên):**
+> - **Huỳnh Lê Tiến Hiển** (Nhóm trưởng — 60%)
+> - **Nguyễn Bảo Trung** (Thành viên — 40%)
+>
+> **Ngăn xếp công nghệ:** MongoDB (Atlas / Docker 8.0) • Node.js • Express.js • Mongoose • Socket.IO • WebRTC • Cloudflare TURN • React 19 • Vite 8 • Tailwind CSS v4 • Cloudinary
 
 ---
 
 ## 1. Giới thiệu dự án
 
-**ChatWeb** là hệ thống ứng dụng nhắn tin thời gian thực được thiết kế và xây dựng trên nền tảng cơ sở dữ liệu phi quan hệ **MongoDB**. Dự án khai thác ưu thế của NoSQL trong việc lưu trữ dữ liệu dạng Document (BSON/JSON) linh hoạt, hỗ trợ lưu trữ các luồng hội thoại không cấu trúc cố định, tin nhắn đa phương tiện và khả năng mở rộng dữ liệu thời gian thực thông qua Socket.IO.
+**ChatWeb** là ứng dụng nhắn tin và gọi thoại/video thời gian thực xây dựng trên nền tảng cơ sở dữ liệu phi quan hệ **MongoDB**. Hệ thống khai thác các thế mạnh đặc trưng của NoSQL như mô hình Document linh hoạt (`Schema.Types.Mixed`, mảng nhúng `reactions`/`attachments`/`participants`), **Partial Unique Index**, **TTL Index** tự động dọn dữ liệu tạm, **Atomic Upsert (`$setOnInsert`)**, **Aggregation Pipeline** và **Pre-aggregation Pattern** cho thống kê thời gian thực.
 
-Cơ sở dữ liệu MongoDB được đóng gói chuẩn hóa bằng **Docker Compose** với **Named Volume** (`chatweb_mongo_data`) nhằm đảm bảo tính bền vững dữ liệu, tránh xung đột cổng với các service máy chủ khác và hỗ trợ triển khai đồng bộ giữa các môi trường.
-
----
-
-## 2. Ngăn xếp công nghệ & Phiên bản
-
-| Thành phần | Công nghệ | Phiên bản | Mục đích sử dụng |
-| :--- | :--- | :--- | :--- |
-| **Container Engine** | Docker Compose | `v2.40.x / Engine 28.x` | Điều phối container MongoDB và quản lý Named Volume |
-| **Database** | MongoDB Server | `8.0 (Docker)` | Cơ sở dữ liệu NoSQL containerized (ánh xạ cổng host `27018:27017`) |
-| **Database Tool** | MongoDB Compass | `1.53.x` | Giao diện GUI xem và thao tác dữ liệu trực quan phục vụ báo cáo |
-| **Database CLI** | MongoDB Shell (`mongosh`) | `2.14.x` | Công cụ dòng lệnh thực thi truy vấn NoSQL |
-| **Backend Runtime** | Node.js | `v22.12.0` | Nền tảng thực thi JavaScript phía máy chủ |
-| **Backend Framework** | Express.js | `^4.21.2` | Xây dựng RESTful API, Middleware bảo mật và định tuyến |
-| **ODM** | Mongoose | `^8.9.5` | Quản lý schema, kết nối và ánh xạ dữ liệu MongoDB |
-| **Real-time** | Socket.IO | `^4.8.1` | Truyền thông hai chiều thời gian thực qua WebSocket |
-| **Uploads** | Multer + Magic Bytes | `^2.5.0` | Xử lý tải ảnh (5MB) & tệp tin (25MB), xác thực chữ ký nhị phân và bảo vệ quyền truy cập |
-| **Bảo mật** | Helmet, bcryptjs, JWT | Tối tân | Mã hóa mật khẩu, tạo token xác thực, lọc extension nguy hiểm và bảo vệ HTTP headers |
-| **Frontend Framework**| React.js + Vite | `React 19` / `Vite 8` | Xây dựng giao diện Single Page Application hiện đại |
-| **CSS & Design System**| Tailwind CSS + CSS Variables | `v4.x` | Giao diện **Light Blue & White** / **Dark Mode** (`Sáng`, `Tối`, `Hệ thống`) |
-| **Icon Set** | Lucide React | `^1.x` | Bộ icon SVG hiện đại, tối ưu hiệu năng |
-| **HTTP Client** | Axios | `^1.7.x` | Giao tiếp với REST API từ Frontend (hỗ trợ tiến trình tải tệp) |
+Hệ thống hỗ trợ chạy cục bộ bằng **MongoDB Docker Compose** lẫn triển khai thực tế lên **MongoDB Atlas + Render (Backend) + Vercel (Frontend) + Cloudinary (Media) + Cloudflare Realtime TURN (WebRTC)**.
 
 ---
 
-## 3. Tính năng hệ thống hoàn chỉnh
+## 2. Ngăn xếp công nghệ
 
-### 3.1 Thiết Kế Giao Diện Cao Cấp & Trải Nghiệm Đa Phương Tiện (Premium UI/UX & Media)
-1. **Hệ thống giao diện Sáng / Tối / Theo hệ thống (`ThemeSwitcher`)**:
-   - Chủ đề **Light Blue & White** (`#F5F9FF` / `#3B82F6` / `#FFFFFF`) thanh lịch, dịu mắt và chế độ **Dark Mode** (`#0B1220` / `#111C30` / `#60A5FA`) có độ tương phản chuẩn.
-   - Lưu lựa chọn giao diện trong `localStorage` (`chatweb-theme`) và chống nhấp nháy giao diện (FOUC) ngay khi tải trang.
-2. **Tải ảnh đại diện trực tiếp từ máy tính (`Profile.jsx`)**:
-   - Chọn tệp ảnh trực tiếp từ máy tính (`JPG`, `PNG`, `WEBP`, `GIF`, tối đa `5MB`) thay vì nhập đường dẫn URL thủ công.
-   - Xem trước ảnh đại diện (instant preview) trước khi lưu, hiển thị thanh tiến trình tải lên và đồng bộ avatar thời gian thực trên toàn ứng dụng.
-3. **Hiển thị ảnh thông minh & Lightbox toàn màn hình**:
-   - Hiển thị ảnh đính kèm dưới dạng hình thu nhỏ sắc nét ngay trong bong bóng tin nhắn (kể cả khi người dùng chọn ảnh từ nút đính kèm tệp tổng quát).
-   - Bấm vào ảnh để mở **Lightbox** phóng to toàn màn hình và tải ảnh xuống trực tiếp.
-   - Xử lý bảo mật phía máy chủ: xác thực chữ ký nhị phân thực tế (**Magic Bytes**) cho tệp ảnh, chặn tệp thực thi giả mạo (`MZ`, `ELF`, `#!`) và kiểm tra quyền thành viên cuộc trò chuyện khi truy cập tệp đính kèm riêng tư.
-4. **Trải nghiệm nhắn tin hiện đại**:
-   - Gom nhóm tin nhắn liên tiếp trong 5 phút, thanh phân tách ngày (`Hôm nay`, `Hôm qua`), bộ lọc hội thoại (`Tất cả`, `Chưa đọc`, `Nhóm`), hộp thoại xác nhận `ConfirmDialog` và ngôn ngữ tiếng Việt tự nhiên (Sentence case).
-
-### 3.2 Tính Năng Nhắn Tin Nâng Cao Mức 3 (Level 3 Messaging)
-1. **Trả lời tin nhắn (Reply Message)**:
-   - Thanh trích dẫn hiển thị trước khi gửi (Quote preview) kèm nút hủy.
-   - Bấm vào trích dẫn sẽ tự động cuộn mượt mà (smooth scroll) và highlight tin nhắn gốc.
-   - Nhận diện trực quan nếu tin nhắn gốc đã bị thu hồi.
-   - Kiểm tra ràng buộc phía Backend: chỉ được reply tin nhắn trong cùng hội thoại và chưa bị thu hồi.
-2. **Thả biểu cảm tin nhắn (Message Reactions)**:
-   - Bộ 6 biểu cảm: ❤️, 👍, 😂, 😮, 😢, 😡.
-   - Mỗi người dùng chỉ có tối đa 1 biểu cảm duy nhất trên mỗi tin nhắn tại một thời điểm (chống duplicate).
-   - Hỗ trợ đổi sang emoji khác hoặc bấm lại để hủy (toggle off).
-   - Cập nhật nguyên tử (Atomic Update) trên MongoDB bằng `$pull` sau đó `$push`.
-   - Đồng bộ real-time tức thời qua sự kiện `message:reaction`.
-3. **Thu hồi tin nhắn & Xóa ở phía tôi (Recall vs. Delete for me)**:
-   - **Thu hồi với mọi người (Recall)**: Chỉ người gửi được thu hồi. Soft-delete gán `deletedForEveryoneAt`, nội dung đổi thành *"Tin nhắn đã được thu hồi"*, xóa attachments. Broadcast tới tất cả thành viên.
-   - **Xóa ở phía tôi (Delete for me)**: Bất kỳ ai cũng có thể ẩn tin nhắn phía mình. Thêm user vào `deletedForUsers: [ObjectId]`. **Document không bị xóa trong MongoDB**, các thành viên khác vẫn xem bình thường. Đồng bộ tức thời trên mọi tab của người dùng qua `message:deleted-for-me`.
-4. **Gửi tệp đính kèm (File Attachments)**:
-   - Upload lưu tại `server/uploads/files/`, giới hạn 25MB.
-   - Chặn toàn bộ tệp thực thi / script nguy hiểm (`.exe`, `.bat`, `.cmd`, `.sh`, `.php`, `.js`, v.v.) cả theo phần mở rộng lẫn chữ ký nhị phân.
-   - Thẻ hiển thị tệp đính kèm với nhãn định dạng file, dung lượng thân thiện (KB, MB) và nút tải xuống trực tiếp.
-5. **Tìm kiếm tin nhắn trong hội thoại (Search Messages)**:
-   - API `GET /api/conversations/:id/messages/search?q=...&page=...&limit=...`.
-   - Tìm kiếm từ khóa an toàn (Safe Regex Escape), tự động loại trừ tin đã thu hồi và tin đã bị ẩn phía cá nhân.
-   - Ngăn kéo tìm kiếm (Search Drawer) trực quan, bấm kết quả tự động nhảy đến đúng vị trí tin nhắn trong đoạn chat.
-6. **Đồng bộ huy hiệu tin chưa đọc (Unread Notifications)**:
-   - Hiển thị badge số tin chưa đọc trên Sidebar cho từng cuộc trò chuyện.
-   - Tự động xóa badge và đánh dấu đã đọc khi mở chat (`POST /api/conversations/:id/read`).
-   - Đồng bộ đa tab thời gian thực qua Socket.IO.
-
-### 3.3 Tính Năng Nền Tảng (Level 1 & Level 2)
-- **Trò chuyện Nhóm (Group Chat & Roles)**: Tạo nhóm, thêm/xóa thành viên (phân quyền Quản trị viên/Thành viên), tự rời nhóm.
-- **Trạng thái Trực tuyến & Multi-Tab Tracking**: Nhận diện online/offline chính xác, chỉ ghi `lastSeen` vào MongoDB một lần duy nhất khi offline hoàn toàn.
-- **Chỉ báo Đang Soạn Tin (Typing Indicator)**: Hiển thị thời gian thực, lưu in-memory không ghi rác vào DB.
-- **Biên lai đã đọc (Read Receipts)**: Hiển thị trạng thái `Đã gửi` và `Đã xem`.
-- **Bảo mật & Idempotency**: JWT Cookie HTTP-only, chống duplicate tin nhắn bằng `clientTempId`.
+| Thành phần | Công nghệ | Mục đích sử dụng |
+| :--- | :--- | :--- |
+| **Database (NoSQL)** | MongoDB Atlas / Docker 8.0 | Lưu trữ 14 collection dữ liệu người dùng, hội thoại, tin nhắn, cuộc gọi, xác thực & thống kê |
+| **ODM** | Mongoose (`^8.9.5`) | Định nghĩa Schema, Index, TTL Index, Validation và truy vấn MongoDB |
+| **Backend Runtime** | Node.js + Express.js | Xây dựng RESTful API, phân quyền RBAC, chống spam và định tuyến |
+| **Real-time** | Socket.IO (`^4.8.1`) | Nhắn tin tức thì, trạng thái online đa tab, đồng bộ kết bạn & WebRTC Signaling |
+| **Voice / Video Call** | WebRTC + Cloudflare TURN | Gọi thoại/video 1-1 và gọi nhóm (WebRTC Mesh), tự động cấp và thu hồi TURN credentials |
+| **Media & Uploads** | Cloudinary + Multer + Magic Bytes | Lưu ảnh đại diện, ảnh/tệp đính kèm bảo mật (kiểm tra chữ ký nhị phân) |
+| **Auth & Email OTP** | JWT, bcryptjs, Google OAuth, Brevo API | Đăng nhập bảo mật, liên kết Google, gửi OTP qua Email HTTPS API (hỗ trợ Turnstile) |
+| **Frontend** | React 19 + Vite 8 + Tailwind CSS v4 | Giao diện hiện đại Light/Dark/System, responsive Desktop & Mobile |
+| **Icons & HTTP** | Lucide React + Axios | Hệ thống icon SVG tối ưu và giao tiếp REST API |
 
 ---
 
-## 4. Cấu trúc thư mục
+## 3. Tính năng hệ thống
+
+### 3.1 Nhắn tin thời gian thực & Nhắn tin nâng cao
+- **Nhắn tin 1-1 và Nhóm realtime** qua Socket.IO kèm chống gửi trùng (`clientTempId`), gom cụm tin nhắn, phân tách ngày, chỉ báo đang soạn tin (`typing`), biên lai `Đã gửi / Đã xem`, và đếm tin chưa đọc bằng **MongoDB Aggregation Pipeline**.
+- **Trả lời tin nhắn (Reply):** Trích dẫn tin nhắn gốc, bấm vào cuộn mượt tới đúng tin nhắn gốc.
+- **Thả biểu cảm (Reactions):** 6 biểu cảm (❤️, 👍, 😂, 😮, 😢, 😡) cập nhật nguyên tử bằng `$pull`/`$push`, đồng bộ realtime.
+- **Thu hồi (Recall) & Xóa ở phía tôi (Delete for me):** Soft-delete `deletedForEveryoneAt` vs. ẩn cục bộ qua `deletedForUsers` không làm mất dữ liệu của người khác.
+- **Đính kèm ảnh/tệp & Lightbox:** Tải ảnh (tối đa 5MB), tệp tin (tối đa 25MB), dán ảnh trực tiếp từ clipboard, kiểm tra chữ ký nhị phân (Magic Bytes) và chặn file thực thi nguy hiểm.
+- **Tìm kiếm tin nhắn trong hội thoại:** Safe Regex Escape, tự loại trừ tin đã thu hồi/ẩn phía cá nhân.
+
+### 3.2 Gọi thoại & Gọi video WebRTC (1-1 & Gọi nhóm Mesh)
+- **Gọi thoại & Gọi video 1-1** và **Gọi nhóm WebRTC Mesh** (trần an toàn tối đa 4 người gọi video, 6 người gọi thoại).
+- **Cloudflare Realtime TURN:** Tự động cấp credential tạm cho cuộc gọi vượt NAT/4G, giám sát ngưỡng ứng dụng (`CLOUDFLARE_TURN_MAX_GB=700`) và **thu hồi (revoke)** ngay khi cuộc gọi kết thúc/timeout.
+- **Tự ngắt sau 30 giây:** Backend quản lý đồng hồ timeout 30 giây (có hỗ trợ partial timeout cho gọi nhóm — chỉ tắt chuông người chưa nghe máy, không ngắt những người đã vào phòng).
+- **Tham gia muộn (Late Join):** Hiển thị banner cuộc gọi đang diễn ra trong nhóm để thành viên vào sau bất kỳ lúc nào.
+- **Giao diện lưới thích ứng & Thẻ lịch sử cuộc gọi (Call Card):** Lưới video chuẩn điện thoại (2 khung trên–dưới nằm gọn trong `100dvh`, hỗ trợ 1–6 người), chống đứng hình trên iOS Safari/Android Chrome, đồng bộ thẻ `CallMessageCard` có nút **Gọi lại** cho cả 1-1 và nhóm.
+
+### 3.3 Bạn bè, Tin nhắn chờ & Quản lý Nhóm
+- **Hệ thống kết bạn:** Tìm kiếm người dùng, **Gợi ý kết bạn**, gửi/hủy/chấp nhận/từ chối lời mời kết bạn, gửi chéo tự động thành bạn bè, hủy kết bạn, chặn/bỏ chặn người dùng.
+- **Tin nhắn chờ (Message Requests):** Tách riêng tin nhắn từ người chưa kết bạn để duyệt hoặc từ chối.
+- **Quản lý nhóm nâng cao:** Tạo nhóm (bạn bè vào thẳng, người chưa kết bạn gửi lời mời `GroupInvitation` chờ chấp nhận), thêm/xóa thành viên, phân quyền Quản trị viên, tạo/thu hồi link mời vào nhóm, tắt thông báo (Mute).
+
+### 3.4 Tài khoản, Bảo mật, Hồ sơ & Cá nhân hóa
+- **Đăng ký / Đăng nhập:** JWT HTTP-only Cookie + Bearer Token, mã hóa mật khẩu `bcryptjs`, **Đăng nhập & Liên kết Google OAuth**.
+- **Email OTP:** Xác minh liên kết/đổi email, quên mật khẩu, đặt mật khẩu cho tài khoản Google (mã hóa `otpHmac`, giới hạn số lần nhập sai và chống spam gửi mail qua `OtpQuotaCounter`).
+- **Trang Hồ sơ & Cài đặt tài khoản (`Profile.jsx`):** Bố cục cố định toàn màn hình trên Desktop (`100dvh`), thanh điều hướng tối ưu trên Mobile; hỗ trợ tải ảnh đại diện trực tiếp.
+- **Cá nhân hóa:**
+  - Chế độ giao diện **Sáng / Tối / Theo hệ thống**.
+  - **Hình nền trò chuyện:** Nhiều chủ đề màu sắc đồng bộ bảng màu bong bóng tin nhắn, khung nhập, header & hỗ trợ tải ảnh nền cá nhân (có xem trước trước khi áp dụng).
+  - **Nhạc chuông cuộc gọi đến:** Danh sách nhiều bài nhạc chuông, tự động nghe thử khi chọn, điều chỉnh âm lượng, tách biệt chọn tạm và lưu chính thức vào tài khoản.
+
+### 3.5 Admin Dashboard (RBAC) & Chống spam tự động
+- **Phân quyền RBAC (`admin` / `user`):** Chỉ Admin được truy cập `/admin`.
+- **Thống kê hoạt động người dùng:** Theo dõi phiên hoạt động (`UserActivitySession`) và tổng hợp theo ngày (`UserDailyActivity` — chống cộng trùng đa tab) để hiển thị biểu đồ trên Dashboard.
+- **Quản lý người dùng & Chính sách gọi:** Khóa/mở khóa tài khoản (vô hiệu hóa JWT ngay qua `tokenVersion`), phân quyền gọi (`allowed` / `limited` / `blocked`), giới hạn mặc định **5 phút/cuộc** và **15 phút/ngày**, cấu hình động qua `SystemSetting`, ghi nhận đầy đủ **Nhật ký quản trị (`AdminAuditLog`)**.
+- **Chống spam tin nhắn tự động:** Sliding window (`SpamRateWindow`) phát hiện gửi quá nhanh hoặc lặp nội dung spam.
+
+---
+
+## 4. Kiến trúc Cơ sở dữ liệu MongoDB (14 Collections)
+
+| Nhóm | Collection | Mục đích & Kỹ thuật NoSQL tiêu biểu |
+| :--- | :--- | :--- |
+| **Chat & Xã hội** | `users` | Tài khoản, quyền gọi, cài đặt giao diện, nhạc chuông, `tokenVersion` |
+| | `conversations` | Hội thoại 1-1 (`privateKey` unique) & nhóm, hình nền chat, `messageRequest` |
+| | `messages` | Tin nhắn văn bản, ảnh/file, `reactions`, `replyTo`, thẻ `callInfo` |
+| | `friendrequests` | Lời mời kết bạn (Partial Unique Index theo `status: 'pending'`) |
+| | `friendships` | Quan hệ bạn bè 2 chiều (`pairKey` duy nhất) |
+| | `groupinvitations` | Lời mời vào nhóm chờ duyệt (Partial Unique Index + TTL 30 ngày) |
+| **WebRTC** | `callsessions` | Vòng đời cuộc gọi 1-1 & nhóm (`participants[]`, `issuedTurnUsernames[]`) |
+| **OTP & Anti-Spam** | `otpchallenges` | Phiên xác thực OTP (`otpHmac`, TTL 24 giờ) |
+| | `otpquotacounters` | Giới hạn tần suất gửi mail OTP (TTL theo `expiresAt`) |
+| | `spamratewindows` | Cửa sổ trượt chống spam tin nhắn (TTL 1 giờ) |
+| **Quản trị & Thống kê** | `systemsettings` | Cấu hình động toàn hệ thống (`key: 'global'`) |
+| | `adminauditlogs` | Nhật ký thao tác Admin (`before`/`after` kiểu `Mixed`) |
+| | `useractivitysessions` | Theo dõi phiên/tab online (TTL 90 ngày) |
+| | `userdailyactivities` | Tổng hợp hoạt động theo ngày — Pre-aggregation (TTL 180 ngày) |
+
+---
+
+## 5. Cấu trúc thư mục
 
 ```text
-chatweb/ (Thư mục gốc)
-├── client/                     # Mã nguồn Frontend (React 19 + Vite 8)
-│   ├── public/                 # Static assets
+chatbox-realtime/
+├── client/                         # Frontend (React 19 + Vite 8 + Tailwind CSS v4)
+│   ├── public/sounds/ringtones/    # Các file âm thanh nhạc chuông cuộc gọi
 │   ├── src/
-│   │   ├── components/         # Avatar.jsx, ConfirmDialog.jsx, ThemeSwitcher.jsx, StatusCard.jsx, ...
-│   │   ├── context/            # AuthContext.jsx, ThemeContext.jsx
-│   │   ├── pages/              # ChatApp.jsx, Profile.jsx, Login.jsx, Register.jsx, Home.jsx
-│   │   ├── services/           # Kết nối API Axios & Socket.IO client
-│   │   ├── utils/              # formatters.js (resolveMediaUrl, isImageAttachment, định dạng ngày giờ)
-│   │   ├── App.jsx             # React Router định tuyến
-│   │   ├── main.jsx            # Điểm vào chính của React
-│   │   └── index.css           # Hệ thống Design Tokens (Light/Dark CSS Variables) & Tailwind CSS
-│   ├── package.json            # Dependencies Frontend
-│   └── vite.config.js          # Cấu hình Vite, Tailwind & Proxy (/api, /uploads)
+│   │   ├── components/             # CallOverlay, GroupCallOverlay, CallMessageCard, FriendsModal, Avatar, ...
+│   │   ├── config/                 # ringtones.js, chatWallpapers.js
+│   │   ├── context/                # AuthContext.jsx, ThemeContext.jsx
+│   │   ├── hooks/                  # useGroupCall.js, ...
+│   │   ├── pages/                  # ChatApp.jsx, Profile.jsx, AdminDashboard.jsx, Login.jsx, Register.jsx, Home.jsx
+│   │   ├── services/               # api.js, auth.service.js, chat.service.js, friend.service.js, admin.service.js, socket.js, sound.service.js
+│   │   └── utils/                  # formatters.js
+│   ├── .env.example                # Mẫu biến môi trường Frontend
+│   └── vite.config.js
 │
-├── server/                     # Mã nguồn Backend (Node.js + Express)
-│   ├── uploads/                # Thư mục lưu trữ tệp tin tải lên cục bộ
-│   │   ├── images/             # Ảnh đại diện & ảnh tin nhắn (tối đa 5MB)
-│   │   └── files/              # Tệp tài liệu đính kèm (tối đa 25MB)
-│   ├── scripts/                # Scripts sao lưu và phục hồi dữ liệu DB
+├── server/                         # Backend (Node.js + Express + Socket.IO + Mongoose)
 │   ├── src/
-│   │   ├── socket/             # Socket.IO handlers (events, reactions, recall, online tracking)
-│   │   ├── controllers/        # Controllers REST API (auth, user, conversation, message, upload)
-│   │   ├── middleware/         # Auth JWT, Multer upload, Magic-byte validation, File protection
-│   │   ├── models/             # Mongoose Schemas (User, Conversation, Message)
-│   │   └── server.js           # Express Server, Mongoose, Socket.IO, Protected Static Serving
-│   ├── test/                   # Kiểm thử tự động (REST API, Socket.IO, Level 2, Level 3)
-│   ├── .env                    # Biến môi trường Backend (kết nối cổng 27018)
-│   ├── .env.example            # Bản mẫu biến môi trường Backend
-│   └── package.json            # Dependencies Backend
+│   │   ├── config/                 # env.js (nạp & kiểm tra biến môi trường)
+│   │   ├── controllers/            # auth, user, conversation, message, friend, upload, admin
+│   │   ├── middleware/             # auth.js, upload.js, validate.js
+│   │   ├── models/                 # 14 Mongoose Models tương ứng 14 collections
+│   │   ├── routes/                 # RESTful API routes
+│   │   ├── services/               # callPolicy, antiSpam, activity, email, storage, ...
+│   │   ├── socket/                 # socketHandler.js (Chat & 1-1 Call), groupCallHandler.js (WebRTC Mesh)
+│   │   └── server.js               # Điểm vào máy chủ Express + Mongoose + Socket.IO
+│   ├── scripts/                    # backup-local.js, restore-data.js
+│   ├── test/                       # Bộ kiểm thử tự động API, Socket.IO, WebRTC, Admin, Group Call
+│   └── .env.example                # Mẫu biến môi trường Backend
 │
-├── backups/                    # Thư mục lưu các bản sao lưu JSON dữ liệu
-├── docs/                       # Tài liệu kỹ thuật chi tiết
-│   ├── SETUP.md                # Hướng dẫn cài đặt chi tiết (Docker + Local)
-│   ├── DATABASE.md             # Thiết kế Schema NoSQL, Indexes, Search & Aggregations
-│   ├── SOCKET_EVENTS.md        # Đặc tả các sự kiện Real-time Socket.IO
-│   ├── TESTING.md              # Chiến lược cách ly DB kiểm thử & An toàn dữ liệu
-│   └── PROGRESS.md             # Báo cáo tiến độ và kế hoạch các giai đoạn
-│
-├── compose.yaml                # Cấu hình Docker Compose cho MongoDB (Port 27018)
-├── .gitignore                  # Cấu hình loại trừ file nhạy cảm và build
-├── package.json                # Quản lý script khởi chạy toàn dự án (concurrently)
-└── README.md                   # Tài liệu tổng quan dự án
+├── docs/                           # Tài liệu kỹ thuật (SETUP, DATABASE, SOCKET_EVENTS, DEPLOYMENT, ...)
+├── compose.yaml                    # Docker Compose chạy MongoDB 8.0 cục bộ (cổng 27018)
+├── package.json                    # Scripts khởi chạy toàn dự án
+└── README.md
 ```
 
 ---
 
-## 5. Hướng dẫn khởi chạy nhanh
+## 6. Hướng dẫn cài đặt & khởi chạy nhanh
 
-### Bước 1: Khởi động MongoDB Container bằng Docker Compose
-Tại thư mục gốc, chạy lệnh:
-```bash
-npm run docker:up
-# hoặc: docker compose up -d
-```
-MongoDB container `chatweb-mongodb` sẽ khởi chạy và lắng nghe tại cổng **`127.0.0.1:27018`** (tránh xung đột với cổng 27017 của MongoDB local).
+### Yêu cầu môi trường
+- **Node.js** `>= 20` (khuyến nghị v22) và **npm**
+- **MongoDB**: Dùng **Docker Desktop** (chạy container cổng `27018`) **hoặc** dùng chuỗi kết nối **MongoDB Atlas**
 
-### Bước 2: Cài đặt Dependencies cho toàn bộ dự án
+### Bước 1: Cài đặt thư viện
 ```bash
 npm run install:all
 ```
 
-### Bước 3: Khởi động cả Frontend và Backend bằng một lệnh duy nhất
+### Bước 2: Cấu hình biến môi trường (`.env`)
+Sao chép file mẫu cho Backend và Frontend:
+```bash
+# PowerShell (Windows)
+Copy-Item server\.env.example server\.env
+Copy-Item client\.env.example client\.env
+
+# macOS / Linux
+cp server/.env.example server/.env
+cp client/.env.example client/.env
+```
+Mở `server/.env` và cập nhật tối thiểu các giá trị bắt buộc:
+- `MONGODB_URI`:
+  - Nếu chạy MongoDB Docker cục bộ: giữ `mongodb://127.0.0.1:27018/chatweb_db`
+  - Nếu dùng MongoDB Atlas: dán chuỗi `mongodb+srv://...`
+- `JWT_SECRET`: Chuỗi bí mật ngẫu nhiên tối thiểu 32 ký tự.
+- `CLIENT_URL`: `http://localhost:5173`
+- *(Tùy chọn cho tính năng mở rộng)*: `CLOUDINARY_*` (lưu ảnh/file lên cloud), `CLOUDFLARE_TURN_*` (gọi WebRTC xuyên mạng), `GOOGLE_CLIENT_ID` (Google Login), `BREVO_API_KEY` (gửi Email OTP).
+
+### Bước 3: Khởi động MongoDB (chỉ cần nếu chạy Docker cục bộ)
+```bash
+npm run docker:up
+```
+
+### Bước 4: Khởi chạy cả Backend & Frontend
 ```bash
 npm run dev
 ```
+- **Backend API & Socket.IO:** `http://localhost:5000`
+- **Frontend React (Vite):** `http://localhost:5173`
 
-- **Backend Express & Socket.IO**: Chạy tại `http://localhost:5000`
-- **Frontend React**: Chạy tại `http://localhost:5173`
-
-Mở trình duyệt truy cập: **`http://localhost:5173`** để trải nghiệm ứng dụng ChatWeb!
+Truy cập **`http://localhost:5173`** trên trình duyệt để sử dụng ChatWeb.
 
 ---
 
-## 6. Danh sách các lệnh npm scripts hỗ trợ
+## 7. Danh sách lệnh `npm scripts` hỗ trợ
 
 | Lệnh | Ý nghĩa |
 | :--- | :--- |
-| `npm run dev` | Chạy đồng thời cả Backend và Frontend trong một Terminal |
-| `npm run docker:up` | Khởi động MongoDB container ở chế độ chạy ngầm (`docker compose up -d`) |
-| `npm run docker:down` | Dừng MongoDB container (`docker compose down`) |
-| `npm run db:backup` | Sao lưu dữ liệu từ MongoDB local thành file JSON |
-| `npm run db:restore` | Phục hồi dữ liệu sao lưu vào MongoDB Docker |
-| `npm test` | Chạy bộ kiểm thử tự động REST API & Authentication (33 tests) |
-| `npm run test:socket` | Chạy bộ kiểm thử tự động Real-time Socket.IO & MongoDB (24 tests) |
-| `npm run test:advanced`| Chạy bộ kiểm thử tự động tính năng Level 2 (26 tests) |
-| `npm run test:level3` | Chạy bộ kiểm thử tự động tính năng Level 3 & Media Security (48 tests) |
-| `npm run test:all` | Chạy toàn bộ **131 bài kiểm thử tự động** (API + Socket + Advanced + Level 3) |
-| `npm run server:dev` | Chỉ chạy Backend ở chế độ tự động reload (`nodemon`) |
-| `npm run client:dev` | Chỉ chạy Frontend với máy chủ phát triển Vite |
-| `npm run build:client` | Kiểm tra đóng gói mã nguồn Frontend ra thư mục `dist` |
-| `npm run install:all` | Tự động cài đặt dependencies ở cả root, server và client |
+| `npm run install:all` | Cài đặt dependencies cho root, `server/` và `client/` |
+| `npm run dev` | Chạy song song Backend (`nodemon`) và Frontend (`vite`) |
+| `npm run server:dev` | Chỉ chạy Backend ở chế độ development |
+| `npm run client:dev` | Chỉ chạy Frontend ở chế độ development |
+| `npm run build:client` | Build mã nguồn Frontend ra `client/dist/` |
+| `npm run docker:up` | Khởi động MongoDB 8.0 container bằng Docker Compose |
+| `npm run docker:down` | Dừng MongoDB container |
+| `npm run db:backup` | Sao lưu dữ liệu MongoDB thành JSON |
+| `npm run db:restore` | Phục hồi dữ liệu (mặc định Dry-Run an toàn) |
+| `npm test` | Chạy kiểm thử REST API & Authentication |
+| `npm run test:socket` | Chạy kiểm thử Socket.IO realtime |
+| `npm run test:advanced` | Chạy kiểm thử tính năng Chat nâng cao |
+| `npm run test:level3` | Chạy kiểm thử Level 3 & bảo mật Media |
+| `npm run test:group-mgmt` | Chạy kiểm thử Quản lý nhóm, Chặn & Tắt thông báo |
+| `npm run test:call` | Chạy kiểm thử WebRTC Call Signaling |
+| `npm run test:call-history` | Chạy kiểm thử Lịch sử cuộc gọi (Call Card) |
+| `npm run test:all` | Chạy toàn bộ bộ kiểm thử tự động |
 
 ---
 
-## 7. Tài liệu kỹ thuật chi tiết
+## 8. Tài liệu kỹ thuật chi tiết
 
 - [Hướng dẫn cài đặt chi tiết (SETUP.md)](docs/SETUP.md)
-- [Thiết kế Cơ sở dữ liệu NoSQL, Indexes & Search Architecture (DATABASE.md)](docs/DATABASE.md)
+- [Thiết kế Cơ sở dữ liệu NoSQL & Indexes (DATABASE.md)](docs/DATABASE.md)
 - [Đặc tả sự kiện Real-time Socket.IO (SOCKET_EVENTS.md)](docs/SOCKET_EVENTS.md)
 - [Chiến lược kiểm thử & An toàn dữ liệu (TESTING.md)](docs/TESTING.md)
-- [Báo cáo tiến độ và lộ trình tính năng (PROGRESS.md)](docs/PROGRESS.md)
-
-- [Báo cáo kiểm toán tổng thể hệ thống (FINAL_AUDIT.md)](docs/FINAL_AUDIT.md)
+- [Kiểm toán biến môi trường (ENV_AUDIT.md)](docs/ENV_AUDIT.md)
+- [Báo cáo tiến độ dự án (PROGRESS.md)](docs/PROGRESS.md)
+- [Báo cáo kiểm toán tổng thể (FINAL_AUDIT.md)](docs/FINAL_AUDIT.md)
 - [Hướng dẫn triển khai Production lên Vercel & Render (DEPLOYMENT.md)](docs/DEPLOYMENT.md)
