@@ -4,6 +4,8 @@ import { resolveMediaUrl } from '../utils/formatters';
 // 1. In-memory cache (RAM) cho tốc độ truy xuất tức thì
 // Map<rawUrl, { url: string, downloadUrl: string, name: string, expiresAt: number, userId: string | null }>
 const signedUrlMemoryCache = new Map();
+// Khử trùng lặp request đồng thời cho cùng 1 URL (tránh gọi trùng từ Chat + Lightbox + Sidebar)
+const inFlightMediaRequests = new Map();
 
 const SESSION_PREFIX = 'cw_smed_';
 const SAFETY_MARGIN_MS = 30000; // 30 giây trừ hao an toàn trước khi URL hết hạn thực tế trên Cloudinary
@@ -102,6 +104,23 @@ export function getCachedSecureMedia(rawUrl, currentUserId) {
 }
 
 /**
+ * Nạp sẵn URL cục bộ (blob:) vào RAM cache ngay sau khi người gửi vừa upload thành công.
+ * Giúp ảnh vừa gửi hiện ra tức thì (0ms) mà không cần gọi lại /api/upload/secure hay tải lại từ Cloudinary.
+ */
+export function primeSecureMediaCache(rawUrl, localObjectUrl, currentUserId, name = 'image') {
+  if (!rawUrl || !localObjectUrl) return;
+  const trimmed = String(rawUrl).trim();
+  if (!trimmed) return;
+  signedUrlMemoryCache.set(trimmed, {
+    url: localObjectUrl,
+    downloadUrl: localObjectUrl,
+    name,
+    expiresAt: Date.now() + 10 * 60 * 1000, // Giữ 10 phút trong phiên hiện tại
+    userId: currentUserId || null,
+  });
+}
+
+/**
  * Lấy Signed URL hợp lệ từ máy chủ có xác thực (Bearer header hoặc Cookie)
  * Trả về { url, downloadUrl, name } sẵn sàng để hiển thị hoặc tải xuống
  */
@@ -120,59 +139,71 @@ export async function getSecureMedia(rawUrl, currentUserId, options = {}) {
     invalidateSecureMedia(trimmed);
   }
 
-  // 2. Gọi backend lấy Signed URL với time-bucket mới
-  try {
-    const fullEndpoint = resolveMediaUrl(trimmed);
-    const res = await api.get(fullEndpoint, {
-      params: { json: 1 },
-    });
-
-    if (res.data?.success && res.data.url) {
-      // Xác định thời điểm hết hạn thực tế từ server
-      let actualExpiresAtMs = null;
-      if (typeof res.data.expiresAt === 'number') {
-        actualExpiresAtMs = res.data.expiresAt * 1000;
-      } else {
-        // Fallback: parse trực tiếp từ tham số query expires_at trong signed URL
-        try {
-          const parsed = new URL(res.data.url, window.location.origin);
-          const expParam = parsed.searchParams.get('expires_at');
-          if (expParam) {
-            actualExpiresAtMs = parseInt(expParam, 10) * 1000;
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      // Thời điểm hết hạn phía client = Expiration thực tế - 30 giây an toàn
-      const clientExpiresAt = actualExpiresAtMs
-        ? actualExpiresAtMs - SAFETY_MARGIN_MS
-        : Date.now() + Math.max(30, (res.data.expiresIn || 120) - 30) * 1000;
-
-      const result = {
-        url: res.data.url,
-        downloadUrl: res.data.downloadUrl || res.data.url,
-        name: res.data.name || 'attachment',
-        expiresAt: clientExpiresAt,
-        userId: currentUserId || null,
-      };
-
-      // Chỉ lưu cache nếu thời hạn còn tối thiểu 15 giây
-      if (clientExpiresAt > Date.now() + 15000) {
-        signedUrlMemoryCache.set(trimmed, result);
-        saveToSessionStorage(trimmed, result, currentUserId);
-      }
-      return result;
-    }
-    return null;
-  } catch (err) {
-    console.warn(
-      `[getSecureMedia Error] Không thể tải signed media cho "${trimmed}":`,
-      err?.response?.data?.message || err.message
-    );
-    return null;
+  const inflightKey = `${currentUserId || 'anon'}::${trimmed}`;
+  if (!options?.bypassCache && inFlightMediaRequests.has(inflightKey)) {
+    return inFlightMediaRequests.get(inflightKey);
   }
+
+  // 2. Gọi backend lấy Signed URL với time-bucket mới
+  const requestPromise = (async () => {
+    try {
+      const fullEndpoint = resolveMediaUrl(trimmed);
+      const res = await api.get(fullEndpoint, {
+        params: { json: 1 },
+      });
+
+      if (res.data?.success && res.data.url) {
+        // Xác định thời điểm hết hạn thực tế từ server
+        let actualExpiresAtMs = null;
+        if (typeof res.data.expiresAt === 'number') {
+          actualExpiresAtMs = res.data.expiresAt * 1000;
+        } else {
+          // Fallback: parse trực tiếp từ tham số query expires_at trong signed URL
+          try {
+            const parsed = new URL(res.data.url, window.location.origin);
+            const expParam = parsed.searchParams.get('expires_at');
+            if (expParam) {
+              actualExpiresAtMs = parseInt(expParam, 10) * 1000;
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        // Thời điểm hết hạn phía client = Expiration thực tế - 30 giây an toàn
+        const clientExpiresAt = actualExpiresAtMs
+          ? actualExpiresAtMs - SAFETY_MARGIN_MS
+          : Date.now() + Math.max(30, (res.data.expiresIn || 120) - 30) * 1000;
+
+        const result = {
+          url: res.data.url,
+          downloadUrl: res.data.downloadUrl || res.data.url,
+          name: res.data.name || 'attachment',
+          expiresAt: clientExpiresAt,
+          userId: currentUserId || null,
+        };
+
+        // Chỉ lưu cache nếu thời hạn còn tối thiểu 15 giây
+        if (clientExpiresAt > Date.now() + 15000) {
+          signedUrlMemoryCache.set(trimmed, result);
+          saveToSessionStorage(trimmed, result, currentUserId);
+        }
+        return result;
+      }
+      return null;
+    } catch (err) {
+      console.warn(
+        `[getSecureMedia Error] Không thể tải signed media cho "${trimmed}":`,
+        err?.response?.data?.message || err.message
+      );
+      return null;
+    } finally {
+      inFlightMediaRequests.delete(inflightKey);
+    }
+  })();
+
+  inFlightMediaRequests.set(inflightKey, requestPromise);
+  return requestPromise;
 }
 
 /**

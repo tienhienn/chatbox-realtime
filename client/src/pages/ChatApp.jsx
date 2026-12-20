@@ -11,7 +11,13 @@ import ThemeSwitcher from '../components/ThemeSwitcher';
 import ChatWebLogo from '../components/ChatWebLogo';
 import ConfirmDialog from '../components/ConfirmDialog';
 import SecureImage from '../components/SecureImage';
-import { triggerSecureDownload, invalidateSecureMedia, clearSecureMediaCache } from '../services/mediaService';
+import {
+  triggerSecureDownload,
+  invalidateSecureMedia,
+  clearSecureMediaCache,
+  primeSecureMediaCache,
+} from '../services/mediaService';
+import { compressImageForChat } from '../utils/imageCompress';
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
 import ReactionDetailsModal from '../components/ReactionDetailsModal';
@@ -3269,10 +3275,23 @@ export default function ChatApp() {
       setUploadingAttachment(true);
       setUploadProgress(0);
       try {
-        const uploadRes = await chatService.uploadImage(selectedImageFile, (pct) =>
+        const fileToUpload = await compressImageForChat(selectedImageFile);
+        const uploadRes = await chatService.uploadImage(fileToUpload, (pct) =>
           setUploadProgress(pct)
         );
         if (uploadRes.success && uploadRes.data) {
+          if (uploadRes.data.url && typeof URL !== 'undefined') {
+            try {
+              primeSecureMediaCache(
+                uploadRes.data.url,
+                URL.createObjectURL(fileToUpload),
+                user?._id,
+                uploadRes.data.name
+              );
+            } catch {
+              // ignore
+            }
+          }
           messageType = 'image';
           attachments = [
             {

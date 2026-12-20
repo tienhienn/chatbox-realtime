@@ -145,11 +145,18 @@ class StorageService {
       const deliveryType = env.CLOUDINARY_DELIVERY_TYPE || 'authenticated';
 
       try {
-        const uploadResult = await cloudinary.uploader.upload(file.path, {
+        const uploadOptions = {
           folder: 'chatweb/attachments',
           resource_type: resourceType,
           type: deliveryType,
-        });
+        };
+        // Tối ưu dung lượng ảnh tĩnh ngay khi lưu trên Cloudinary (giữ nguyên GIF động)
+        if (isImage && file.mimetype !== 'image/gif') {
+          uploadOptions.transformation = [
+            { width: 1920, height: 1920, crop: 'limit', quality: 'auto:good', fetch_format: 'auto' },
+          ];
+        }
+        const uploadResult = await cloudinary.uploader.upload(file.path, uploadOptions);
 
         // Xóa tệp tạm sau khi hoàn tất
         try {

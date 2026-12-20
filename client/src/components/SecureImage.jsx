@@ -70,7 +70,7 @@ export default function SecureImage({
         });
       },
       {
-        rootMargin: '250px 0px', // Nạp trước khi người dùng cuộn tới 250px
+        rootMargin: '600px 0px', // Nạp trước sớm khi người dùng cuộn tới gần 600px
       }
     );
 
@@ -236,7 +236,7 @@ export default function SecureImage({
         ref={imgRef}
         src={media?.url}
         alt={alt || att?.name || 'Hình ảnh đính kèm'}
-        loading="lazy"
+        loading="eager"
         decoding="async"
         onLoad={() => setImageLoaded(true)}
         onError={handleImageError}
