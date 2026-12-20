@@ -80,6 +80,61 @@ class StorageService {
   }
 
   /**
+   * Tải ảnh nền trò chuyện (Chat Wallpaper) lên hệ thống
+   * - Cloudinary: lưu trong thư mục chatweb/wallpapers với quyền public (type: 'upload') để CSS background-image đọc trực tiếp
+   * - Local: lưu trong thư mục server/uploads/images/
+   */
+  async uploadWallpaper(file) {
+    if (this.isCloudinaryActive()) {
+      try {
+        const uploadResult = await cloudinary.uploader.upload(file.path, {
+          folder: 'chatweb/wallpapers',
+          resource_type: 'image',
+          type: 'upload',
+          transformation: [
+            { width: 1920, height: 1920, crop: 'limit', quality: 'auto', fetch_format: 'auto' },
+          ],
+        });
+
+        try {
+          fs.unlinkSync(file.path);
+        } catch {
+          // bỏ qua lỗi unlink
+        }
+
+        return {
+          storage: 'cloudinary',
+          url: uploadResult.secure_url,
+          publicId: uploadResult.public_id,
+          resourceType: 'image',
+          deliveryType: 'upload',
+          name: file.originalname,
+          size: uploadResult.bytes || file.size,
+          mimeType: file.mimetype || 'image/jpeg',
+        };
+      } catch (err) {
+        try {
+          fs.unlinkSync(file.path);
+        } catch {
+          // ignore
+        }
+        throw new Error(`[Cloudinary Error] Không thể tải ảnh nền lên: ${err.message}`);
+      }
+    }
+
+    return {
+      storage: 'local',
+      url: `/uploads/images/${file.filename}`,
+      publicId: file.filename,
+      resourceType: 'image',
+      deliveryType: 'upload',
+      name: file.originalname,
+      size: file.size,
+      mimeType: file.mimetype,
+    };
+  }
+
+  /**
    * Tải tệp đính kèm trong tin nhắn hội thoại (Hình ảnh hoặc Tệp tài liệu)
    * - Cloudinary: lưu trong thư mục chatweb/attachments với cơ chế bảo vệ (type: 'authenticated')
    * - Local: lưu trong thư mục server/uploads/images/ hoặc server/uploads/files/

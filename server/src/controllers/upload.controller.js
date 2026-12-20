@@ -37,11 +37,15 @@ export const uploadImage = async (req, res, next) => {
       });
     }
 
-    const isAvatar = req.query.type === 'avatar' || req.body?.type === 'avatar';
+    const uploadType = req.query.type || req.body?.type || '';
+    const isAvatar = uploadType === 'avatar';
+    const isWallpaper = uploadType === 'wallpaper';
 
     let storedResult;
     if (isAvatar) {
       storedResult = await storageService.uploadAvatar(file);
+    } else if (isWallpaper) {
+      storedResult = await storageService.uploadWallpaper(file);
     } else {
       storedResult = await storageService.uploadAttachment(file, { isImage: true });
     }
