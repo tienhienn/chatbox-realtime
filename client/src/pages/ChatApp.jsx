@@ -332,12 +332,14 @@ export default function ChatApp() {
     const hasUnsavedDraft = Boolean(groupName.trim() || selectedMembers.length > 0);
     if (hasUnsavedDraft) {
       setConfirmDialog({
-        isOpen: true,
+        open: true,
         title: 'Hủy tạo nhóm mới?',
-        message: 'Bạn đã nhập thông tin nhóm. Đóng hộp thoại sẽ xóa các thay đổi chưa lưu.',
-        confirmLabel: 'Bỏ thay đổi',
+        description: 'Bạn đã nhập thông tin nhóm. Đóng hộp thoại sẽ xóa các thay đổi chưa lưu.',
+        confirmText: 'Bỏ thay đổi',
+        cancelText: 'Tiếp tục nhập',
         variant: 'danger',
         onConfirm: () => {
+          setConfirmDialog((prev) => ({ ...prev, open: false }));
           setGroupName('');
           setSelectedMembers([]);
           forceCloseNewGroupModal();

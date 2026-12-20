@@ -61,10 +61,21 @@ function VideoTrackView({ stream, isMirrored }) {
     const el = videoRef.current;
     if (!el || !stream) return undefined;
 
+    // Bắt buộc đặt đủ thuộc tính inline cho iOS Safari & WKWebView (Zalo/Messenger In-App Browser)
+    // để không tự bật trình phát toàn màn hình và không hiện thanh điều khiển native bị lật ngược
+    el.setAttribute('playsinline', 'true');
+    el.setAttribute('webkit-playsinline', 'true');
+    el.setAttribute('x5-playsinline', 'true');
+    el.muted = true;
+    el.controls = false;
+    el.disablePictureInPicture = true;
+
     const tryPlay = () => {
-      if (!videoRef.current) return;
-      videoRef.current.muted = true;
-      const p = videoRef.current.play();
+      const node = videoRef.current;
+      if (!node) return;
+      node.muted = true;
+      node.controls = false;
+      const p = node.play();
       if (p !== undefined) {
         p.catch(() => {});
       }
@@ -75,8 +86,19 @@ function VideoTrackView({ stream, isMirrored }) {
     }
     tryPlay();
 
+    const handlePauseOrExitFullscreen = () => {
+      const hasLiveTrack = stream
+        .getVideoTracks?.()
+        .some((t) => t.readyState !== 'ended' && t.enabled);
+      if (hasLiveTrack && document.visibilityState === 'visible') {
+        tryPlay();
+      }
+    };
+
     el.addEventListener('loadedmetadata', tryPlay);
     el.addEventListener('canplay', tryPlay);
+    el.addEventListener('pause', handlePauseOrExitFullscreen);
+    el.addEventListener('webkitendfullscreen', handlePauseOrExitFullscreen);
 
     const handleAddTrack = () => {
       if (videoRef.current) {
@@ -98,6 +120,8 @@ function VideoTrackView({ stream, isMirrored }) {
     return () => {
       el.removeEventListener('loadedmetadata', tryPlay);
       el.removeEventListener('canplay', tryPlay);
+      el.removeEventListener('pause', handlePauseOrExitFullscreen);
+      el.removeEventListener('webkitendfullscreen', handlePauseOrExitFullscreen);
       if (typeof stream.removeEventListener === 'function') {
         stream.removeEventListener('addtrack', handleAddTrack);
       }
@@ -115,7 +139,12 @@ function VideoTrackView({ stream, isMirrored }) {
       autoPlay
       playsInline
       muted
-      className={`w-full h-full object-cover ${isMirrored ? '-scale-x-100' : ''}`}
+      controls={false}
+      disablePictureInPicture
+      controlsList="nodownload nofullscreen noremoteplayback"
+      className={`w-full h-full object-cover pointer-events-none select-none ${
+        isMirrored ? '-scale-x-100' : ''
+      }`}
     />
   );
 }
@@ -196,7 +225,7 @@ const ParticipantTile = React.memo(function ParticipantTile({
       } ${extraClass}`}
     >
       {showVideo ? (
-        <div className="absolute inset-0 w-full h-full">
+        <div className="absolute inset-0 w-full h-full pointer-events-none">
           <VideoTrackView
             stream={stream}
             isMirrored={isLocal && cameraFacingMode === 'user'}
@@ -465,10 +494,10 @@ export default function GroupCallOverlay({
               (tileCount === 3 || tileCount === 5) && idx === tileCount - 1;
             const tileWrapperClass = isOddLastMobile
               ? 'col-span-2 w-1/2 mx-auto md:col-span-1 md:w-full'
-              : '';
+              : 'w-full';
 
             return (
-              <div key={uid} className={`w-full h-full min-h-0 min-w-0 ${tileWrapperClass}`}>
+              <div key={uid} className={`h-full min-h-0 min-w-0 ${tileWrapperClass}`}>
                 <ParticipantTile
                   participant={effectiveParticipant}
                   stream={isLocal ? localStream : remoteStreams?.[uid] || null}
