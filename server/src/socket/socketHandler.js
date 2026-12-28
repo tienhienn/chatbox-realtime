@@ -22,6 +22,10 @@ import {
   handleUserDisconnectFromGroupCall,
   getActiveGroupCallForUser,
 } from './groupCallHandler.js';
+import {
+  registerGameHandlers,
+  handleUserDisconnectFromGame,
+} from './gameHandler.js';
 
 const ALLOWED_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '😡'];
 const CALL_RING_TIMEOUT_MS = env.getCallRingTimeoutMs();
@@ -2019,6 +2023,11 @@ export function setupSocketIO(io) {
     });
 
     // -------------------------------------------------------------
+    // MINI-GAME TRONG KHUNG CHAT (CỜ CARO 15x15 & NỐI TỪ TIẾNG VIỆT)
+    // -------------------------------------------------------------
+    registerGameHandlers(io, socket, userId);
+
+    // -------------------------------------------------------------
     // EVENT: disconnect
     // -------------------------------------------------------------
     socket.on('disconnect', async (reason) => {
@@ -2031,6 +2040,7 @@ export function setupSocketIO(io) {
 
       if (!userSet || userSet.size === 0) {
         await handleUserDisconnectFromGroupCall(io, userId);
+        handleUserDisconnectFromGame(io, userId);
       }
 
       // Kiểm tra nếu socket đang tham gia cuộc gọi bị mất kết nối hoặc người dùng đóng hết các tab
