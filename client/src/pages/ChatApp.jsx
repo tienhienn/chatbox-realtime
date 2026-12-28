@@ -7497,7 +7497,7 @@ export default function ChatApp() {
       {/* ============================================================== */}
       {showGameMenu && activeConversation && (
         <GameCenterMenu
-          conversationName={getConversationDisplay(activeConversation)?.name || ''}
+          conversationName={getConversationMeta(activeConversation)?.name || ''}
           onClose={() => setShowGameMenu(false)}
           onSelectGame={(gameType, options) => {
             setShowGameMenu(false);
