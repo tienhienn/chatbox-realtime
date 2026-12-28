@@ -322,7 +322,7 @@ export default function GameCenterMenu({
 
   return (
     <div
-      className="fixed inset-0 z-[60] cw-bg flex flex-col overflow-hidden"
+      className="fixed inset-0 z-[60] bg-[#F4F7FC] dark:bg-[#0B1221] flex flex-col overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Trang Game Center ChatWeb"
