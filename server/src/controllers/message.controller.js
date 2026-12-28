@@ -247,10 +247,13 @@ export const createMessage = async (req, res, next) => {
       });
     }
 
-    if ((type === 'image' || type === 'file') && (!Array.isArray(attachments) || attachments.length === 0)) {
+    if (
+      (type === 'image' || type === 'file' || type === 'audio') &&
+      (!Array.isArray(attachments) || attachments.length === 0)
+    ) {
       return res.status(400).json({
         success: false,
-        message: 'Tin nhắn loại hình ảnh hoặc tệp cần ít nhất một đường dẫn tệp đính kèm.',
+        message: 'Tin nhắn loại hình ảnh, tệp hoặc thoại cần ít nhất một tệp đính kèm.',
       });
     }
 

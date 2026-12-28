@@ -18,6 +18,12 @@ if (!fs.existsSync(FILE_UPLOAD_DIR)) {
   fs.mkdirSync(FILE_UPLOAD_DIR, { recursive: true });
 }
 
+// 3. Thư mục lưu trữ tin nhắn thoại (Voice Messages)
+const AUDIO_UPLOAD_DIR = path.resolve(env.UPLOAD_DIR, 'audio');
+if (!fs.existsSync(AUDIO_UPLOAD_DIR)) {
+  fs.mkdirSync(AUDIO_UPLOAD_DIR, { recursive: true });
+}
+
 /**
  * Kiểm tra chữ ký nhị phân thực tế (Magic Bytes) của tệp hình ảnh trên máy chủ
  * Không phụ thuộc hoàn toàn vào MIME type do trình duyệt gửi lên
@@ -77,6 +83,73 @@ export function detectImageSignature(filePath) {
       buf[11] === 0x50
     ) {
       return 'image/webp';
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Kiểm tra chữ ký nhị phân thực tế (Magic Bytes) của tệp âm thanh tin nhắn thoại
+ */
+export function detectAudioSignature(filePath) {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
+    fs.closeSync(fd);
+
+    if (bytesRead < 4) return null;
+
+    // WebM / Matroska (EBML): 1A 45 DF A3
+    if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+      return 'audio/webm';
+    }
+
+    // OGG: OggS (4F 67 67 53)
+    if (buf[0] === 0x4f && buf[1] === 0x67 && buf[2] === 0x67 && buf[3] === 0x53) {
+      return 'audio/ogg';
+    }
+
+    // MP4 / M4A: ....ftyp (offset 4..7 = 66 74 79 70)
+    if (
+      bytesRead >= 8 &&
+      buf[4] === 0x66 &&
+      buf[5] === 0x74 &&
+      buf[6] === 0x79 &&
+      buf[7] === 0x70
+    ) {
+      return 'audio/mp4';
+    }
+
+    // WAV: RIFF....WAVE
+    if (
+      bytesRead >= 12 &&
+      buf[0] === 0x52 &&
+      buf[1] === 0x49 &&
+      buf[2] === 0x46 &&
+      buf[3] === 0x46 &&
+      buf[8] === 0x57 &&
+      buf[9] === 0x41 &&
+      buf[10] === 0x56 &&
+      buf[11] === 0x45
+    ) {
+      return 'audio/wav';
+    }
+
+    // MP3: ID3 (49 44 33) hoặc MPEG frame sync (FF FB / FF F3 / FF F2)
+    if (
+      (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) ||
+      (buf[0] === 0xff && (buf[1] === 0xfb || buf[1] === 0xf3 || buf[1] === 0xf2))
+    ) {
+      return 'audio/mpeg';
+    }
+
+    // AAC ADTS: FF F1 hoặc FF F9
+    if (buf[0] === 0xff && (buf[1] === 0xf1 || buf[1] === 0xf9)) {
+      return 'audio/aac';
     }
 
     return null;
@@ -190,6 +263,58 @@ export const uploadFileMiddleware = multer({
   fileFilter: fileFilter,
   limits: {
     fileSize: 10 * 1024 * 1024, // Giới hạn 10MB cho tệp tài liệu (Đồng bộ Cloudinary Free)
+  },
+});
+
+// Cấu hình lưu trữ tin nhắn thoại (Voice Messages)
+const audioStorage = multer.diskStorage({
+  destination: function (req, file, cb) {
+    cb(null, AUDIO_UPLOAD_DIR);
+  },
+  filename: function (req, file, cb) {
+    const rawExt = path.extname(file.originalname || '').toLowerCase();
+    const allowedExts = ['.webm', '.mp4', '.m4a', '.ogg', '.mp3', '.wav', '.aac'];
+    const ext = allowedExts.includes(rawExt) ? rawExt : '.webm';
+    const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    cb(null, `voice_${uniqueSuffix}${ext}`);
+  },
+});
+
+const audioFileFilter = (req, file, cb) => {
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (BLOCKED_EXTENSIONS.includes(ext)) {
+    return cb(
+      new Error(`Định dạng tệp ${ext} không được phép tải lên vì lý do an toàn bảo mật.`),
+      false
+    );
+  }
+  const mime = (file.mimetype || '').toLowerCase();
+  const allowedMimes = [
+    'audio/webm',
+    'video/webm',
+    'audio/mp4',
+    'audio/x-m4a',
+    'audio/aac',
+    'audio/ogg',
+    'audio/mpeg',
+    'audio/wav',
+    'audio/x-wav',
+  ];
+  const baseMime = mime.split(';')[0].trim();
+  if (!allowedMimes.includes(baseMime)) {
+    return cb(
+      new Error('Định dạng âm thanh không được hỗ trợ (chấp nhận WEBM, MP4/M4A, OGG, MP3, WAV).'),
+      false
+    );
+  }
+  cb(null, true);
+};
+
+export const uploadAudioMiddleware = multer({
+  storage: audioStorage,
+  fileFilter: audioFileFilter,
+  limits: {
+    fileSize: 10 * 1024 * 1024, // Giới hạn 10MB cho tin nhắn thoại
   },
 });
 

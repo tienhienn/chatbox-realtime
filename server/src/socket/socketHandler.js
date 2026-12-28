@@ -815,8 +815,11 @@ export function setupSocketIO(io) {
           return socket.emit('message:error', err);
         }
 
-        if ((type === 'image' || type === 'file') && (!Array.isArray(attachments) || attachments.length === 0)) {
-          const err = { success: false, error: 'Tin nhắn hình ảnh hoặc tệp cần ít nhất một đường dẫn tệp' };
+        if (
+          (type === 'image' || type === 'file' || type === 'audio') &&
+          (!Array.isArray(attachments) || attachments.length === 0)
+        ) {
+          const err = { success: false, error: 'Tin nhắn hình ảnh, tệp hoặc thoại cần ít nhất một đường dẫn tệp' };
           if (typeof callback === 'function') callback(err);
           return socket.emit('message:error', err);
         }

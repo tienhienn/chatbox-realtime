@@ -102,6 +102,23 @@ export function getCachedSecureMedia(rawUrl, currentUserId) {
 }
 
 /**
+ * Nạp sẵn URL cục bộ (blob:) vào RAM cache ngay sau khi người gửi vừa upload thành công.
+ * Giúp phát lại tin nhắn thoại vừa gửi tức thì (0ms) không cần chờ tải ngược lại từ server.
+ */
+export function primeSecureMediaCache(rawUrl, localObjectUrl, currentUserId, name = 'audio') {
+  if (!rawUrl || !localObjectUrl) return;
+  const trimmed = String(rawUrl).trim();
+  if (!trimmed) return;
+  signedUrlMemoryCache.set(trimmed, {
+    url: localObjectUrl,
+    downloadUrl: localObjectUrl,
+    name,
+    expiresAt: Date.now() + 10 * 60 * 1000,
+    userId: currentUserId || null,
+  });
+}
+
+/**
  * Lấy Signed URL hợp lệ từ máy chủ có xác thực (Bearer header hoặc Cookie)
  * Trả về { url, downloadUrl, name } sẵn sàng để hiển thị hoặc tải xuống
  */
