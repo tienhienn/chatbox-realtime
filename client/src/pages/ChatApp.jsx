@@ -24,6 +24,7 @@ import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
 import ReactionDetailsModal from '../components/ReactionDetailsModal';
 import WallpaperPickerModal from '../components/WallpaperPickerModal';
+import QrScannerModal from '../components/QrScannerModal';
 import { resolveWallpaperConfig, getWallpaperThemeTokens } from '../utils/wallpapers';
 import CallOverlay, { getWebRTCIceServers } from '../components/CallOverlay';
 import GroupCallOverlay from '../components/GroupCallOverlay';
@@ -92,6 +93,7 @@ import {
   Volume2,
   VolumeX,
   Mic,
+  QrCode,
 } from 'lucide-react';
 
 const COMMON_EMOJIS = [
@@ -251,6 +253,7 @@ export default function ChatApp() {
 
   // Quản lý bạn bè & Tin nhắn chờ (Message Requests)
   const [showFriendsModal, setShowFriendsModal] = useState(false);
+  const [showQrScannerModal, setShowQrScannerModal] = useState(false);
   const [incomingFriendRequestsCount, setIncomingFriendRequestsCount] = useState(0);
   const [messageRequests, setMessageRequests] = useState([]);
   const [loadingMessageRequests, setLoadingMessageRequests] = useState(false);
@@ -4309,6 +4312,21 @@ export default function ChatApp() {
           >
             <Users className="w-5 h-5" />
           </button>
+
+          {/* Quét mã QR tham gia nhóm */}
+          <button
+            type="button"
+            onClick={() => setShowQrScannerModal(true)}
+            aria-label="Quét mã QR tham gia nhóm"
+            title="Quét mã QR vào nhóm"
+            className={`w-11 h-11 rounded-2xl flex items-center justify-center transition cursor-pointer ${
+              showQrScannerModal
+                ? 'cw-soft-blue cw-text-primary shadow-2xs font-semibold'
+                : 'cw-text-secondary hover:cw-text-main hover:bg-blue-500/10'
+            }`}
+          >
+            <QrCode className="w-5 h-5" />
+          </button>
         </div>
 
         {/* Nhóm dưới: Quản trị, Âm thanh, Giao diện Sáng/Tối, Hồ sơ, Trạng thái hệ thống, Đăng xuất */}
@@ -4413,17 +4431,29 @@ export default function ChatApp() {
             </div>
           </button>
 
-          {/* Chỉ giữ lại duy nhất nút Tạo nhóm mới bên cạnh tên người dùng */}
-          <button
-            type="button"
-            onClick={handleOpenNewGroupModal}
-            aria-label="Tạo nhóm trò chuyện mới"
-            title="Tạo nhóm mới"
-            className="px-3 py-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition shrink-0 shadow-2xs"
-          >
-            <Users className="w-4 h-4 shrink-0" />
-            <span>Tạo nhóm</span>
-          </button>
+          {/* Nút Quét mã QR & Tạo nhóm mới */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowQrScannerModal(true)}
+              aria-label="Quét mã QR tham gia nhóm"
+              title="Quét mã QR vào nhóm"
+              className="p-2 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-primary border cw-border transition shrink-0 cursor-pointer"
+            >
+              <QrCode className="w-4 h-4 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenNewGroupModal}
+              aria-label="Tạo nhóm trò chuyện mới"
+              title="Tạo nhóm mới"
+              className="px-3 py-2 rounded-xl cw-soft-blue cw-text-primary hover:bg-blue-600 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition shrink-0 shadow-2xs"
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span>Tạo nhóm</span>
+            </button>
+          </div>
         </div>
 
         {/* Thanh tìm kiếm cuộc trò chuyện */}
@@ -7349,6 +7379,26 @@ export default function ChatApp() {
           if (reactionDetailModal.messageId) {
             handleToggleReaction(reactionDetailModal.messageId, emoji);
           }
+        }}
+      />
+
+      {/* ============================================================== */}
+      {/* MODAL QUÉT MÃ QR THAM GIA NHÓM                                 */}
+      {/* ============================================================== */}
+      <QrScannerModal
+        isOpen={showQrScannerModal}
+        onClose={() => setShowQrScannerModal(false)}
+        showToast={showToast}
+        onJoinedGroup={(joinedConv) => {
+          if (!joinedConv?._id) return;
+          setConversations((prev) => {
+            const exists = prev.some((c) => c._id === joinedConv._id);
+            if (exists) {
+              return prev.map((c) => (c._id === joinedConv._id ? { ...c, ...joinedConv } : c));
+            }
+            return [joinedConv, ...prev];
+          });
+          selectConversation(joinedConv);
         }}
       />
 
