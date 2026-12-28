@@ -5,6 +5,7 @@ import {
   getRandomStarterWord,
   normalizeVietnamesePhrase,
   validateWordChainMove,
+  findValidNextWord,
 } from '../utils/wordChainDict.js';
 
 export const CARO_BOARD_SIZE = 15;
@@ -948,6 +949,18 @@ export function registerGameHandlers(io, socket, userId) {
       // Giới hạn lịch sử hiển thị 120 từ gần nhất trên RAM
       if (game.wordHistory.length > 120) {
         game.wordHistory = game.wordHistory.slice(-120);
+      }
+
+      // Kiểm tra "từ bí" (không còn từ nào hợp lệ trong từ điển để nối tiếp) -> người vừa đi thắng tuyệt đối
+      const nextRequiredSyl = validation.syllables?.[1];
+      if (nextRequiredSyl && !findValidNextWord(nextRequiredSyl, game.usedWords)) {
+        await finishGame(io, game, {
+          status: 'finished',
+          winnerId: player.userId,
+          winnerName: player.displayName,
+          endReason: `Không còn từ nào trong từ điển bắt đầu bằng "${nextRequiredSyl}" — ${player.displayName} thắng tuyệt đối!`,
+        });
+        return callback?.({ success: true, game: serializeGameState(game) });
       }
 
       advanceWordChainTurn(io, game);

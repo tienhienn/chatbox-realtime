@@ -1,12 +1,14 @@
 /**
- * Bộ từ khởi đầu và trình kiểm tra hợp lệ cho trò chơi Nối Từ Tiếng Việt (2 tiếng).
- * Thiết kế gọn nhẹ, không phụ thuộc thư viện nặng để tối ưu RAM trên Render Free.
+ * Từ điển Nối Từ Tiếng Việt (2 tiếng) sử dụng dữ liệu chuẩn @vntk/dictionary (~49.500 từ ghép 2 tiếng).
+ * - Tra cứu O(1) qua Set trên RAM (~5MB, rất nhẹ cho Render Free).
+ * - Chỉ chấp nhận từ thực sự có trong từ điển tiếng Việt.
+ * - Hỗ trợ chuẩn hóa dấu thanh kiểu cũ/mới (hòa/hoà, thủy/thuỷ, quý/quí...) để người chơi không bị từ chối oan.
  */
+import vntkDict from '@vntk/dictionary';
 
 export const VIETNAMESE_STARTER_WORDS = [
   'Học tập',
   'Sinh viên',
-  'Đà Nẵng',
   'Công nghệ',
   'Thành công',
   'Bình yên',
@@ -23,11 +25,9 @@ export const VIETNAMESE_STARTER_WORDS = [
   'Ánh sáng',
   'Ước mơ',
   'Khám phá',
-  'Việt Nam',
   'Tương lai',
   'Bầu trời',
   'Cà phê',
-  'Trà sữa',
   'Điện thoại',
   'Máy tính',
   'Lập trình',
@@ -49,8 +49,6 @@ export const VIETNAMESE_STARTER_WORDS = [
   'Đêm khuya',
   'Sáng sớm',
   'Bánh mì',
-  'Phở bò',
-  'Cơm tấm',
   'Hài hước',
   'Thông minh',
   'Chăm chỉ',
@@ -66,18 +64,41 @@ export const VIETNAMESE_STARTER_WORDS = [
   'Hội nghị',
 ];
 
-const VIETNAMESE_VOWEL_REGEX =
-  /[aàáảãạăằắẳẵặâầấẩẫậeèéẻẽẹêềếểễệiìíỉĩịoòóỏõọôồốổỗộơờớởỡợuùúủũụưừứửữựyỳýỷỹỵ]/i;
-
 const SYLLABLE_LETTERS_REGEX = /^[\p{L}]{1,10}$/u;
+
+// Quy đổi dấu thanh kiểu cũ <-> kiểu mới cho các vần phổ biến (oà/òa, uý/úy, uỷ/ủy...)
+const OLD_TO_NEW_TONE_MAP = [
+  ['oà', 'òa'],
+  ['oá', 'óa'],
+  ['oả', 'ỏa'],
+  ['oã', 'õa'],
+  ['oạ', 'ọa'],
+  ['oè', 'òe'],
+  ['oé', 'óe'],
+  ['oẻ', 'ỏe'],
+  ['oẽ', 'õe'],
+  ['oẹ', 'ọe'],
+  ['uỳ', 'ùy'],
+  ['uý', 'úy'],
+  ['uỷ', 'ủy'],
+  ['uỹ', 'ũy'],
+  ['uỵ', 'ụy'],
+];
 
 export function normalizeVietnamesePhrase(raw = '') {
   if (typeof raw !== 'string') return '';
-  return raw
+  let text = raw
     .normalize('NFC')
     .trim()
     .replace(/\s+/g, ' ')
     .toLowerCase();
+
+  for (const [oldForm, newForm] of OLD_TO_NEW_TONE_MAP) {
+    if (text.includes(oldForm)) {
+      text = text.replaceAll(oldForm, newForm);
+    }
+  }
+  return text;
 }
 
 export function splitSyllables(phrase = '') {
@@ -86,15 +107,76 @@ export function splitSyllables(phrase = '') {
   return norm.split(' ');
 }
 
+// Xây dựng bộ từ điển 2 tiếng tiếng Việt chuẩn (O(1) lookup) và chỉ mục theo tiếng đầu
+const TWO_SYLLABLE_DICT = new Set();
+const WORDS_BY_FIRST_SYLLABLE = new Map();
+
+function addWordToDict(rawWord) {
+  const norm = normalizeVietnamesePhrase(rawWord);
+  const parts = norm.split(' ');
+  if (parts.length !== 2) return;
+  if (!SYLLABLE_LETTERS_REGEX.test(parts[0]) || !SYLLABLE_LETTERS_REGEX.test(parts[1])) return;
+  if (!TWO_SYLLABLE_DICT.has(norm)) {
+    TWO_SYLLABLE_DICT.add(norm);
+    const first = parts[0];
+    if (!WORDS_BY_FIRST_SYLLABLE.has(first)) {
+      WORDS_BY_FIRST_SYLLABLE.set(first, []);
+    }
+    WORDS_BY_FIRST_SYLLABLE.get(first).push(norm);
+  }
+}
+
+// Nạp toàn bộ từ điển từ @vntk/dictionary (~49.500 từ 2 tiếng chuẩn)
+const rawEntries = Array.isArray(vntkDict?.lower_words) ? vntkDict.lower_words : [];
+for (const entry of rawEntries) {
+  addWordToDict(entry);
+}
+// Bổ sung các từ khởi đầu phổ thông (đảm bảo 100% từ khởi đầu có trong Set)
+for (const starter of VIETNAMESE_STARTER_WORDS) {
+  addWordToDict(starter);
+}
+
+export function getDictionarySize() {
+  return TWO_SYLLABLE_DICT.size;
+}
+
+export function isValidVietnameseWord(phrase = '') {
+  const norm = normalizeVietnamesePhrase(phrase);
+  return TWO_SYLLABLE_DICT.has(norm);
+}
+
+/**
+ * Tìm một từ 2 tiếng hợp lệ trong từ điển bắt đầu bằng `startSyllable` và chưa có trong `usedWordsSet`
+ */
+export function findValidNextWord(startSyllable, usedWordsSet = null) {
+  const key = normalizeVietnamesePhrase(startSyllable);
+  const candidates = WORDS_BY_FIRST_SYLLABLE.get(key);
+  if (!candidates || candidates.length === 0) return null;
+  for (const w of candidates) {
+    if (!usedWordsSet || !usedWordsSet.has(w)) {
+      return w;
+    }
+  }
+  return null;
+}
+
 export function getRandomStarterWord() {
-  const idx = Math.floor(Math.random() * VIETNAMESE_STARTER_WORDS.length);
-  return VIETNAMESE_STARTER_WORDS[idx];
+  // Ưu tiên chọn từ khởi đầu có nhiều từ nối tiếp được trong từ điển
+  const goodStarters = VIETNAMESE_STARTER_WORDS.filter((w) => {
+    const parts = splitSyllables(w);
+    const nextList = WORDS_BY_FIRST_SYLLABLE.get(parts[1]);
+    return nextList && nextList.length >= 3;
+  });
+  const pool = goodStarters.length > 0 ? goodStarters : VIETNAMESE_STARTER_WORDS;
+  const idx = Math.floor(Math.random() * pool.length);
+  return pool[idx];
 }
 
 /**
  * Kiểm tra từ nối có hợp lệ không:
- * - Gồm đúng 2 tiếng tiếng Việt (chỉ chứa chữ cái, mỗi tiếng có nguyên âm hợp lệ)
+ * - Gồm đúng 2 tiếng tiếng Việt (chỉ chứa chữ cái)
  * - Tiếng đầu trùng khớp tiếng cuối của từ trước (không phân biệt hoa/thường)
+ * - Phải có trong từ điển tiếng Việt chuẩn (@vntk/dictionary)
  * - Không trùng với từ đã dùng trong ván
  */
 export function validateWordChainMove(rawInput, previousWord, usedWordsSet) {
@@ -110,13 +192,10 @@ export function validateWordChainMove(rawInput, previousWord, usedWordsSet) {
 
   for (const syl of syllables) {
     if (!SYLLABLE_LETTERS_REGEX.test(syl)) {
-      return { valid: false, reason: 'Từ nối chỉ được chứa chữ cái tiếng Việt, không chứa số hoặc ký tự đặc biệt.' };
-    }
-    if (!VIETNAMESE_VOWEL_REGEX.test(syl)) {
-      return { valid: false, reason: `"${syl}" không phải là tiếng tiếng Việt hợp lệ.` };
-    }
-    if (/^(.)\1{2,}$/u.test(syl)) {
-      return { valid: false, reason: `"${syl}" không phải là tiếng tiếng Việt hợp lệ.` };
+      return {
+        valid: false,
+        reason: 'Từ nối chỉ được chứa chữ cái tiếng Việt, không chứa số hoặc ký tự đặc biệt.',
+      };
     }
   }
 
@@ -126,6 +205,13 @@ export function validateWordChainMove(rawInput, previousWord, usedWordsSet) {
     return {
       valid: false,
       reason: `Từ mới phải bắt đầu bằng tiếng "${requiredStart}".`,
+    };
+  }
+
+  if (!TWO_SYLLABLE_DICT.has(normalized)) {
+    return {
+      valid: false,
+      reason: `Từ "${normalized}" không có trong từ điển tiếng Việt.`,
     };
   }
 

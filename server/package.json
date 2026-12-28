@@ -26,6 +26,7 @@
     "test:secure-media": "node test/secure-cloudinary-media.test.js"
   },
   "dependencies": {
+    "@vntk/dictionary": "^1.0.0",
     "bcryptjs": "^3.0.2",
     "cloudinary": "^2.11.0",
     "cookie-parser": "^1.4.7",
