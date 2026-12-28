@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket } from '../services/socket';
+import { getGameMeta } from '../utils/gameMeta';
 
 /**
- * Hook quản lý Mini-Game trong khung chat (Cờ Caro 15x15 & Nối Từ Tiếng Việt)
+ * Hook quản lý Game Center trong khung chat (8 mini-games).
  * Hoàn toàn tách biệt khỏi logic nhắn tin & WebRTC call.
  */
 export function useChatGame({ activeConversationId, currentUserId, showToast }) {
@@ -68,7 +69,7 @@ export function useChatGame({ activeConversationId, currentUserId, showToast }) 
             game.currentTurnUserId === myId &&
             prevTurn !== myId
           ) {
-            const label = game.gameType === 'caro' ? 'Cờ Caro' : 'Nối Từ';
+            const label = getGameMeta(game.gameType).shortTitle;
             showToast?.(`Đến lượt bạn trong ván ${label}!`, 'info');
           }
           return game;
@@ -93,10 +94,10 @@ export function useChatGame({ activeConversationId, currentUserId, showToast }) 
   }, [myId, showToast, upsertGameInConvMap]);
 
   const createGame = useCallback(
-    (conversationId, gameType) => {
+    (conversationId, gameType, options = {}) => {
       if (!conversationId) return;
       setGameActionError('');
-      socket.emit('game:create', { conversationId, gameType }, (res) => {
+      socket.emit('game:create', { conversationId, gameType, options }, (res) => {
         if (res?.success && res.game) {
           upsertGameInConvMap(conversationId, res.game);
           setOpenGame(res.game);
@@ -134,20 +135,17 @@ export function useChatGame({ activeConversationId, currentUserId, showToast }) 
     [showToast, upsertGameInConvMap]
   );
 
-  const startGame = useCallback(
-    (gameId) => {
-      if (!gameId) return;
-      setGameActionError('');
-      socket.emit('game:start', { gameId }, (res) => {
-        if (res?.success && res.game) {
-          setOpenGame(res.game);
-        } else if (res?.error) {
-          setGameActionError(res.error);
-        }
-      });
-    },
-    []
-  );
+  const startGame = useCallback((gameId) => {
+    if (!gameId) return;
+    setGameActionError('');
+    socket.emit('game:start', { gameId }, (res) => {
+      if (res?.success && res.game) {
+        setOpenGame(res.game);
+      } else if (res?.error) {
+        setGameActionError(res.error);
+      }
+    });
+  }, []);
 
   const sendCaroMove = useCallback((gameId, row, col) => {
     if (!gameId) return;
@@ -174,6 +172,74 @@ export function useChatGame({ activeConversationId, currentUserId, showToast }) 
     });
   }, []);
 
+  const sendDrawGuess = useCallback((gameId, guess) => {
+    return new Promise((resolve) => {
+      if (!gameId) return resolve(false);
+      setGameActionError('');
+      socket.emit('game:move', { gameId, guess }, (res) => {
+        if (res?.success) {
+          resolve(true);
+        } else {
+          setGameActionError(res?.error || 'Không thể gửi đáp án.');
+          resolve(false);
+        }
+      });
+    });
+  }, []);
+
+  const sendBullsGuess = useCallback((gameId, guess) => {
+    return new Promise((resolve) => {
+      if (!gameId) return resolve(false);
+      setGameActionError('');
+      socket.emit('game:move', { gameId, guess }, (res) => {
+        if (res?.success) {
+          resolve(true);
+        } else {
+          setGameActionError(res?.error || 'Dãy số không hợp lệ.');
+          resolve(false);
+        }
+      });
+    });
+  }, []);
+
+  const sendChessMove = useCallback((gameId, { from, to, promotion = 'q' }) => {
+    return new Promise((resolve) => {
+      if (!gameId) return resolve(false);
+      setGameActionError('');
+      socket.emit('game:move', { gameId, from, to, promotion }, (res) => {
+        if (res?.success) {
+          resolve(true);
+        } else {
+          setGameActionError(res?.error || 'Nước đi không hợp lệ.');
+          resolve(false);
+        }
+      });
+    });
+  }, []);
+
+  const sendGameAction = useCallback((gameId, actionPayload) => {
+    return new Promise((resolve) => {
+      if (!gameId) return resolve({ success: false });
+      setGameActionError('');
+      socket.emit('game:action', { gameId, ...actionPayload }, (res) => {
+        if (!res?.success && res?.error) {
+          setGameActionError(res.error);
+        }
+        resolve(res || { success: false });
+      });
+    });
+  }, []);
+
+  const sendDrawStroke = useCallback((gameId, stroke) => {
+    if (!gameId || !stroke) return;
+    socket.emit('game:draw-stroke', { gameId, stroke });
+  }, []);
+
+  const clearDrawCanvas = useCallback((gameId) => {
+    if (!gameId) return;
+    socket.emit('game:draw-clear', { gameId });
+  }, []);
+
   const surrenderGame = useCallback(
     (gameId) => {
       if (!gameId) return;
@@ -189,7 +255,6 @@ export function useChatGame({ activeConversationId, currentUserId, showToast }) 
   const closeGameModal = useCallback(() => {
     const current = openGame;
     if (current && current.status === 'waiting') {
-      // Nếu là khách chưa tham gia hoặc rời phòng chờ thì chỉ ẩn modal
       setIsMinimized(true);
       return;
     }
@@ -198,7 +263,6 @@ export function useChatGame({ activeConversationId, currentUserId, showToast }) 
         (p) => String(p.userId) === myId && !p.eliminated
       );
       if (isPlayer) {
-        // Khi đang chơi, bấm đóng sẽ thu nhỏ để không vô tình thua oan
         setIsMinimized(true);
         return;
       }
@@ -229,6 +293,12 @@ export function useChatGame({ activeConversationId, currentUserId, showToast }) 
     startGame,
     sendCaroMove,
     sendWordMove,
+    sendDrawGuess,
+    sendBullsGuess,
+    sendChessMove,
+    sendGameAction,
+    sendDrawStroke,
+    clearDrawCanvas,
     surrenderGame,
     closeGameModal,
     forceDismissGame,
