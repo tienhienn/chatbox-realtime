@@ -368,6 +368,53 @@ async function run() {
   );
   assert(cancelRes.status === 200, 'Người mời hủy lời mời nhóm pending thành công');
 
+  // 10b. Đồng bộ tạo nhóm mới: bạn bè vào thẳng, người chưa kết bạn gửi GroupInvitation chờ duyệt
+  const syncCreateRes = await request(
+    'POST',
+    '/api/conversations/group',
+    {
+      name: `Sync Invite Group ${stamp}`,
+      memberIds: [member._id, outsider._id],
+    },
+    adminToken
+  );
+  assert(syncCreateRes.status === 201, 'Tạo nhóm mới gồm bạn bè + người lạ thành công (201)');
+  const syncGroupId = syncCreateRes.data.conversation._id;
+  const syncMemberIds = (syncCreateRes.data.conversation.members || []).map((m) =>
+    String(m._id || m)
+  );
+  assert(
+    syncMemberIds.includes(String(member._id)),
+    'Khi tạo nhóm mới: bạn bè (member) được thêm thẳng vào members'
+  );
+  assert(
+    !syncMemberIds.includes(String(outsider._id)),
+    'Khi tạo nhóm mới: người chưa kết bạn (outsider) KHÔNG bị ép vào members'
+  );
+  assert(
+    (syncCreateRes.data.invitedUserIds || []).includes(String(outsider._id)),
+    'Response tạo nhóm mới trả về invitedUserIds chứa outsider'
+  );
+  const syncPendingInv = await GroupInvitation.findOne({
+    conversationId: syncGroupId,
+    inviteeId: outsider._id,
+    status: 'pending',
+  });
+  assert(
+    Boolean(syncPendingInv),
+    'Tạo nhóm mới với người chưa kết bạn sinh bản ghi GroupInvitation pending'
+  );
+  const outsiderReadSyncGroup = await request(
+    'GET',
+    `/api/conversations/${syncGroupId}/messages`,
+    null,
+    outsiderToken
+  );
+  assert(
+    outsiderReadSyncGroup.status === 403,
+    'Người chưa chấp nhận lời mời khi tạo nhóm mới không đọc được tin nhắn nhóm (403)'
+  );
+
   // 11. Kiểm tra tĩnh Modal Tạo nhóm trong ChatApp.jsx
   const chatAppPath = path.resolve(__dirname, '../../client/src/pages/ChatApp.jsx');
   const chatAppSrc = fs.readFileSync(chatAppPath, 'utf8');
@@ -390,8 +437,8 @@ async function run() {
   );
 
   console.log('\n🎉 TẤT CẢ KIỂM THỬ GROUP INVITATIONS & MODAL ĐÃ PASS!');
-  await GroupInvitation.deleteMany({ conversationId: groupId });
-  await Conversation.deleteOne({ _id: groupId });
+  await GroupInvitation.deleteMany({ conversationId: { $in: [groupId, syncGroupId] } });
+  await Conversation.deleteMany({ _id: { $in: [groupId, syncGroupId] } });
   await Friendship.deleteMany({
     users: { $in: [admin._id, member._id, friendOfMember._id] },
   });

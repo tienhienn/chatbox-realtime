@@ -19,6 +19,7 @@ import {
   clearSecureMediaCache,
   primeSecureMediaCache,
 } from '../services/mediaService';
+import { compressImageForChat } from '../utils/imageCompress';
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
 import ReactionDetailsModal from '../components/ReactionDetailsModal';
@@ -341,12 +342,14 @@ export default function ChatApp() {
     const hasUnsavedDraft = Boolean(groupName.trim() || selectedMembers.length > 0);
     if (hasUnsavedDraft) {
       setConfirmDialog({
-        isOpen: true,
+        open: true,
         title: 'Hủy tạo nhóm mới?',
-        message: 'Bạn đã nhập thông tin nhóm. Đóng hộp thoại sẽ xóa các thay đổi chưa lưu.',
-        confirmLabel: 'Bỏ thay đổi',
+        description: 'Bạn đã nhập thông tin nhóm. Đóng hộp thoại sẽ xóa các thay đổi chưa lưu.',
+        confirmText: 'Bỏ thay đổi',
+        cancelText: 'Tiếp tục nhập',
         variant: 'danger',
         onConfirm: () => {
+          setConfirmDialog((prev) => ({ ...prev, open: false }));
           setGroupName('');
           setSelectedMembers([]);
           forceCloseNewGroupModal();
@@ -3219,8 +3222,9 @@ export default function ChatApp() {
 
       if (socket.connected) {
         socket.emit('message:send', payload, (ack) => {
-          if (ack?.success && ack.message) {
-            markVoiceSuccess(ack.message);
+          const savedMsg = ack?.data || ack?.message;
+          if (ack?.success && savedMsg) {
+            markVoiceSuccess(savedMsg);
           } else {
             markVoiceFail(ack?.error);
           }
@@ -3233,8 +3237,9 @@ export default function ChatApp() {
           replyTo: replyingTo?._id || null,
           clientTempId,
         });
-        if (res?.success && res.message) {
-          markVoiceSuccess(res.message);
+        const savedMsg = res?.data || res?.message;
+        if (res?.success && savedMsg) {
+          markVoiceSuccess(savedMsg);
         } else {
           markVoiceFail(res?.message);
         }
@@ -3439,10 +3444,23 @@ export default function ChatApp() {
       setUploadingAttachment(true);
       setUploadProgress(0);
       try {
-        const uploadRes = await chatService.uploadImage(selectedImageFile, (pct) =>
+        const fileToUpload = await compressImageForChat(selectedImageFile);
+        const uploadRes = await chatService.uploadImage(fileToUpload, (pct) =>
           setUploadProgress(pct)
         );
         if (uploadRes.success && uploadRes.data) {
+          if (uploadRes.data.url && typeof URL !== 'undefined') {
+            try {
+              primeSecureMediaCache(
+                uploadRes.data.url,
+                URL.createObjectURL(fileToUpload),
+                user?._id,
+                uploadRes.data.name
+              );
+            } catch {
+              // ignore
+            }
+          }
           messageType = 'image';
           attachments = [
             {
@@ -6795,16 +6813,24 @@ export default function ChatApp() {
                                 onClick={async () => {
                                   setSendingSuggestionId(u._id);
                                   try {
-                                    await friendService.sendRequest(u._id);
-                                    setFriendSuggestions((prev) =>
-                                      prev.map((item) =>
-                                        item._id === u._id
-                                          ? { ...item, friendshipStatus: 'outgoing_pending' }
-                                          : item
-                                      )
-                                    );
+                                    const res = await friendService.sendFriendRequest(u._id);
+                                    if (res?.autoAccepted) {
+                                      setFriendSuggestions((prev) =>
+                                        prev.filter((item) => item._id !== u._id)
+                                      );
+                                      fetchConversations();
+                                    } else {
+                                      setFriendSuggestions((prev) =>
+                                        prev.map((item) =>
+                                          item._id === u._id
+                                            ? { ...item, friendshipStatus: 'outgoing_pending' }
+                                            : item
+                                        )
+                                      );
+                                    }
                                     showToast(
-                                      `Đã gửi lời mời kết bạn tới ${u.displayName || u.username}.`,
+                                      res?.message ||
+                                        `Đã gửi lời mời kết bạn tới ${u.displayName || u.username}.`,
                                       'success'
                                     );
                                   } catch (err) {
@@ -7021,7 +7047,9 @@ export default function ChatApp() {
                     selectConversation(data.conversation);
                     forceCloseNewGroupModal();
                     showToast(
-                      `Đã tạo nhóm "${data.conversation.name}" thành công.`,
+                      data.invitedUserIds?.length > 0 && data.message
+                        ? data.message
+                        : `Đã tạo nhóm "${data.conversation.name}" thành công.`,
                       'success'
                     );
                   }

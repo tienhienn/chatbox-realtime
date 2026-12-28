@@ -206,29 +206,85 @@ export const createGroupConversation = async (req, res, next) => {
     }
 
     // Lọc trùng và kiểm tra ID hợp lệ
-    const validMemberIds = [...new Set(memberIds.filter(isValidObjectId).map((id) => id.toString()))];
     const currentUserIdStr = req.user._id.toString();
+    const candidateIds = [
+      ...new Set(memberIds.filter(isValidObjectId).map((id) => id.toString())),
+    ].filter((id) => id !== currentUserIdStr);
 
-    // Thêm người tạo vào danh sách thành viên nếu chưa có
-    if (!validMemberIds.includes(currentUserIdStr)) {
-      validMemberIds.push(currentUserIdStr);
-    }
-
-    if (validMemberIds.length < 2) {
+    if (candidateIds.length < 1) {
       return res.status(400).json({
         success: false,
         message: 'Cuộc trò chuyện nhóm cần ít nhất 2 thành viên.',
       });
     }
 
-    // Kiểm tra tất cả user có tồn tại
-    const existingCount = await User.countDocuments({ _id: { $in: validMemberIds } });
-    if (existingCount !== validMemberIds.length) {
+    // Kiểm tra tất cả user được chọn có tồn tại
+    const targetUsers = await User.find({ _id: { $in: candidateIds } })
+      .select('_id accountStatus')
+      .lean();
+    if (targetUsers.length !== candidateIds.length) {
       return res.status(400).json({
         success: false,
         message: 'Một hoặc nhiều thành viên được chỉ định không tồn tại.',
       });
     }
+    const targetUserMap = new Map(targetUsers.map((u) => [u._id.toString(), u]));
+
+    const directAddIds = [];
+    const pendingInviteIds = [];
+    const skippedReasons = [];
+
+    const now = new Date();
+    const inviteExpiry = new Date(now.getTime() + 7 * 24 * 3600 * 1000); // 7 ngày
+
+    const pendingOutgoingCount = await GroupInvitation.countDocuments({
+      inviterId: req.user._id,
+      status: 'pending',
+      expiresAt: { $gt: now },
+    });
+
+    for (const targetId of candidateIds) {
+      const targetUser = targetUserMap.get(targetId);
+      if (!targetUser || targetUser.accountStatus === 'suspended') {
+        skippedReasons.push({ userId: targetId, reason: 'Tài khoản không khả dụng.' });
+        continue;
+      }
+
+      const blockInfo = await checkBlockBetweenUsers(currentUserIdStr, targetId);
+      if (blockInfo.isBlocked) {
+        skippedReasons.push({
+          userId: targetId,
+          reason: 'Không thể mời người dùng do cài đặt chặn giữa hai bên.',
+        });
+        continue;
+      }
+
+      // Đồng bộ với addMembers: Bạn bè vào thẳng nhóm; chưa kết bạn phải gửi lời mời chờ chấp nhận
+      const friends = await areFriends(currentUserIdStr, targetId);
+      if (friends) {
+        directAddIds.push(targetId);
+      } else {
+        if (pendingOutgoingCount + pendingInviteIds.length >= 20) {
+          skippedReasons.push({
+            userId: targetId,
+            reason: 'Bạn đã đạt giới hạn 20 lời mời nhóm đang chờ xử lý.',
+          });
+          continue;
+        }
+        pendingInviteIds.push(targetId);
+      }
+    }
+
+    if (directAddIds.length === 0 && pendingInviteIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message:
+          skippedReasons[0]?.reason || 'Không thể thêm hoặc mời thành viên đã chọn vào nhóm.',
+        skippedReasons,
+      });
+    }
+
+    const initialMembers = [currentUserIdStr, ...directAddIds];
 
     let conversation = await Conversation.create({
       type: 'group',
@@ -236,11 +292,41 @@ export const createGroupConversation = async (req, res, next) => {
       avatarUrl:
         avatarUrl ||
         `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(name.trim())}`,
-      members: validMemberIds,
+      members: initialMembers,
       admins: [req.user._id],
       createdBy: req.user._id,
       ...(normalizedRequestId ? { clientRequestId: normalizedRequestId } : {}),
     });
+
+    const createdInvitations = [];
+    const invitedIds = [];
+    for (const targetId of pendingInviteIds) {
+      try {
+        const inv = await GroupInvitation.create({
+          conversationId: conversation._id,
+          inviterId: req.user._id,
+          inviteeId: targetId,
+          status: 'pending',
+          expiresAt: inviteExpiry,
+        });
+        createdInvitations.push(inv);
+        invitedIds.push(targetId);
+      } catch (dupErr) {
+        if (dupErr?.code === 11000) {
+          const existingInv = await GroupInvitation.findOne({
+            conversationId: conversation._id,
+            inviteeId: targetId,
+            status: 'pending',
+          });
+          if (existingInv) {
+            createdInvitations.push(existingInv);
+            invitedIds.push(targetId);
+          }
+        } else {
+          throw dupErr;
+        }
+      }
+    }
 
     conversation = await Conversation.findById(conversation._id)
       .populate('members', 'username displayName avatarUrl lastSeen bio')
@@ -250,17 +336,56 @@ export const createGroupConversation = async (req, res, next) => {
     convObj.isMuted = false;
     convObj.unreadCount = 0;
 
-    // Gửi thông báo real-time tới tất cả thành viên trong nhóm mới
+    // Gửi thông báo real-time: thành viên chính thức nhận conversation:new; người chưa kết bạn nhận lời mời
     const io = req.app.get('io');
     if (io) {
-      validMemberIds.forEach((mId) => {
+      initialMembers.forEach((mId) => {
         io.to(`user:${mId}`).emit('conversation:new', convObj);
       });
+
+      for (const inv of createdInvitations) {
+        const invPayload = {
+          _id: inv._id,
+          conversationId: conversation._id.toString(),
+          group: {
+            _id: conversation._id,
+            name: conversation.name,
+            avatarUrl: conversation.avatarUrl,
+            membersCount: (conversation.members || []).length,
+          },
+          inviter: {
+            _id: req.user._id,
+            username: req.user.username,
+            displayName: req.user.displayName,
+            avatarUrl: req.user.avatarUrl,
+          },
+          status: inv.status,
+          expiresAt: inv.expiresAt,
+          createdAt: inv.createdAt,
+        };
+        io.to(`user:${inv.inviteeId.toString()}`).emit('group:invitation-received', {
+          invitation: invPayload,
+        });
+      }
+    }
+
+    let responseMessage = 'Tạo nhóm trò chuyện thành công';
+    if (invitedIds.length > 0) {
+      const summaryParts = [];
+      if (directAddIds.length > 0) {
+        summaryParts.push(`đã thêm ${directAddIds.length} bạn bè`);
+      }
+      summaryParts.push(`đã gửi ${invitedIds.length} lời mời chờ xác nhận`);
+      responseMessage = `Đã tạo nhóm "${convObj.name}" (${summaryParts.join(', ')}).`;
     }
 
     res.status(201).json({
       success: true,
-      message: 'Tạo nhóm trò chuyện thành công',
+      message: responseMessage,
+      addedMemberIds: directAddIds,
+      invitedUserIds: invitedIds,
+      invitations: createdInvitations,
+      skippedReasons,
       conversation: convObj,
     });
   } catch (error) {

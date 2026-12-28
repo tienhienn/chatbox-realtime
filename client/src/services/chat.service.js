@@ -85,7 +85,8 @@ export const chatService = {
   async uploadImage(file, onProgress, type = 'attachment') {
     const formData = new FormData();
     formData.append('image', file);
-    const query = type === 'avatar' ? '?type=avatar' : '';
+    const query =
+      type === 'avatar' || type === 'wallpaper' ? `?type=${encodeURIComponent(type)}` : '';
     const res = await api.post(`/upload/image${query}`, formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
