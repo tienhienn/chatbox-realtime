@@ -14,7 +14,12 @@ const { User } = await import('../src/models/User.js');
 const { Conversation } = await import('../src/models/Conversation.js');
 const { Message } = await import('../src/models/Message.js');
 const { signToken } = await import('../src/utils/token.js');
-const { splitSyllables } = await import('../src/utils/wordChainDict.js');
+const {
+  splitSyllables,
+  getDictionarySize,
+  findValidNextWord,
+  normalizeVietnamesePhrase,
+} = await import('../src/utils/wordChainDict.js');
 
 function connectSocket(baseUrl, token) {
   return new Promise((resolve, reject) => {
@@ -161,6 +166,7 @@ async function run() {
     const starterWord = startWord.game.currentWord;
     const starterSyllables = splitSyllables(starterWord);
     assert.equal(starterSyllables.length, 2, '2c. Từ khởi đầu gồm đúng 2 tiếng');
+    assert.ok(getDictionarySize() > 40000, '2c2. Nạp thành công > 40.000 từ ghép 2 tiếng tiếng Việt');
     const lastSyl = starterSyllables[1];
 
     // Chặn từ không khớp tiếng cuối
@@ -170,12 +176,27 @@ async function run() {
     assert.equal(wrongWord.success, false);
     assert.equal(wrongWord.code, 'INVALID_WORD', '2d. Chặn từ không khớp tiếng cuối');
 
-    // Nối từ hợp lệ: "<lastSyl> mới"
-    const validWord1 = `${lastSyl} mới`;
+    // Chặn từ ghép bịa không có trong từ điển tiếng Việt (dù đúng tiếng đầu)
+    const fakeDictWord = await new Promise((r) =>
+      sA.emit('game:move', { gameId: wordGameId, word: `${lastSyl} bôbô` }, r)
+    );
+    assert.equal(fakeDictWord.success, false);
+    assert.equal(fakeDictWord.code, 'INVALID_WORD', '2d2. Chặn từ bịa không có trong từ điển tiếng Việt');
+    assert.ok(
+      fakeDictWord.error?.includes('không có trong từ điển'),
+      '2d3. Thông báo rõ từ không có trong từ điển tiếng Việt'
+    );
+
+    // Nối từ thật có trong từ điển tiếng Việt
+    const validWord1 = findValidNextWord(
+      lastSyl,
+      new Set([normalizeVietnamesePhrase(starterWord)])
+    );
+    assert.ok(validWord1, '2e0. Tìm được từ thật có trong từ điển nối tiếp từ khởi đầu');
     const okWord = await new Promise((r) =>
       sA.emit('game:move', { gameId: wordGameId, word: validWord1 }, r)
     );
-    assert.equal(okWord.success, true, '2e. A nối từ hợp lệ thành công');
+    assert.equal(okWord.success, true, '2e. A nối từ hợp lệ trong từ điển thành công');
     assert.equal(okWord.game.currentTurnUserId, userB._id.toString(), '2f. Đổi lượt sang B');
 
     // B thử nối lại từ khởi đầu hoặc từ trùng -> bị chặn
