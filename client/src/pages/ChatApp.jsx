@@ -6377,16 +6377,6 @@ export default function ChatApp() {
                       >
                         <Gamepad2 className="w-5 h-5" />
                       </button>
-
-                      {showGameMenu && (
-                        <GameCenterMenu
-                          onClose={() => setShowGameMenu(false)}
-                          onSelectGame={(gameType, options) => {
-                            setShowGameMenu(false);
-                            createGame(activeConversation._id, gameType, options);
-                          }}
-                        />
-                      )}
                     </div>
                   </div>
 
@@ -7501,6 +7491,20 @@ export default function ChatApp() {
           }
         }}
       />
+
+      {/* ============================================================== */}
+      {/* TRANG GAME CENTER FULL-SCREEN (8 MINI-GAMES CÓ HÌNH MINH HỌA)  */}
+      {/* ============================================================== */}
+      {showGameMenu && activeConversation && (
+        <GameCenterMenu
+          conversationName={getConversationDisplay(activeConversation)?.name || ''}
+          onClose={() => setShowGameMenu(false)}
+          onSelectGame={(gameType, options) => {
+            setShowGameMenu(false);
+            createGame(activeConversation._id, gameType, options);
+          }}
+        />
+      )}
 
       {/* ============================================================== */}
       {/* MODAL MINI-GAME TRONG KHUNG CHAT (CỜ CARO & NỐI TỪ)            */}
