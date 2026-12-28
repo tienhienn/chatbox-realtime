@@ -11,7 +11,14 @@ import ThemeSwitcher from '../components/ThemeSwitcher';
 import ChatWebLogo from '../components/ChatWebLogo';
 import ConfirmDialog from '../components/ConfirmDialog';
 import SecureImage from '../components/SecureImage';
-import { triggerSecureDownload, invalidateSecureMedia, clearSecureMediaCache } from '../services/mediaService';
+import SecureAudioPlayer, { stopAllVoiceMessages } from '../components/SecureAudioPlayer';
+import VoiceRecorderBar from '../components/VoiceRecorderBar';
+import {
+  triggerSecureDownload,
+  invalidateSecureMedia,
+  clearSecureMediaCache,
+  primeSecureMediaCache,
+} from '../services/mediaService';
 import GroupDetailsSidebar from '../components/GroupDetailsSidebar';
 import FriendsModal from '../components/FriendsModal';
 import ReactionDetailsModal from '../components/ReactionDetailsModal';
@@ -83,6 +90,7 @@ import {
   Clock,
   Volume2,
   VolumeX,
+  Mic,
 } from 'lucide-react';
 
 const COMMON_EMOJIS = [
@@ -189,6 +197,7 @@ export default function ChatApp() {
   const [selectedDocFile, setSelectedDocFile] = useState(null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
 
   // Popover, Lightbox & Hộp thoại xác nhận
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -3081,6 +3090,169 @@ export default function ChatApp() {
     [imagePreviewUrl, showToast]
   );
 
+  // Dừng ghi âm / phát tin nhắn thoại khi chuyển cuộc trò chuyện hoặc có cuộc gọi
+  useEffect(() => {
+    setIsRecordingVoice(false);
+    stopAllVoiceMessages();
+  }, [activeConversation?._id]);
+
+  useEffect(() => {
+    if (callState || groupCallState) {
+      setIsRecordingVoice(false);
+      stopAllVoiceMessages();
+    }
+  }, [callState, groupCallState]);
+
+  const handleSendVoiceMessage = async ({ file, durationSeconds, waveform }) => {
+    if (!activeConversation || !file || sending) return false;
+    setSending(true);
+    setUploadingAttachment(true);
+    setUploadProgress(0);
+    try {
+      const uploadRes = await chatService.uploadAudio(file, (pct) => setUploadProgress(pct));
+      if (!uploadRes?.success || !uploadRes.data?.url) {
+        throw new Error(uploadRes?.message || 'Không thể tải tin nhắn thoại lên máy chủ.');
+      }
+
+      if (typeof URL !== 'undefined') {
+        try {
+          primeSecureMediaCache(
+            uploadRes.data.url,
+            URL.createObjectURL(file),
+            user?._id,
+            uploadRes.data.name || file.name
+          );
+        } catch {
+          // ignore
+        }
+      }
+
+      const attachments = [
+        {
+          url: uploadRes.data.url,
+          name: uploadRes.data.name || file.name,
+          size: uploadRes.data.size || file.size,
+          mimeType: uploadRes.data.mimeType || file.type,
+          storage: uploadRes.data.storage || 'cloudinary',
+          publicId: uploadRes.data.publicId || null,
+          resourceType: uploadRes.data.resourceType || 'video',
+          deliveryType: uploadRes.data.deliveryType || 'authenticated',
+          durationSeconds,
+          waveform,
+        },
+      ];
+
+      const clientTempId = `client_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      const optimisticMessage = {
+        _id: clientTempId,
+        clientTempId,
+        conversationId: activeConversation._id,
+        senderId: {
+          _id: user._id,
+          username: user.username,
+          displayName: user.displayName,
+          avatarUrl: user.avatarUrl,
+        },
+        content: '',
+        type: 'audio',
+        attachments,
+        replyTo: replyingTo || null,
+        reactions: [],
+        createdAt: new Date().toISOString(),
+        status: 'sending',
+        readBy: [{ userId: user._id, readAt: new Date().toISOString() }],
+      };
+
+      setMessages((prev) => [...prev, optimisticMessage]);
+      setConversations((prev) => {
+        const found = prev.find((c) => c._id === activeConversation._id);
+        if (!found) return prev;
+        const updated = {
+          ...found,
+          lastMessageId: optimisticMessage,
+          lastMessageAt: optimisticMessage.createdAt,
+        };
+        return [updated, ...prev.filter((c) => c._id !== activeConversation._id)];
+      });
+      setIsRecordingVoice(false);
+      setReplyingTo(null);
+      setShowEmojiPicker(false);
+      setTimeout(() => scrollToBottom(true), 30);
+
+      const payload = {
+        conversationId: activeConversation._id,
+        content: '',
+        type: 'audio',
+        attachments,
+        replyTo: replyingTo?._id || null,
+        clientTempId,
+      };
+
+      const markVoiceSuccess = (serverMessage) => {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.clientTempId === clientTempId ? { ...serverMessage, status: 'sent' } : m
+          )
+        );
+        setConversations((prev) => {
+          const found = prev.find((c) => c._id === activeConversation._id);
+          if (!found) return prev;
+          const updated = {
+            ...found,
+            lastMessageId: serverMessage,
+            lastMessageAt: serverMessage.createdAt,
+          };
+          return [updated, ...prev.filter((c) => c._id !== activeConversation._id)];
+        });
+        setSending(false);
+      };
+
+      const markVoiceFail = (errMsg) => {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.clientTempId === clientTempId ? { ...m, status: 'failed' } : m
+          )
+        );
+        showToast(errMsg || 'Gửi tin nhắn thoại thất bại.', 'error');
+        setSending(false);
+      };
+
+      if (socket.connected) {
+        socket.emit('message:send', payload, (ack) => {
+          if (ack?.success && ack.message) {
+            markVoiceSuccess(ack.message);
+          } else {
+            markVoiceFail(ack?.error);
+          }
+        });
+      } else {
+        const res = await chatService.sendMessage(activeConversation._id, {
+          content: '',
+          type: 'audio',
+          attachments,
+          replyTo: replyingTo?._id || null,
+          clientTempId,
+        });
+        if (res?.success && res.message) {
+          markVoiceSuccess(res.message);
+        } else {
+          markVoiceFail(res?.message);
+        }
+      }
+      return true;
+    } catch (err) {
+      showToast(
+        err?.response?.data?.message || err?.message || 'Không thể gửi tin nhắn thoại.',
+        'error'
+      );
+      setSending(false);
+      return false;
+    } finally {
+      setUploadingAttachment(false);
+      setUploadProgress(0);
+    }
+  };
+
   const handleImageSelect = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -4550,8 +4722,10 @@ export default function ChatApp() {
                               {lastMsg.type === 'image' ||
                                 isImageAttachment(lastMsg.attachments?.[0], lastMsg.type)
                                 ? '📷 Hình ảnh'
-                                : lastMsg.type === 'file'
-                                  ? `📎 ${lastMsg.attachments?.[0]?.name || 'Tệp đính kèm'}`
+                                : lastMsg.type === 'audio'
+                                  ? '🎤 Tin nhắn thoại'
+                                  : lastMsg.type === 'file'
+                                    ? `📎 ${lastMsg.attachments?.[0]?.name || 'Tệp đính kèm'}`
                                   : lastMsg.type === 'call'
                                     ? `${lastMsg.callInfo?.callType === 'video' ? '📹' : '📞'} ${
                                         lastMsg.content ||
@@ -5388,9 +5562,11 @@ export default function ChatApp() {
                                               msg.replyTo.type
                                             )
                                             ? '📷 Hình ảnh'
-                                            : msg.replyTo.type === 'file'
-                                              ? '📎 Tệp đính kèm'
-                                              : msg.replyTo.content}
+                                            : msg.replyTo.type === 'audio'
+                                              ? '🎤 Tin nhắn thoại'
+                                              : msg.replyTo.type === 'file'
+                                                ? '📎 Tệp đính kèm'
+                                                : msg.replyTo.content}
                                       </span>
                                     </button>
                                   )}
@@ -5404,7 +5580,21 @@ export default function ChatApp() {
                                           ? `${mediaUrl}&download=1`
                                           : `${mediaUrl}?download=1`;
                                         const isImg = isImageAttachment(att, msg.type);
+                                        const isAudioAtt =
+                                          msg.type === 'audio' ||
+                                          (att.mimeType || '').toLowerCase().startsWith('audio/');
                                         const imgKey = `${msg._id}-${attIdx}`;
+
+                                        if (isAudioAtt) {
+                                          return (
+                                            <SecureAudioPlayer
+                                              key={attIdx}
+                                              att={att}
+                                              isMine={isMine}
+                                              currentUserId={user?._id}
+                                            />
+                                          );
+                                        }
 
                                         if (isImg) {
                                           return (
@@ -5851,9 +6041,11 @@ export default function ChatApp() {
                         {replyingTo.type === 'image' ||
                           isImageAttachment(replyingTo.attachments?.[0], replyingTo.type)
                           ? '📷 Hình ảnh'
-                          : replyingTo.type === 'file'
-                            ? '📎 Tệp đính kèm'
-                            : replyingTo.content}
+                          : replyingTo.type === 'audio'
+                            ? '🎤 Tin nhắn thoại'
+                            : replyingTo.type === 'file'
+                              ? '📎 Tệp đính kèm'
+                              : replyingTo.content}
                       </span>
                     </div>
                   </div>
@@ -5961,6 +6153,12 @@ export default function ChatApp() {
                     <span>Yêu cầu tin nhắn đã bị từ chối.</span>
                   </div>
                 </div>
+              ) : isRecordingVoice ? (
+                <VoiceRecorderBar
+                  onCancel={() => setIsRecordingVoice(false)}
+                  onSendVoice={handleSendVoiceMessage}
+                  disabled={sending}
+                />
               ) : (
                 <form onSubmit={handleSendMessage} className="flex items-end gap-2">
                   <input
@@ -6006,6 +6204,21 @@ export default function ChatApp() {
                       className="p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-secondary hover:cw-text-primary border cw-border transition"
                     >
                       <Smile className="w-5 h-5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowEmojiPicker(false);
+                        setEditingMessage(null);
+                        setIsRecordingVoice(true);
+                      }}
+                      disabled={sending || Boolean(selectedImageFile) || Boolean(selectedDocFile)}
+                      aria-label="Ghi âm tin nhắn thoại"
+                      title="Gửi tin nhắn thoại (tối đa 2 phút)"
+                      className="p-2.5 rounded-xl cw-surface-secondary hover:bg-blue-500/10 cw-text-secondary hover:cw-text-primary border cw-border transition disabled:opacity-40 cursor-pointer"
+                    >
+                      <Mic className="w-5 h-5" />
                     </button>
                   </div>
 

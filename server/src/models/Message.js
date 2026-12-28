@@ -38,6 +38,15 @@ const attachmentSchema = new mongoose.Schema(
       enum: ['upload', 'authenticated', 'private'],
       default: 'upload',
     },
+    durationSeconds: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    waveform: {
+      type: [Number],
+      default: undefined,
+    },
   },
   { _id: false }
 );
@@ -162,8 +171,8 @@ const messageSchema = new mongoose.Schema(
     type: {
       type: String,
       enum: {
-        values: ['text', 'image', 'file', 'call', 'system'],
-        message: 'Loại tin nhắn phải là text, image, file, call hoặc system',
+        values: ['text', 'image', 'file', 'audio', 'call', 'system'],
+        message: 'Loại tin nhắn phải là text, image, file, audio, call hoặc system',
       },
       default: 'text',
       required: true,
@@ -291,9 +300,22 @@ export function normalizeAttachments(attachments = []) {
         const isImage =
           (att.mimeType || '').startsWith('image/') ||
           /\.(jpe?g|png|webp|gif)$/i.test(att.name || '');
-        resourceType = isImage ? 'image' : 'raw';
+        const isAudio =
+          (att.mimeType || '').startsWith('audio/') ||
+          /\.(webm|m4a|mp4|ogg|mp3|wav|aac)$/i.test(att.name || '');
+        resourceType = isImage ? 'image' : isAudio ? 'video' : 'raw';
       }
     }
+
+    const durationSeconds =
+      typeof att.durationSeconds === 'number' && Number.isFinite(att.durationSeconds)
+        ? Math.max(0, Math.min(3600, Math.round(att.durationSeconds)))
+        : 0;
+    const waveform = Array.isArray(att.waveform)
+      ? att.waveform
+          .slice(0, 48)
+          .map((n) => Math.max(5, Math.min(100, Math.round(Number(n) || 0))))
+      : undefined;
 
     return {
       url: att.url,
@@ -304,6 +326,8 @@ export function normalizeAttachments(attachments = []) {
       publicId,
       resourceType,
       deliveryType,
+      ...(durationSeconds > 0 ? { durationSeconds } : {}),
+      ...(waveform && waveform.length > 0 ? { waveform } : {}),
     };
   });
 }

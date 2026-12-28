@@ -84,9 +84,9 @@ class StorageService {
    * - Cloudinary: lưu trong thư mục chatweb/attachments với cơ chế bảo vệ (type: 'authenticated')
    * - Local: lưu trong thư mục server/uploads/images/ hoặc server/uploads/files/
    */
-  async uploadAttachment(file, { isImage = false }) {
+  async uploadAttachment(file, { isImage = false, isAudio = false } = {}) {
     if (this.isCloudinaryActive()) {
-      const resourceType = isImage ? 'image' : 'raw';
+      const resourceType = isImage ? 'image' : isAudio ? 'video' : 'raw';
       const deliveryType = env.CLOUDINARY_DELIVERY_TYPE || 'authenticated';
 
       try {
@@ -128,12 +128,12 @@ class StorageService {
     }
 
     // Môi trường Local / Fallback
-    const folder = isImage ? 'images' : 'files';
+    const folder = isImage ? 'images' : isAudio ? 'audio' : 'files';
     return {
       storage: 'local',
       url: `/uploads/${folder}/${file.filename}`,
       publicId: file.filename,
-      resourceType: isImage ? 'image' : 'raw',
+      resourceType: isImage ? 'image' : isAudio ? 'video' : 'raw',
       deliveryType: 'upload',
       name: file.originalname,
       size: file.size,

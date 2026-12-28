@@ -2,7 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
-import { detectImageSignature, isDangerousBinarySignature } from '../middleware/upload.js';
+import {
+  detectImageSignature,
+  detectAudioSignature,
+  isDangerousBinarySignature,
+} from '../middleware/upload.js';
 import { storageService } from '../services/storage.service.js';
 import { Message } from '../models/Message.js';
 import { Conversation } from '../models/Conversation.js';
@@ -112,6 +116,74 @@ export const uploadFile = async (req, res, next) => {
         name: storedResult.name || file.originalname,
         size: storedResult.size || file.size,
         mimeType: detectedImageMime || file.mimetype,
+        storage: storedResult.storage,
+        publicId: storedResult.publicId,
+        resourceType: storedResult.resourceType,
+        deliveryType: storedResult.deliveryType,
+      },
+    });
+  } catch (error) {
+    if (req.file?.path) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {
+        // ignore
+      }
+    }
+    next(error);
+  }
+};
+
+/**
+ * Tải tệp ghi âm tin nhắn thoại lên hệ thống
+ * POST /api/upload/audio
+ */
+export const uploadAudio = async (req, res, next) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'Vui lòng chọn hoặc ghi âm một tệp âm thanh để tải lên.',
+      });
+    }
+
+    const file = req.file;
+
+    if (isDangerousBinarySignature(file.path)) {
+      try {
+        fs.unlinkSync(file.path);
+      } catch {
+        // ignore
+      }
+      return res.status(400).json({
+        success: false,
+        message: 'Tệp tin chứa mã thực thi không an toàn và đã bị hệ thống từ chối.',
+      });
+    }
+
+    const detectedAudioMime = detectAudioSignature(file.path);
+    if (!detectedAudioMime) {
+      try {
+        fs.unlinkSync(file.path);
+      } catch {
+        // ignore
+      }
+      return res.status(400).json({
+        success: false,
+        message: 'Nội dung tệp không phải là định dạng âm thanh hợp lệ (WEBM, MP4/M4A, OGG, MP3, WAV).',
+      });
+    }
+
+    const storedResult = await storageService.uploadAttachment(file, { isAudio: true });
+
+    res.status(201).json({
+      success: true,
+      message: 'Tải tin nhắn thoại lên thành công.',
+      data: {
+        url: storedResult.url,
+        name: storedResult.name || file.originalname,
+        size: storedResult.size || file.size,
+        mimeType: detectedAudioMime,
         storage: storedResult.storage,
         publicId: storedResult.publicId,
         resourceType: storedResult.resourceType,

@@ -118,6 +118,24 @@ export const chatService = {
     return res.data;
   },
 
+  // Upload tin nhắn thoại (Voice Messages)
+  async uploadAudio(file, onProgress) {
+    const formData = new FormData();
+    formData.append('audio', file);
+    const res = await api.post('/upload/audio', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+      onUploadProgress: (progressEvent) => {
+        if (onProgress && progressEvent.total) {
+          const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+          onProgress(percent);
+        }
+      },
+    });
+    return res.data;
+  },
+
   // Messages
   async getMessages(conversationId, params = {}) {
     const searchParams = new URLSearchParams();
