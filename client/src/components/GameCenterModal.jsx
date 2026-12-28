@@ -12,10 +12,46 @@ import {
   Play,
   RotateCw,
   AlertCircle,
+  Brush,
+  UserSearch,
+  Disc3,
+  Hash,
+  Swords,
+  Crown,
 } from 'lucide-react';
 import Avatar from './Avatar';
+import { getGameMeta } from '../utils/gameMeta';
+import DrawGuessView from './games/DrawGuessView';
+import WhoIsSpyView from './games/WhoIsSpyView';
+import LuckyWheelView from './games/LuckyWheelView';
+import BullsCowsView from './games/BullsCowsView';
+import RpsView from './games/RpsView';
+import ChessView from './games/ChessView';
 
 const BOARD_SIZE = 15;
+
+function renderHeaderIcon(gameType) {
+  switch (gameType) {
+    case 'caro':
+      return <Grid3x3 className="w-5 h-5" />;
+    case 'word_chain':
+      return <Sparkles className="w-5 h-5" />;
+    case 'draw_guess':
+      return <Brush className="w-5 h-5" />;
+    case 'who_is_spy':
+      return <UserSearch className="w-5 h-5" />;
+    case 'lucky_wheel':
+      return <Disc3 className="w-5 h-5" />;
+    case 'bulls_cows':
+      return <Hash className="w-5 h-5" />;
+    case 'rps':
+      return <Swords className="w-5 h-5" />;
+    case 'chess':
+      return <Crown className="w-5 h-5" />;
+    default:
+      return <Grid3x3 className="w-5 h-5" />;
+  }
+}
 
 export default function GameCenterModal({
   game,
@@ -29,6 +65,12 @@ export default function GameCenterModal({
   onStartGame,
   onCaroMove,
   onWordMove,
+  onDrawGuess,
+  onBullsGuess,
+  onChessMove,
+  onGameAction,
+  onDrawStroke,
+  onClearCanvas,
   onSurrender,
   onPlayAgain,
 }) {
@@ -80,6 +122,10 @@ export default function GameCenterModal({
 
   if (!game || isMinimized) return null;
 
+  const meta = getGameMeta(game.gameType);
+  const minPlayers = game.minPlayers || 2;
+  const isMultiLobby = ['word_chain', 'draw_guess', 'who_is_spy'].includes(game.gameType);
+
   const turnRemainingSec = game.turnDeadlineAt
     ? Math.max(0, Math.ceil((game.turnDeadlineAt - nowMs) / 1000))
     : 0;
@@ -90,7 +136,6 @@ export default function GameCenterModal({
     ? Math.max(0, Math.ceil((game.lobbyDeadlineAt - nowMs) / 1000))
     : 0;
 
-  const isCaro = game.gameType === 'caro';
   const currentWordParts = (game.currentWord || '').trim().split(/\s+/).filter(Boolean);
   const firstSyllable = currentWordParts[0] || '';
   const lastSyllable = currentWordParts[currentWordParts.length - 1] || '';
@@ -106,54 +151,73 @@ export default function GameCenterModal({
     }
   };
 
+  const showTimerBar = isPlaying && Boolean(game.turnDeadlineAt) && game.gameType !== 'lucky_wheel';
+
+  let headerSubtitle = 'Ván đấu đã kết thúc';
+  if (isWaiting) {
+    headerSubtitle = `Phòng chờ (${players.length}/${game.maxPlayers} người)`;
+  } else if (isPlaying) {
+    if (game.gameType === 'lucky_wheel') {
+      headerSubtitle = game.wheelSpinning ? 'Vòng quay đang quay...' : 'Sẵn sàng quay chia kèo';
+    } else if (game.gameType === 'rps') {
+      headerSubtitle = `Hiệp ${game.rpsRound || 1} • Bo${game.bestOf || 3}`;
+    } else if (game.gameType === 'bulls_cows' && game.bcPhase === 'setup') {
+      headerSubtitle = 'Giai đoạn đặt 4 chữ số bí mật';
+    } else if (game.gameType === 'who_is_spy' && game.spyPhase === 'vote') {
+      headerSubtitle = 'Vòng bỏ phiếu tìm Gián điệp';
+    } else if (game.gameType === 'draw_guess') {
+      headerSubtitle =
+        game.drawerId === myId
+          ? 'Bạn đang làm Họa sĩ!'
+          : `Đang đoán hình vẽ của ${
+              players.find((p) => p.userId === game.drawerId)?.displayName || '...'
+            }`;
+    } else {
+      headerSubtitle = isMyTurn
+        ? 'Đến lượt của bạn!'
+        : `Đang chờ lượt ${currentTurnPlayer?.displayName || '...'}`;
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-[65] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       role="dialog"
       aria-modal="true"
-      aria-label={isCaro ? 'Bàn cờ Caro 15x15' : 'Trò chơi Nối Từ Tiếng Việt'}
+      aria-label={meta.title}
     >
       <div className="cw-surface border cw-border rounded-3xl w-full max-w-lg max-h-[94dvh] flex flex-col overflow-hidden cw-popover-shadow">
         {/* Header */}
         <div className="px-4 py-3 border-b cw-border flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                isCaro
-                  ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
-                  : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-              }`}
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${meta.accentBg}`}
             >
-              {isCaro ? <Grid3x3 className="w-5 h-5" /> : <Sparkles className="w-5 h-5" />}
+              {renderHeaderIcon(game.gameType)}
             </span>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-bold cw-text-main truncate">
-                {isCaro ? 'Cờ Caro 15×15' : 'Nối Từ Tiếng Việt'}
-              </h3>
-              <p className="text-[11px] cw-text-secondary truncate">
-                {isWaiting
-                  ? `Phòng chờ (${players.length}/${game.maxPlayers} người)`
-                  : isPlaying
-                    ? isMyTurn
-                      ? 'Đến lượt của bạn!'
-                      : `Đang chờ lượt ${currentTurnPlayer?.displayName || '...'}`
-                    : 'Ván đấu đã kết thúc'}
-              </p>
+              <h3 className="text-sm sm:text-base font-bold cw-text-main truncate">{meta.title}</h3>
+              <p className="text-[11px] cw-text-secondary truncate">{headerSubtitle}</p>
             </div>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {isPlaying && mePlayer && !mePlayer.eliminated && (
-              <button
-                type="button"
-                onClick={() => onSurrender?.(game.gameId)}
-                title="Xin thua / Đầu hàng"
-                className="px-2.5 py-1.5 rounded-xl text-rose-500 hover:bg-rose-500/10 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
-              >
-                <Flag className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Xin thua</span>
-              </button>
-            )}
+            {isPlaying &&
+              mePlayer &&
+              !mePlayer.eliminated &&
+              (game.gameType !== 'lucky_wheel' || isHost) && (
+                <button
+                  type="button"
+                  onClick={() => onSurrender?.(game.gameId)}
+                  title={game.gameType === 'lucky_wheel' ? 'Đóng vòng quay' : 'Xin thua / Đầu hàng'}
+                  className="px-2.5 py-1.5 rounded-xl text-rose-500 hover:bg-rose-500/10 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">
+                    {game.gameType === 'lucky_wheel' ? 'Đóng' : 'Xin thua'}
+                  </span>
+                </button>
+              )}
 
             {!isFinished && (
               <button
@@ -204,12 +268,12 @@ export default function GameCenterModal({
                       className={`font-extrabold ${
                         isTurn
                           ? 'text-white'
-                          : p.symbol === 'X'
+                          : p.symbol === 'X' || p.symbol === 'W'
                             ? 'text-blue-600 dark:text-blue-400'
                             : 'text-rose-500'
                       }`}
                     >
-                      ({p.symbol})
+                      ({p.symbol === 'W' ? 'Trắng' : p.symbol === 'B' ? 'Đen' : p.symbol})
                     </span>
                   )}
                 </div>
@@ -217,13 +281,15 @@ export default function GameCenterModal({
             })}
           </div>
 
-          {isPlaying && (
+          {showTimerBar && (
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px] font-medium">
-                <span className={isMyTurn ? 'text-blue-600 dark:text-blue-400 font-semibold' : 'cw-text-secondary'}>
-                  {isMyTurn
-                    ? 'Lượt của bạn'
-                    : `Lượt của ${currentTurnPlayer?.displayName || '...'}`}
+                <span
+                  className={
+                    isMyTurn ? 'text-blue-600 dark:text-blue-400 font-semibold' : 'cw-text-secondary'
+                  }
+                >
+                  {headerSubtitle}
                 </span>
                 <span
                   className={`inline-flex items-center gap-1 font-mono font-bold ${
@@ -257,14 +323,15 @@ export default function GameCenterModal({
                   <p className="text-sm font-bold cw-text-main">
                     {game.status === 'cancelled'
                       ? 'Ván đấu đã hủy'
-                      : game.isDraw
-                        ? 'Hòa nhau!'
-                        : game.winnerName
-                          ? `${game.winnerName} chiến thắng!`
-                          : 'Ván đấu đã kết thúc'}
+                      : game.summaryText ||
+                        (game.isDraw
+                          ? 'Hòa nhau!'
+                          : game.winnerName
+                            ? `${game.winnerName} chiến thắng!`
+                            : 'Ván đấu đã kết thúc')}
                   </p>
                   {game.endReason && (
-                    <p className="text-xs cw-text-secondary truncate">{game.endReason}</p>
+                    <p className="text-xs cw-text-secondary line-clamp-2">{game.endReason}</p>
                   )}
                 </div>
               </div>
@@ -289,7 +356,7 @@ export default function GameCenterModal({
               <button
                 type="button"
                 onClick={onClearError}
-                className="p-0.5 hover:bg-rose-500/10 rounded"
+                className="p-0.5 hover:bg-rose-500/10 rounded cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -304,10 +371,10 @@ export default function GameCenterModal({
               </div>
               <div className="space-y-1">
                 <h4 className="text-sm font-bold cw-text-main">
-                  {isCaro
+                  {!isMultiLobby
                     ? 'Đang chờ đối thủ bấm "Tham gia chơi"...'
-                    : players.length < 2
-                      ? 'Đang chờ thêm ít nhất 1 người chơi tham gia...'
+                    : players.length < minPlayers
+                      ? `Đang chờ đủ tối thiểu ${minPlayers} người (${players.length}/${minPlayers})...`
                       : `Đã có ${players.length} người sẵn sàng! Tự bắt đầu sau ${lobbyRemainingSec}s`}
                 </h4>
                 <p className="text-xs cw-text-secondary">
@@ -316,7 +383,7 @@ export default function GameCenterModal({
               </div>
 
               <div className="flex items-center justify-center gap-2 pt-1">
-                {!isCaro && isHost && players.length >= 2 && (
+                {isMultiLobby && isHost && players.length >= minPlayers && (
                   <button
                     type="button"
                     onClick={() => onStartGame?.(game.gameId)}
@@ -337,8 +404,8 @@ export default function GameCenterModal({
                 )}
               </div>
             </div>
-          ) : isCaro ? (
-            /* Bàn cờ Caro 15x15 vuông vức khít màn hình điện thoại */
+          ) : game.gameType === 'caro' ? (
+            /* 1. Bàn cờ Caro 15x15 */
             <div className="w-full flex flex-col items-center">
               <div
                 className="aspect-square w-full max-w-[420px] rounded-xl overflow-hidden border-2 border-slate-300 dark:border-slate-600 bg-amber-50/70 dark:bg-slate-800 shadow-inner grid"
@@ -374,9 +441,7 @@ export default function GameCenterModal({
                         {cell === 'X' && (
                           <span className="text-blue-600 dark:text-blue-400">X</span>
                         )}
-                        {cell === 'O' && (
-                          <span className="text-rose-600 dark:text-rose-400">O</span>
-                        )}
+                        {cell === 'O' && <span className="text-rose-500">O</span>}
                       </button>
                     );
                   })
@@ -392,10 +457,9 @@ export default function GameCenterModal({
                     : `Tổng cộng ${game.movesCount || 0} nước đi`}
               </p>
             </div>
-          ) : (
-            /* Giao diện Nối Từ Tiếng Việt */
+          ) : game.gameType === 'word_chain' ? (
+            /* 2. Nối Từ Tiếng Việt */
             <div className="space-y-3">
-              {/* Từ hiện tại nổi bật */}
               <div className="p-4 rounded-2xl bg-gradient-to-br from-blue-500/10 to-emerald-500/10 border border-blue-500/20 text-center space-y-1.5">
                 <p className="text-[11px] uppercase tracking-wider font-semibold cw-text-secondary">
                   Từ hiện tại
@@ -416,7 +480,6 @@ export default function GameCenterModal({
                 )}
               </div>
 
-              {/* Lịch sử chuỗi từ đã nối */}
               <div className="p-3 rounded-2xl cw-surface-secondary border cw-border max-h-44 overflow-y-auto space-y-1.5">
                 <p className="text-[11px] font-semibold cw-text-secondary">
                   Chuỗi từ đã nối ({game.wordHistory?.length || 0})
@@ -439,7 +502,6 @@ export default function GameCenterModal({
                 </div>
               </div>
 
-              {/* Ô nhập từ nối */}
               {isPlaying && mePlayer && !mePlayer.eliminated && (
                 <form onSubmit={handleSubmitWord} className="flex items-center gap-2">
                   <input
@@ -469,7 +531,65 @@ export default function GameCenterModal({
                 </form>
               )}
             </div>
-          )}
+          ) : game.gameType === 'draw_guess' ? (
+            /* 3. Vẽ Hình Đoán Chữ */
+            <DrawGuessView
+              game={game}
+              myId={myId}
+              isPlaying={isPlaying}
+              onSendStroke={onDrawStroke}
+              onClearCanvas={onClearCanvas}
+              onSendGuess={onDrawGuess}
+            />
+          ) : game.gameType === 'who_is_spy' ? (
+            /* 4. Ai Là Gián Điệp */
+            <WhoIsSpyView
+              game={game}
+              myId={myId}
+              isPlaying={isPlaying}
+              isFinished={isFinished}
+              onSendAction={onGameAction}
+            />
+          ) : game.gameType === 'lucky_wheel' ? (
+            /* 5. Vòng Quay Chia Kèo */
+            <LuckyWheelView
+              game={game}
+              isHost={isHost}
+              isPlaying={isPlaying}
+              isFinished={isFinished}
+              onSendAction={onGameAction}
+            />
+          ) : game.gameType === 'bulls_cows' ? (
+            /* 6. Đoán Số Bí Mật */
+            <BullsCowsView
+              game={game}
+              myId={myId}
+              isPlaying={isPlaying}
+              isFinished={isFinished}
+              isMyTurn={isMyTurn}
+              onSendAction={onGameAction}
+              onSendGuess={onBullsGuess}
+            />
+          ) : game.gameType === 'rps' ? (
+            /* 7. Oẳn Tù Tì */
+            <RpsView
+              game={game}
+              myId={myId}
+              isPlaying={isPlaying}
+              isFinished={isFinished}
+              onSendAction={onGameAction}
+            />
+          ) : game.gameType === 'chess' ? (
+            /* 8. Cờ Vua */
+            <ChessView
+              game={game}
+              myId={myId}
+              isPlaying={isPlaying}
+              isMyTurn={isMyTurn}
+              onSendMove={onChessMove}
+              onSendAction={onGameAction}
+            />
+          ) : null}
         </div>
       </div>
     </div>

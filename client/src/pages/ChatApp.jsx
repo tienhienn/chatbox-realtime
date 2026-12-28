@@ -38,6 +38,8 @@ import {
 import CallMessageCard from '../components/CallMessageCard';
 import GameMessageCard from '../components/GameMessageCard';
 import GameCenterModal from '../components/GameCenterModal';
+import GameCenterMenu from '../components/GameCenterMenu';
+import { getGameMeta } from '../utils/gameMeta';
 import { useChatGame } from '../hooks/useChatGame';
 import { soundService } from '../services/sound.service';
 import { reconcileConversation } from '../utils/conversationUtils';
@@ -476,6 +478,12 @@ export default function ChatApp() {
     startGame,
     sendCaroMove,
     sendWordMove,
+    sendDrawGuess,
+    sendBullsGuess,
+    sendChessMove,
+    sendGameAction,
+    sendDrawStroke,
+    clearDrawCanvas,
     surrenderGame,
     closeGameModal,
     forceDismissGame,
@@ -5276,9 +5284,7 @@ export default function ChatApp() {
                   </span>
                   <div className="min-w-0">
                     <p className="text-xs sm:text-sm font-semibold cw-text-main truncate flex items-center gap-1.5">
-                      <span>
-                        {openGame.gameType === 'caro' ? 'Cờ Caro 15×15' : 'Nối Từ Tiếng Việt'}
-                      </span>
+                      <span>{getGameMeta(openGame.gameType).title}</span>
                       {openGame.status === 'playing' && openGame.currentTurnUserId === user?._id && (
                         <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold animate-pulse">
                           Đến lượt bạn!
@@ -6362,7 +6368,7 @@ export default function ChatApp() {
                           setShowGameMenu((prev) => !prev);
                         }}
                         aria-label="Chơi mini-game trong khung chat"
-                        title="Mini-Game (Cờ Caro & Nối Từ)"
+                        title="Game Center (8 Mini-Games)"
                         className={`p-2.5 rounded-xl border transition cursor-pointer ${
                           showGameMenu
                             ? 'cw-soft-blue cw-text-primary border-blue-400/50'
@@ -6373,58 +6379,13 @@ export default function ChatApp() {
                       </button>
 
                       {showGameMenu && (
-                        <div className="absolute bottom-full left-0 mb-2 w-60 rounded-2xl cw-surface border cw-border cw-popover-shadow p-2 z-30 space-y-1">
-                          <div className="px-2.5 py-1 flex items-center justify-between border-b cw-border mb-1">
-                            <span className="text-[11px] font-bold cw-text-main">
-                              Mini-Game cùng chơi
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setShowGameMenu(false)}
-                              className="p-0.5 rounded cw-text-secondary hover:cw-text-main"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowGameMenu(false);
-                              createGame(activeConversation._id, 'caro');
-                            }}
-                            className="w-full p-2.5 rounded-xl hover:bg-blue-500/10 text-left flex items-center gap-2.5 transition cursor-pointer"
-                          >
-                            <span className="w-8 h-8 rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                              <Grid3x3 className="w-4 h-4" />
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold cw-text-main">Cờ Caro (15×15)</p>
-                              <p className="text-[11px] cw-text-secondary truncate">
-                                Đối kháng 2 người • 30s/lượt
-                              </p>
-                            </div>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowGameMenu(false);
-                              createGame(activeConversation._id, 'word_chain');
-                            }}
-                            className="w-full p-2.5 rounded-xl hover:bg-blue-500/10 text-left flex items-center gap-2.5 transition cursor-pointer"
-                          >
-                            <span className="w-8 h-8 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                              <Sparkles className="w-4 h-4" />
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold cw-text-main">Nối Từ Tiếng Việt</p>
-                              <p className="text-[11px] cw-text-secondary truncate">
-                                2–6 người chơi • 20s/lượt
-                              </p>
-                            </div>
-                          </button>
-                        </div>
+                        <GameCenterMenu
+                          onClose={() => setShowGameMenu(false)}
+                          onSelectGame={(gameType, options) => {
+                            setShowGameMenu(false);
+                            createGame(activeConversation._id, gameType, options);
+                          }}
+                        />
                       )}
                     </div>
                   </div>
@@ -7556,6 +7517,12 @@ export default function ChatApp() {
         onStartGame={startGame}
         onCaroMove={sendCaroMove}
         onWordMove={sendWordMove}
+        onDrawGuess={sendDrawGuess}
+        onBullsGuess={sendBullsGuess}
+        onChessMove={sendChessMove}
+        onGameAction={sendGameAction}
+        onDrawStroke={sendDrawStroke}
+        onClearCanvas={clearDrawCanvas}
         onSurrender={surrenderGame}
         onPlayAgain={(gameType) => {
           if (activeConversation?._id) {

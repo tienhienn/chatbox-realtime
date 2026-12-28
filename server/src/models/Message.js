@@ -180,7 +180,16 @@ const gameMetadataSchema = new mongoose.Schema(
     },
     gameType: {
       type: String,
-      enum: ['caro', 'word_chain'],
+      enum: [
+        'caro',
+        'word_chain',
+        'draw_guess',
+        'who_is_spy',
+        'lucky_wheel',
+        'bulls_cows',
+        'rps',
+        'chess',
+      ],
       required: true,
     },
     status: {
@@ -215,6 +224,10 @@ const gameMetadataSchema = new mongoose.Schema(
       default: false,
     },
     endReason: {
+      type: String,
+      default: '',
+    },
+    summaryText: {
       type: String,
       default: '',
     },
