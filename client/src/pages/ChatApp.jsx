@@ -36,6 +36,9 @@ import {
   switchCameraTrack,
 } from '../utils/webrtcMedia';
 import CallMessageCard from '../components/CallMessageCard';
+import GameMessageCard from '../components/GameMessageCard';
+import GameCenterModal from '../components/GameCenterModal';
+import { useChatGame } from '../hooks/useChatGame';
 import { soundService } from '../services/sound.service';
 import { reconcileConversation } from '../utils/conversationUtils';
 import {
@@ -94,6 +97,9 @@ import {
   VolumeX,
   Mic,
   QrCode,
+  Gamepad2,
+  Grid3x3,
+  Sparkles,
 } from 'lucide-react';
 
 const COMMON_EMOJIS = [
@@ -254,6 +260,7 @@ export default function ChatApp() {
   // Quản lý bạn bè & Tin nhắn chờ (Message Requests)
   const [showFriendsModal, setShowFriendsModal] = useState(false);
   const [showQrScannerModal, setShowQrScannerModal] = useState(false);
+  const [showGameMenu, setShowGameMenu] = useState(false);
   const [incomingFriendRequestsCount, setIncomingFriendRequestsCount] = useState(0);
   const [messageRequests, setMessageRequests] = useState([]);
   const [loadingMessageRequests, setLoadingMessageRequests] = useState(false);
@@ -456,6 +463,28 @@ export default function ChatApp() {
     activeConversation,
     showToast,
     isInDirectCall: callState !== null,
+  });
+
+  const {
+    activeGamesByConv,
+    openGame,
+    isMinimized: isGameMinimized,
+    gameActionError,
+    setGameActionError,
+    createGame,
+    joinOrOpenGame,
+    startGame,
+    sendCaroMove,
+    sendWordMove,
+    surrenderGame,
+    closeGameModal,
+    forceDismissGame,
+    minimizeGame,
+    restoreGame,
+  } = useChatGame({
+    activeConversationId: activeConversation?._id,
+    currentUserId: user?._id,
+    showToast,
   });
 
   const groupCallStateRef = useRef(null);
@@ -4781,7 +4810,9 @@ export default function ChatApp() {
                                           ? 'Cuộc gọi video'
                                           : 'Cuộc gọi thoại')
                                       }`
-                                    : lastMsg.content}
+                                    : lastMsg.type === 'game'
+                                      ? lastMsg.content || '🎮 Mini-game'
+                                      : lastMsg.content}
                             </>
                           )
                         ) : (
@@ -5236,6 +5267,43 @@ export default function ChatApp() {
               </div>
             )}
 
+            {/* Thanh Mini-Game đang thu nhỏ để người dùng nhắn tin song song */}
+            {openGame && isGameMinimized && openGame.conversationId === activeConversation._id && (
+              <div className="w-full bg-indigo-500/12 border-b border-indigo-500/25 px-4 sm:px-6 py-2 flex items-center justify-between gap-3 shrink-0 z-10 backdrop-blur-xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-full bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                    <Gamepad2 className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold cw-text-main truncate flex items-center gap-1.5">
+                      <span>
+                        {openGame.gameType === 'caro' ? 'Cờ Caro 15×15' : 'Nối Từ Tiếng Việt'}
+                      </span>
+                      {openGame.status === 'playing' && openGame.currentTurnUserId === user?._id && (
+                        <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold animate-pulse">
+                          Đến lượt bạn!
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-[11px] cw-text-secondary truncate">
+                      {openGame.status === 'waiting'
+                        ? `Phòng chờ (${openGame.players?.length || 1} người)`
+                        : openGame.status === 'playing'
+                          ? 'Ván đấu đang diễn ra — bấm Mở lại để tiếp tục'
+                          : 'Ván đấu đã kết thúc'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={restoreGame}
+                  className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition shrink-0 cursor-pointer"
+                >
+                  Mở lại
+                </button>
+              </div>
+            )}
+
             {/* Banner tham gia muộn (Late Join Banner) cho cuộc gọi nhóm đang diễn ra */}
             {activeConversation.type === 'group' &&
               activeGroupCallsByConv[activeConversation._id] &&
@@ -5567,6 +5635,21 @@ export default function ChatApp() {
                                   isCallActive={callState !== null || groupCallState !== null}
                                   isBlocked={
                                     activeConversation?.type === 'private' ? isBlocked : false
+                                  }
+                                />
+                              ) : msg.type === 'game' ? (
+                                <GameMessageCard
+                                  message={msg}
+                                  liveGame={
+                                    (activeGamesByConv[activeConversation._id] || []).find(
+                                      (g) => g.gameId === msg.gameInfo?.gameId
+                                    ) ||
+                                    (openGame?.gameId === msg.gameInfo?.gameId ? openGame : null)
+                                  }
+                                  currentUserId={user?._id}
+                                  onJoinOrOpen={joinOrOpenGame}
+                                  onPlayAgain={(gameType) =>
+                                    createGame(activeConversation._id, gameType)
                                   }
                                 />
                               ) : (
@@ -6258,6 +6341,7 @@ export default function ChatApp() {
                       type="button"
                       onClick={() => {
                         setShowEmojiPicker(false);
+                        setShowGameMenu(false);
                         setEditingMessage(null);
                         setIsRecordingVoice(true);
                       }}
@@ -6268,6 +6352,81 @@ export default function ChatApp() {
                     >
                       <Mic className="w-5 h-5" />
                     </button>
+
+                    {/* Nút mở Mini-Game Center */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowEmojiPicker(false);
+                          setShowGameMenu((prev) => !prev);
+                        }}
+                        aria-label="Chơi mini-game trong khung chat"
+                        title="Mini-Game (Cờ Caro & Nối Từ)"
+                        className={`p-2.5 rounded-xl border transition cursor-pointer ${
+                          showGameMenu
+                            ? 'cw-soft-blue cw-text-primary border-blue-400/50'
+                            : 'cw-surface-secondary hover:bg-blue-500/10 cw-text-secondary hover:cw-text-primary cw-border'
+                        }`}
+                      >
+                        <Gamepad2 className="w-5 h-5" />
+                      </button>
+
+                      {showGameMenu && (
+                        <div className="absolute bottom-full left-0 mb-2 w-60 rounded-2xl cw-surface border cw-border cw-popover-shadow p-2 z-30 space-y-1">
+                          <div className="px-2.5 py-1 flex items-center justify-between border-b cw-border mb-1">
+                            <span className="text-[11px] font-bold cw-text-main">
+                              Mini-Game cùng chơi
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowGameMenu(false)}
+                              className="p-0.5 rounded cw-text-secondary hover:cw-text-main"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowGameMenu(false);
+                              createGame(activeConversation._id, 'caro');
+                            }}
+                            className="w-full p-2.5 rounded-xl hover:bg-blue-500/10 text-left flex items-center gap-2.5 transition cursor-pointer"
+                          >
+                            <span className="w-8 h-8 rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                              <Grid3x3 className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold cw-text-main">Cờ Caro (15×15)</p>
+                              <p className="text-[11px] cw-text-secondary truncate">
+                                Đối kháng 2 người • 30s/lượt
+                              </p>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowGameMenu(false);
+                              createGame(activeConversation._id, 'word_chain');
+                            }}
+                            className="w-full p-2.5 rounded-xl hover:bg-blue-500/10 text-left flex items-center gap-2.5 transition cursor-pointer"
+                          >
+                            <span className="w-8 h-8 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                              <Sparkles className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold cw-text-main">Nối Từ Tiếng Việt</p>
+                              <p className="text-[11px] cw-text-secondary truncate">
+                                2–6 người chơi • 20s/lượt
+                              </p>
+                            </div>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <textarea
@@ -7378,6 +7537,29 @@ export default function ChatApp() {
         onRemoveMyReaction={(emoji) => {
           if (reactionDetailModal.messageId) {
             handleToggleReaction(reactionDetailModal.messageId, emoji);
+          }
+        }}
+      />
+
+      {/* ============================================================== */}
+      {/* MODAL MINI-GAME TRONG KHUNG CHAT (CỜ CARO & NỐI TỪ)            */}
+      {/* ============================================================== */}
+      <GameCenterModal
+        game={openGame}
+        isMinimized={isGameMinimized}
+        currentUserId={user?._id}
+        actionError={gameActionError}
+        onClearError={() => setGameActionError('')}
+        onMinimize={minimizeGame}
+        onClose={closeGameModal}
+        onForceDismiss={forceDismissGame}
+        onStartGame={startGame}
+        onCaroMove={sendCaroMove}
+        onWordMove={sendWordMove}
+        onSurrender={surrenderGame}
+        onPlayAgain={(gameType) => {
+          if (activeConversation?._id) {
+            createGame(activeConversation._id, gameType);
           }
         }}
       />

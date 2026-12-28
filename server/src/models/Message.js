@@ -148,6 +148,98 @@ const callMetadataSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const gamePlayerSummarySchema = new mongoose.Schema(
+  {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    displayName: {
+      type: String,
+      default: '',
+    },
+    avatarUrl: {
+      type: String,
+      default: '',
+    },
+    symbol: {
+      type: String,
+      default: '',
+    },
+  },
+  { _id: false }
+);
+
+const gameMetadataSchema = new mongoose.Schema(
+  {
+    gameId: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    gameType: {
+      type: String,
+      enum: ['caro', 'word_chain'],
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ['waiting', 'playing', 'finished', 'cancelled'],
+      default: 'waiting',
+    },
+    hostId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    hostName: {
+      type: String,
+      default: '',
+    },
+    players: {
+      type: [gamePlayerSummarySchema],
+      default: [],
+    },
+    winnerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    winnerName: {
+      type: String,
+      default: '',
+    },
+    isDraw: {
+      type: Boolean,
+      default: false,
+    },
+    endReason: {
+      type: String,
+      default: '',
+    },
+    movesCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    wordsCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    startedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    endedAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     conversationId: {
@@ -171,14 +263,18 @@ const messageSchema = new mongoose.Schema(
     type: {
       type: String,
       enum: {
-        values: ['text', 'image', 'file', 'audio', 'call', 'system'],
-        message: 'Loại tin nhắn phải là text, image, file, audio, call hoặc system',
+        values: ['text', 'image', 'file', 'audio', 'call', 'game', 'system'],
+        message: 'Loại tin nhắn phải là text, image, file, audio, call, game hoặc system',
       },
       default: 'text',
       required: true,
     },
     callInfo: {
       type: callMetadataSchema,
+      default: null,
+    },
+    gameInfo: {
+      type: gameMetadataSchema,
       default: null,
     },
     attachments: {
